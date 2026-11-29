@@ -357,6 +357,23 @@ describeEachEngine<AuditAdaptors>(
 			await page.close();
 		});
 
+		it("returns a hash-routed app to the view the run started on", async () => {
+			const page = await engine.newPage();
+			const url = `${hostile.url}/hash-route-on-focus.html#/catalogue`;
+			await page.goto(url);
+
+			const result = await runAllAudits(page.adaptor, {
+				...NO_WATCHING,
+				focusAppearance: { skipStyleCheck: true },
+			});
+
+			// The audits that follow the tab pass measured the catalogue, not the cart focus switched to.
+			expect(page.url()).toBe(url);
+			expect(find(result.violations, REFLOW_AUDIT_ID)?.nodes[0]?.target).toEqual(["#wide"]);
+
+			await page.close();
+		});
+
 		it("finishes on a page that raises a dialog when an element is focused", async () => {
 			const page = await engine.newPage();
 			await page.goto(`${hostile.url}/alert-on-focus.html`);

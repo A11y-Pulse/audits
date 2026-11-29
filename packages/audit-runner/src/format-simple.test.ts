@@ -191,6 +191,26 @@ describe("formatSimple", () => {
 		expect(output).not.toContain("selector  d");
 	});
 
+	it("prints control characters from the page as visible escapes", () => {
+		const nodes = [
+			{
+				target: ["#a\x1b]8;;https://evil.test\x07"],
+				html: "<p>\x1b[2J</p>",
+				failureSummary: "Fix this:\n\x1b[31mred",
+				any: [],
+				all: [],
+				none: [],
+			},
+		];
+		const output = formatSimple(results([violation({ nodes })]), false);
+
+		expect(output).not.toContain("\x1b");
+		expect(output).not.toContain("\x07");
+		expect(output).toContain("#a\\x1b]8;;https://evil.test\\x07");
+		expect(output).toContain("<p>\\x1b[2J</p>");
+		expect(output).toContain("Fix this: \\x1b[31mred");
+	});
+
 	it("colours output only when asked", () => {
 		const page = results([violation({ nodes: nodesTargeting("h1") })]);
 

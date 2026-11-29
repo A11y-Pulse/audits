@@ -576,6 +576,36 @@ function withoutFragment(href: string): string {
 	return href.replace(/#.*$/, "");
 }
 
+/**
+ * The fragment of `href`, or "" when it has none. A bare `#` names no fragment either.
+ */
+function fragmentOf(href: string): string {
+	const fragment = href.replace(/^[^#]*/, "");
+
+	return fragment === "#" ? "" : fragment;
+}
+
+// How long a hash-routed page has to answer a fragment change before the run carries on.
+const FRAGMENT_SETTLE_TIMEOUT_MS = 1_000;
+
+async function restoreFragmentScript(fragment: string, timeoutMs: number): Promise<void> {
+	await new Promise<void>((resolve) => {
+		const timer = setTimeout(resolve, timeoutMs);
+		addEventListener(
+			"hashchange",
+			() => {
+				clearTimeout(timer);
+				resolve();
+			},
+			{ once: true },
+		);
+		location.hash = fragment;
+	});
+
+	// A hash router renders the new route on the frames after the event.
+	await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}
+
 function delay(milliseconds: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
@@ -604,6 +634,22 @@ async function restoreOriginalPage(
 	const state = await readPageState(browser);
 
 	if (state?.marked && withoutFragment(state.href) === wanted) {
+		const startFragment = fragmentOf(startHref);
+
+		// In a hash-routed app the fragment is the view, so a changed one is another page in the
+		// same document. Setting it back is a same-document navigation, so nothing reloads.
+		if (fragmentOf(state.href) !== startFragment) {
+			try {
+				await browser.evaluate(
+					restoreFragmentScript,
+					startFragment,
+					FRAGMENT_SETTLE_TIMEOUT_MS,
+				);
+			} catch (error) {
+				return `the page moved to ${state.href} during the run and could not be returned to ${startHref} (${errorMessage(error)})`;
+			}
+		}
+
 		return undefined;
 	}
 

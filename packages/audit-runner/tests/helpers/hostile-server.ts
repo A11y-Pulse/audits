@@ -49,6 +49,19 @@ const PAGES: Record<string, string> = {
 			`<label>Query <input id="jumpy" onfocus="history.back(); setTimeout(() => {}, ${BACK_SETTLE_MS})"></label>` +
 			`<div id="wide" style="width: 900px; height: 40px; background: #ccc">Wide</div></main>`,
 	),
+	// A hash-routed shop whose search field switches to the cart view on focus. Only the catalogue
+	// view has the wide element, so an audit that measures the cart misses it.
+	"/hash-route-on-focus.html": page(
+		"Routes on focus",
+		`${SKIP_LINK}<main id="main" tabindex="-1"></main>` +
+			`<script>const main = document.getElementById("main");` +
+			`const render = () => { main.innerHTML = location.hash === "#/cart"` +
+			` ? "<h1>Cart</h1><p>Your cart is empty</p>"` +
+			` : '<h1>Catalogue</h1><nav><a href="#/shirts">Shirts</a> <a href="#/shoes">Shoes</a></nav>' +` +
+			` '<label>Search <input id="jumpy" onfocus="location.hash = \\'#/cart\\'"></label>' +` +
+			` '<div id="wide" style="width: 900px; height: 40px; background: #ccc">Wide</div>'; };` +
+			`addEventListener("hashchange", render); render();</script>`,
+	),
 	"/alert-on-focus.html": page(
 		"Alerts on focus",
 		`${SKIP_LINK}<main id="main" tabindex="-1"><h1>Alerts</h1>` +

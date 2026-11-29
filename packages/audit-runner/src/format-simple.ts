@@ -21,13 +21,27 @@ const IMPACT_STYLES: Record<NonNullable<ImpactValue>, Style> = {
 	minor: "dim",
 };
 
+// Selectors, html and summaries come from the page, so they can carry terminal control sequences.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/g;
+
+/**
+ * Replace each control character in `text` with a visible `\xNN` escape.
+ */
+function escapeControls(text: string): string {
+	return text.replace(
+		CONTROL_CHARACTER,
+		(character) => `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`,
+	);
+}
+
 function formatTarget(node: NodeResult): string {
 	// Selectors inside iframes and shadow roots are nested arrays, outermost first.
-	return node.target.flat().join(" ▸ ");
+	return escapeControls(node.target.flat().join(" ▸ "));
 }
 
 function truncate(text: string, length: number): string {
-	const collapsed = text.replace(/\s+/g, " ").trim();
+	const collapsed = escapeControls(text.replace(/\s+/g, " ").trim());
 
 	return collapsed.length > length ? `${collapsed.slice(0, length - 1)}…` : collapsed;
 }
@@ -68,7 +82,8 @@ export function formatSimple(results: AxeResults, color: boolean): string {
 		color ? styleText(style, text, { validateStream: false }) : text;
 	const label = (text: string) => paint("dim", text.padEnd(NODE_LABEL_WIDTH));
 
-	const { violations, url } = results;
+	const { violations } = results;
+	const url = escapeControls(results.url);
 	const incomplete = results.incomplete ?? [];
 
 	const section = (result: Result, targetsShown: number): string => {
