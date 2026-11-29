@@ -1,5 +1,32 @@
 # @a11y-pulse/audit-runner
 
+## 0.12.2
+
+### Patch Changes
+
+- [`7a02f37`](https://github.com/A11y-Pulse/audits/commit/7a02f379c5c5d519f5b144c02a5cecdbe8373015) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - A hash-routed app that an audit moves to another view, such as from `#/catalogue` to `#/cart`, is returned to the view the run started on before the next audit, instead of being measured on the other view under the original URL. The fragment is set back without reloading the page.
+
+- [`7a02f37`](https://github.com/A11y-Pulse/audits/commit/7a02f379c5c5d519f5b144c02a5cecdbe8373015) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - The simple format prints control characters from the page as visible `\xNN` escapes. A selector, element's HTML, failure summary or URL can no longer move the cursor, clear the screen or restyle the terminal that shows the report.
+- Updated dependencies []:
+  - @a11y-pulse/browser-adaptor@0.12.2
+  - @a11y-pulse/context-change-on-focus-audit@0.12.2
+  - @a11y-pulse/disclosure-operability-audit@0.12.2
+  - @a11y-pulse/filename-alt-text-audit@0.12.2
+  - @a11y-pulse/focus-appearance-audit@0.12.2
+  - @a11y-pulse/focus-not-obscured-audit@0.12.2
+  - @a11y-pulse/focus-order-audit@0.12.2
+  - @a11y-pulse/keyboard-trap-audit@0.12.2
+  - @a11y-pulse/moving-content-audit@0.12.2
+  - @a11y-pulse/orphaned-tab-roles-audit@0.12.2
+  - @a11y-pulse/paste-blocking-audit@0.12.2
+  - @a11y-pulse/reflow-audit@0.12.2
+  - @a11y-pulse/resize-text-audit@0.12.2
+  - @a11y-pulse/skip-link-audit@0.12.2
+  - @a11y-pulse/suspicious-accessible-name-audit@0.12.2
+  - @a11y-pulse/tab-orchestrator@0.12.2
+  - @a11y-pulse/text-spacing-audit@0.12.2
+  - @a11y-pulse/unreachable-controls-audit@0.12.2
+
 ## 0.12.1
 
 ### Patch Changes
