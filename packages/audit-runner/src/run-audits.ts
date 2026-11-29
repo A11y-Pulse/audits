@@ -640,11 +640,7 @@ async function restoreOriginalPage(
 		// same document. Setting it back is a same-document navigation, so nothing reloads.
 		if (fragmentOf(state.href) !== startFragment) {
 			try {
-				await browser.evaluate(
-					restoreFragmentScript,
-					startFragment,
-					FRAGMENT_SETTLE_TIMEOUT_MS,
-				);
+				await browser.evaluate(restoreFragmentScript, startFragment, FRAGMENT_SETTLE_TIMEOUT_MS);
 			} catch (error) {
 				return `the page moved to ${state.href} during the run and could not be returned to ${startHref} (${errorMessage(error)})`;
 			}
