@@ -6,7 +6,7 @@
  */
 
 import type { Rect } from "@a11y-pulse/browser-adaptor";
-import { withHelpers } from "./compose-script";
+import { withHelpers } from "@a11y-pulse/browser-adaptor/dom";
 import type { StyleSnapshot } from "./types";
 
 export {

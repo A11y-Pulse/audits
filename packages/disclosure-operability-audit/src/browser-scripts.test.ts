@@ -312,6 +312,36 @@ describe("installDisclosureScript: finding triggers", () => {
 		});
 	});
 
+	it.each([
+		["#shipping", ["returns"], ["shipping"]],
+		["button", ["shipping", "returns"], []],
+		["#missing", ["shipping", "returns"], []],
+		["[", ["shipping", "returns"], []],
+		[["#shipping", "#returns"], [], ["shipping", "returns"]],
+		[["#missing", "#shipping"], ["returns"], ["shipping"]],
+		[["button", "#returns"], ["shipping"], ["returns"]],
+		[["[", "#shipping"], ["returns"], ["shipping"]],
+	])("excludes a trigger only when %j identifies it uniquely", (exclude, operated, excluded) => {
+		document.body.innerHTML = `
+			<button id="shipping" type="button" aria-expanded="false">Shipping</button>
+			<button id="returns" type="button" aria-expanded="false">Returns</button>
+		`;
+
+		const collection = install(20, 10, 5000, { exclude });
+
+		expect(ids(stash().slice(0, collection.triggers.length))).toEqual(operated);
+		expect(ids(stash().slice(collection.triggers.length))).toEqual(excluded);
+		expect(collection.skipped.map(({ reason }) => reason)).toEqual(excluded.map(() => "excluded"));
+	});
+
+	it("reports an excluded trigger as excluded whatever else would apply", () => {
+		document.body.innerHTML = `<button id="billing" type="button" aria-expanded="false" hidden>Billing</button>`;
+
+		expect(install(20, 10, 5000, { exclude: "#billing" }).skipped).toEqual([
+			expect.objectContaining({ reason: "excluded" }),
+		]);
+	});
+
 	it("samples evenly past the trigger limit and caps the skipped list", () => {
 		document.body.innerHTML = [
 			...Array.from(
@@ -355,7 +385,7 @@ describe("installDisclosureScript: driving a trigger", () => {
 			focused: false,
 			settling: false,
 			clicks: 0,
-			blocked: { submits: 0, navigations: 0 },
+			blocked: { submits: 0, navigations: 0, requests: 0 },
 		});
 
 		byId("toggle").setAttribute("aria-expanded", "true");
@@ -607,10 +637,18 @@ describe("installDisclosureScript: driving a trigger", () => {
 		// Stopped before the page's own handler, which might have sent the form by script.
 		expect(event.defaultPrevented).toBe(true);
 		expect(seen).toEqual([]);
-		expect(call<DisclosureReading>("read", 0).blocked).toEqual({ submits: 3, navigations: 0 });
+		expect(call<DisclosureReading>("read", 0).blocked).toEqual({
+			submits: 3,
+			navigations: 0,
+			requests: 0,
+		});
 
 		// The count starts again with each trigger.
-		expect(call<DisclosureReading>("begin", 0).blocked).toEqual({ submits: 0, navigations: 0 });
+		expect(call<DisclosureReading>("begin", 0).blocked).toEqual({
+			submits: 0,
+			navigations: 0,
+			requests: 0,
+		});
 
 		call("finish");
 

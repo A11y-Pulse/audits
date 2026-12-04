@@ -1,4 +1,5 @@
-import type { DisclosureSkipReason } from "./browser-scripts";
+import type { InterceptedRequest } from "@a11y-pulse/browser-adaptor";
+import type { DisclosureSkipReason } from "@a11y-pulse/browser-adaptor/dom";
 import type { DisclosureAttempt, DisclosureKey, DisclosureSignal } from "./classify";
 
 export type DisclosureTrigger = {
@@ -40,6 +41,12 @@ export type DisclosureTrigger = {
 
 	/** Whether it was left as it was found. */
 	restored: boolean;
+
+	/**
+	 * The first request the network layer stopped while it was operated, or null. A window the
+	 * adaptor only saw open is reported here too, with `prevented: false`.
+	 */
+	blockedRequest: InterceptedRequest | null;
 };
 
 export type DisclosureSkipped = {
@@ -61,10 +68,21 @@ export type DisclosureOperabilityResult = {
 	skipped: DisclosureSkipped[];
 
 	/**
-	 * Set when the audit stopped early: operating a trigger replaced the document. The triggers
-	 * after it were not checked and the page is no longer the one the audit started on.
+	 * Set when the audit stopped early. `navigated`: operating a trigger replaced the document, so
+	 * the triggers after it were not checked and the page is no longer the one the audit started
+	 * on. `requests-unblockable`: `requireRequestBlocking` was set and requests could not be
+	 * blocked, so no trigger was operated. `popup-escaped`: `requireRequestBlocking` was set and a
+	 * trigger opened a window the adaptor saw but could not stop, so a request may have been sent
+	 * and the triggers after it were not operated.
 	 */
-	stopped: "navigated" | null;
+	stopped: "navigated" | "requests-unblockable" | "popup-escaped" | null;
+
+	/**
+	 * `held` when requests that could change something, and page loads, were aborted at the network
+	 * layer while triggers were operated. `unavailable` when the adaptor could not block them, so
+	 * only the page's own form and navigation guards applied.
+	 */
+	requestBlocking: "held" | "unavailable";
 
 	summary: {
 		/** Triggers operated. Zero means inapplicable. */

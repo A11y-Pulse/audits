@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Focus moves after close</title><script src="toggle.js"></script></head><body>
+<input id="search" aria-label="Search">
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><input name="postcode"></div>
+<script>
+	let closed = false;
+
+	onShippingClick(() => {
+		setShipping(!shippingOpen());
+
+		if (shippingOpen()) {
+			document.querySelector("#ship input").focus();
+		} else {
+			closed = true;
+		}
+	});
+
+	// Once focus is put back after closing, move it on a little later: after the next paint, but well
+	// within the explorer's quiet period.
+	document.getElementById("search").addEventListener("focus", () => {
+		if (closed) {
+			closed = false;
+			setTimeout(() => document.getElementById("ship-toggle").focus(), 60);
+		}
+	});
+</script>
+</body></html>

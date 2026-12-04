@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout that tracks, then billing</title></head><body>
+<main>
+	<h1>Checkout</h1>
+	<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+	<div id="ship" hidden><input id="postcode" name="postcode"></div>
+	<div class="billing"><button id="bill-toggle" type="button" aria-expanded="false" aria-controls="bill">Billing</button></div>
+	<div id="bill" hidden><input id="card-name" name="card-name"></div>
+</main>
+<script>
+	// Runs before the shared toggler, so a collapsed trigger is being opened.
+	document.getElementById("ship-toggle").addEventListener("click", (event) => {
+		if (event.currentTarget.getAttribute("aria-expanded") === "false") {
+			fetch("/track", { method: "POST", body: "opened" }).catch(() => {});
+		}
+	});
+</script>
+<script src="toggle-all.js"></script>
+</body></html>

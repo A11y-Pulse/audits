@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panel the keyboard loads on demand</title>
+<style>
+	body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 40rem; }
+	[role="button"] { display: inline-block; padding: 0.5rem 0.75rem; border: 1px solid; cursor: pointer; }
+	[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+	<h1>Delivery</h1>
+	<!-- A click opens the panel at once. Enter and Space ask the server first, as a GraphQL query sent as POST does, and open once it has answered. -->
+	<div id="options" role="button" tabindex="0" aria-expanded="false" aria-controls="options-panel">Delivery options</div>
+	<div id="options-panel" hidden><p>Standard or next day.</p></div>
+</main>
+<script>
+	const button = document.getElementById("options");
+	const panel = document.getElementById("options-panel");
+
+	function toggle() {
+		const open = button.getAttribute("aria-expanded") !== "true";
+
+		button.setAttribute("aria-expanded", String(open));
+		panel.hidden = !open;
+	}
+
+	button.addEventListener("click", toggle);
+	button.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter" && event.key !== " ") {
+			return;
+		}
+
+		event.preventDefault();
+		fetch("/graphql", { method: "POST", body: "{ deliveryOptions }" })
+			.then(toggle)
+			.catch(() => {});
+	});
+</script>
+</body>
+</html>

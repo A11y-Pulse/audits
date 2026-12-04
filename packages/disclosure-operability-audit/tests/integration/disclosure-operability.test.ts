@@ -1,12 +1,16 @@
+import { readdirSync } from "node:fs";
 import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
 import { PlaywrightAdaptor } from "@a11y-pulse/browser-adaptor/playwright";
 import { PuppeteerAdaptor } from "@a11y-pulse/browser-adaptor/puppeteer";
 import {
 	type AdaptorFactories,
 	describeEachEngine,
+	type EnginePage,
 	type FixtureServer,
 	startFixtureServer,
+	withoutRequestBlocking,
 } from "@a11y-pulse/integration-harness";
+import type { Page as PuppeteerPage } from "puppeteer";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
 	type DisclosureOperabilityOptions,
@@ -14,10 +18,13 @@ import {
 	runDisclosureOperabilityAudit,
 } from "../../src/index";
 
+const FIXTURES = new URL("fixtures", import.meta.url);
+const SETTLE_MS = 200;
+
 let server: FixtureServer;
 
 beforeAll(async () => {
-	server = await startFixtureServer(new URL("fixtures", import.meta.url));
+	server = await startFixtureServer(FIXTURES);
 });
 
 afterAll(async () => {
@@ -89,8 +96,49 @@ function prepareScript(focusId: string | null, scrollY: number): void {
 	}
 }
 
+/** Take the Navigation API away, as on an engine without it, so the page cannot cancel a page load. */
+function hideNavigationApiScript(): void {
+	Object.defineProperty(window, "navigation", { value: undefined, configurable: true });
+}
+
 function selectors(items: readonly { selector: string }[]): string[] {
 	return items.map(({ selector }) => selector);
+}
+
+function settle(): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+}
+
+function posts(path: string): number {
+	return server.requests.filter((request) => request.method === "POST" && request.path === path)
+		.length;
+}
+
+/** Load `fixture` with no requests recorded yet. */
+async function load(page: EnginePage<BrowserAdaptor>, fixture: string): Promise<void> {
+	await page.goto(`${server.url}/${fixture}`);
+	server.requests.length = 0;
+}
+
+function clickScript(id: string): void {
+	document.getElementById(id)!.click();
+}
+
+/** The result less what only request blocking adds, to compare a guarded run with an unguarded one. */
+function withoutBlockingDetail(result: DisclosureOperabilityResult) {
+	const { requestBlocking: _, ...rest } = result;
+	const strip = (triggers: readonly DisclosureOperabilityResult["passed"][number][]) =>
+		triggers.map(({ blockedRequest: _request, attempts, ...trigger }) => ({
+			...trigger,
+			attempts: attempts.map(({ requestBlocked: _blocked, ...attempt }) => attempt),
+		}));
+
+	return {
+		...rest,
+		failed: strip(result.failed),
+		needsReview: strip(result.needsReview),
+		passed: strip(result.passed),
+	};
 }
 
 describeEachEngine<BrowserAdaptor>(
@@ -101,7 +149,13 @@ describeEachEngine<BrowserAdaptor>(
 
 		async function runFixture(
 			name: string,
-			setup: { focusId?: string; scrollY?: number; options?: DisclosureOperabilityOptions } = {},
+			setup: {
+				focusId?: string;
+				scrollY?: number;
+				options?: DisclosureOperabilityOptions;
+				unguarded?: boolean;
+				withoutNavigationApi?: boolean;
+			} = {},
 		): Promise<Run> {
 			const page = await engine.newPage();
 
@@ -109,8 +163,15 @@ describeEachEngine<BrowserAdaptor>(
 				await page.goto(`${server.url}/${name}`);
 				await page.adaptor.evaluate(prepareScript, setup.focusId ?? null, setup.scrollY ?? 0);
 
+				if (setup.withoutNavigationApi) {
+					await page.adaptor.evaluate(hideNavigationApiScript);
+				}
+
 				const before = await page.adaptor.evaluate(pageStateScript);
-				const result = await runDisclosureOperabilityAudit(page.adaptor, setup.options);
+				const result = await runDisclosureOperabilityAudit(
+					setup.unguarded ? withoutRequestBlocking(page.adaptor) : page.adaptor,
+					setup.options,
+				);
 				const after = await page.adaptor.evaluate(pageStateScript);
 
 				return { result, before, after };
@@ -141,6 +202,7 @@ describeEachEngine<BrowserAdaptor>(
 							expandedAfter: "true",
 							contentChanged: true,
 							restoredBy: "Enter",
+							requestBlocked: false,
 						},
 						{
 							key: "Space",
@@ -148,11 +210,13 @@ describeEachEngine<BrowserAdaptor>(
 							expandedAfter: "true",
 							contentChanged: true,
 							restoredBy: "Space",
+							requestBlocked: false,
 						},
 					],
 					pointer: { click: null, hover: null },
 					openedOnFocus: false,
 					restored: true,
+					blockedRequest: null,
 				},
 			]);
 			expect(result.stopped).toBeNull();
@@ -353,15 +417,17 @@ describeEachEngine<BrowserAdaptor>(
 		});
 
 		it("stops a trigger from loading another page, or stops itself where the engine cannot", async () => {
-			const { result, before, after } = await runFixture("navigates-on-activate.html");
+			// In the page through the Navigation API, and at the network layer where the page has none.
+			// Either way the audit carries on to the next trigger, which has no handler on this page.
+			for (const withoutNavigationApi of [false, true]) {
+				const { result, before, after } = await runFixture("navigates-on-activate.html", {
+					withoutNavigationApi,
+				});
 
-			expect(result.failed).toEqual([]);
-			expect(result.passed).toEqual([]);
-
-			if (before.canStopNavigation) {
-				// The navigation never happened, and the audit carried on to the next trigger, which
-				// has no handler on this page.
+				expect(result.failed).toEqual([]);
+				expect(result.passed).toEqual([]);
 				expect(result.stopped).toBeNull();
+				expect(result.requestBlocking).toBe("held");
 				expect(selectors(result.needsReview)).toEqual(["#go", "#later"]);
 				expect(result.needsReview[0]).toMatchObject({
 					signals: ["navigation-blocked"],
@@ -373,12 +439,209 @@ describeEachEngine<BrowserAdaptor>(
 				expect(result.summary).toMatchObject({ checked: 2, needsReview: 2, unchecked: 0 });
 				expect(after.url).toMatch(/\/navigates-on-activate\.html$/);
 				expect(after).toEqual(before);
-			} else {
-				expect(result.stopped).toBe("navigated");
-				expect(selectors(result.needsReview)).toEqual(["#go"]);
-				expect(result.needsReview[0]).toMatchObject({ signals: ["navigated"], restored: false });
-				expect(result.summary).toMatchObject({ checked: 1, needsReview: 1, unchecked: 1 });
-				expect(after.url).toMatch(/\/other\.html$/);
+
+				if (withoutNavigationApi || !before.canStopNavigation) {
+					expect(result.needsReview[0]?.blockedRequest).toMatchObject({
+						navigation: true,
+						url: expect.stringMatching(/\/other\.html$/),
+					});
+				} else {
+					expect(result.needsReview[0]?.blockedRequest).toBeNull();
+				}
+			}
+		});
+
+		it("stops itself where it cannot block", async () => {
+			const { result, after } = await runFixture("navigates-on-activate.html", {
+				unguarded: true,
+				withoutNavigationApi: true,
+			});
+
+			expect(result.requestBlocking).toBe("unavailable");
+			expect(result.failed).toEqual([]);
+			expect(result.passed).toEqual([]);
+			expect(result.stopped).toBe("navigated");
+			expect(selectors(result.needsReview)).toEqual(["#go"]);
+			expect(result.needsReview[0]).toMatchObject({ signals: ["navigated"], restored: false });
+			expect(result.summary).toMatchObject({ checked: 1, needsReview: 1, unchecked: 1 });
+			expect(after.url).toMatch(/\/other\.html$/);
+		});
+
+		// Blocking is meant to change these: their panels only open once a request returns, or they
+		// open a window that Puppeteer can only see.
+		const exempt = new Set([
+			"opens-after-post.html",
+			"keys-open-after-post.html",
+			"captured-submit-on-activate.html",
+		]);
+		const fixtures = readdirSync(FIXTURES).filter(
+			(name) => name.endsWith(".html") && !exempt.has(name),
+		);
+
+		it.each(fixtures)("does not change results on the existing fixtures: %s", async (fixture) => {
+			const unguarded = await runFixture(fixture, { unguarded: true });
+
+			// Asserted by the navigation tests above.
+			if (fixture === "navigates-on-activate.html" && !unguarded.before.canStopNavigation) {
+				return;
+			}
+
+			const guarded = await runFixture(fixture);
+
+			expect(withoutBlockingDetail(guarded.result)).toEqual(
+				withoutBlockingDetail(unguarded.result),
+			);
+		});
+
+		it("stops a request a trigger sends", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "posts-on-activate.html");
+				await page.adaptor.evaluate(clickScript, "q1");
+				await settle();
+
+				expect(posts("/track")).toBe(1);
+
+				await load(page, "posts-on-activate.html");
+				const result = await runDisclosureOperabilityAudit(page.adaptor);
+				await settle();
+
+				expect(posts("/track")).toBe(0);
+				expect(result.requestBlocking).toBe("held");
+				expect(result.failed).toEqual([]);
+				expect(result.needsReview).toEqual([]);
+				expect(selectors(result.passed)).toEqual(["#q1", "#q2", "#q3"]);
+
+				for (const trigger of result.passed) {
+					expect(trigger.blockedRequest).toEqual({
+						method: "POST",
+						url: expect.stringMatching(/\/track$/),
+						navigation: false,
+					});
+				}
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("does not fail a panel that needs its request", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "opens-after-post.html");
+				await page.adaptor.evaluate(clickScript, "options");
+				await settle();
+
+				expect(posts("/graphql")).toBe(1);
+
+				await load(page, "opens-after-post.html");
+				const result = await runDisclosureOperabilityAudit(page.adaptor);
+				await settle();
+
+				expect(posts("/graphql")).toBe(0);
+				expect(result.failed).toEqual([]);
+				expect(result.passed).toEqual([]);
+				expect(selectors(result.needsReview)).toEqual(["#options"]);
+				expect(result.needsReview[0]?.signals).toEqual(["request-blocked"]);
+				expect(result.needsReview[0]?.blockedRequest).toMatchObject({
+					method: "POST",
+					url: expect.stringMatching(/\/graphql$/),
+				});
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("does not fail a keyboard that needs its request when a click works without it", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "keys-open-after-post.html");
+				const unguarded = await runDisclosureOperabilityAudit(withoutRequestBlocking(page.adaptor));
+				await settle();
+
+				expect(posts("/graphql")).toBeGreaterThanOrEqual(1);
+				expect(selectors(unguarded.passed)).toEqual(["#options"]);
+
+				await load(page, "keys-open-after-post.html");
+				const result = await runDisclosureOperabilityAudit(page.adaptor);
+				await settle();
+
+				expect(posts("/graphql")).toBe(0);
+				expect(result.failed).toEqual([]);
+				expect(selectors(result.needsReview)).toEqual(["#options"]);
+				expect(result.needsReview[0]).toMatchObject({
+					signals: ["request-blocked"],
+					pointer: { click: true },
+				});
+				expect(result.needsReview[0]?.attempts.map(({ requestBlocked }) => requestBlocked)).toEqual(
+					[true, true],
+				);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("does not pass a trigger whose window the adaptor could only see open", async () => {
+			const control = await engine.newPage();
+
+			try {
+				await load(control, "captured-submit-on-activate.html");
+				await control.adaptor.evaluate(clickScript, "q1");
+				await settle();
+
+				expect(posts("/track")).toBe(1);
+			} finally {
+				await control.close();
+			}
+
+			// A fresh page each time, so no window an earlier run opened is still about.
+			for (const requireRequestBlocking of [false, true]) {
+				const page = await engine.newPage();
+
+				try {
+					await load(page, "captured-submit-on-activate.html");
+					const result = await runDisclosureOperabilityAudit(page.adaptor, {
+						requireRequestBlocking,
+					});
+					await settle();
+
+					expect(result.requestBlocking).toBe("held");
+
+					if (engine.driver === "puppeteer") {
+						expect(result.needsReview[0]).toMatchObject({
+							selector: "#q1",
+							signals: ["popup-escaped"],
+							blockedRequest: { popup: true, prevented: false },
+						});
+
+						expect(result.failed).toEqual([]);
+
+						if (requireRequestBlocking) {
+							expect(result.stopped).toBe("popup-escaped");
+							expect(result.passed).toEqual([]);
+							expect(result.summary).toMatchObject({ checked: 1, unchecked: 1 });
+						} else {
+							expect(result.stopped).toBeNull();
+							expect(selectors(result.needsReview)).toEqual(["#q1", "#q2"]);
+						}
+					} else {
+						// Firefox gives the stopped window focus, so the second row may not take it.
+						const triggers = [...result.failed, ...result.needsReview, ...result.passed];
+
+						expect(posts("/track")).toBe(0);
+						expect(result.stopped).toBeNull();
+						expect(result.summary.checked).toBe(2);
+						expect(triggers.flatMap(({ signals }) => signals)).not.toContain("popup-escaped");
+						expect(result.passed[0]).toMatchObject({
+							selector: "#q1",
+							blockedRequest: { popup: true, prevented: true },
+						});
+					}
+				} finally {
+					await page.close();
+				}
 			}
 		});
 
@@ -426,8 +689,20 @@ describeEachEngine<BrowserAdaptor>(
 					signals: ["keyboard-inoperable"],
 					keysTried: ["Enter", "Space"],
 					attempts: [
-						{ key: "Enter", expandedAfter: "false", contentChanged: false, restoredBy: null },
-						{ key: "Space", expandedAfter: "false", contentChanged: false, restoredBy: null },
+						{
+							key: "Enter",
+							expandedAfter: "false",
+							contentChanged: false,
+							restoredBy: null,
+							requestBlocked: false,
+						},
+						{
+							key: "Space",
+							expandedAfter: "false",
+							contentChanged: false,
+							restoredBy: null,
+							requestBlocked: false,
+						},
 					],
 					pointer: { click: true, hover: null },
 					restored: true,
@@ -443,6 +718,7 @@ describeEachEngine<BrowserAdaptor>(
 							expandedAfter: "true",
 							contentChanged: true,
 							restoredBy: "Enter",
+							requestBlocked: false,
 						},
 						{
 							key: "Space",
@@ -450,6 +726,7 @@ describeEachEngine<BrowserAdaptor>(
 							expandedAfter: "true",
 							contentChanged: true,
 							restoredBy: "Space",
+							requestBlocked: false,
 						},
 					]);
 				}
@@ -491,6 +768,31 @@ describeEachEngine<BrowserAdaptor>(
 				});
 
 				expect((await page.adaptor.evaluate(pageStateScript)).counters).toEqual({ submits: 1 });
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("keeps blocking while it puts focus back", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "posts-on-refocus.html");
+				await runDisclosureOperabilityAudit(withoutRequestBlocking(page.adaptor));
+				await settle();
+
+				expect(posts("/focused")).toBe(1);
+
+				await load(page, "posts-on-refocus.html");
+				const result = await runDisclosureOperabilityAudit(page.adaptor, {
+					requireRequestBlocking: true,
+				});
+				await settle();
+
+				expect(posts("/focused")).toBe(0);
+				expect(result.requestBlocking).toBe("held");
+				expect(selectors(result.passed)).toEqual(["#shipping-toggle"]);
+				expect((await page.adaptor.evaluate(pageStateScript)).focused).toBe("search");
 			} finally {
 				await page.close();
 			}
@@ -631,6 +933,32 @@ describeEachEngine<BrowserAdaptor>(
 			});
 		});
 
+		it("never touches a trigger the caller excluded", async () => {
+			const { result, before, after } = await runFixture("destructive-name.html", {
+				options: { exclude: "#notifications" },
+			});
+
+			expect(after.counters).toEqual(before.counters);
+			expect(result.skipped.map(({ selector, reason }) => [selector, reason])).toEqual([
+				["#delete-account", "risky-name"],
+				["#sign-out", "risky-name"],
+				["#remove-card", "risky-name"],
+				["#notifications", "excluded"],
+			]);
+			expect(result.needsReview).toEqual([]);
+			expect(selectors(result.passed)).toEqual(["#privacy-toggle"]);
+			expect(after).toEqual(before);
+		});
+
+		it("operates every trigger when the exclude selector cannot be parsed", async () => {
+			const { result, after } = await runFixture("destructive-name.html", {
+				options: { exclude: "#notifications[" },
+			});
+
+			expect(after.counters.notifications).toBe(1);
+			expect(result.skipped.map(({ reason }) => reason)).not.toContain("excluded");
+		});
+
 		it("waits for a toggle that takes half a second to act", async () => {
 			const { result, before, after } = await runFixture("slow-toggle.html");
 
@@ -673,9 +1001,57 @@ describeEachEngine<BrowserAdaptor>(
 				passed: [],
 				skipped: [],
 				stopped: null,
+				requestBlocking: "held",
 				summary: { checked: 0, failed: 0, needsReview: 0, passed: 0, skipped: 0, unchecked: 0 },
 			});
 			expect(after).toEqual(before);
+		});
+	},
+);
+
+const puppeteerPages = new WeakMap<BrowserAdaptor, PuppeteerPage>();
+const ONLY_PUPPETEER_DECLINES = "only Puppeteer declines to block";
+
+describeEachEngine<BrowserAdaptor>(
+	"disclosure operability audit beside a caller's request handling (integration)",
+	{
+		adaptor: {
+			puppeteer: (page) => {
+				const adaptor = new PuppeteerAdaptor(page);
+
+				puppeteerPages.set(adaptor, page);
+
+				return adaptor;
+			},
+			playwright: (page) => new PlaywrightAdaptor(page),
+		},
+		unsupported: {
+			"playwright-chromium": ONLY_PUPPETEER_DECLINES,
+			"playwright-firefox": ONLY_PUPPETEER_DECLINES,
+			"playwright-webkit": ONLY_PUPPETEER_DECLINES,
+		},
+	},
+	(engine) => {
+		it("runs unguarded when a Puppeteer page already has a request listener", async () => {
+			const page = await engine.newPage();
+
+			try {
+				puppeteerPages.get(page.adaptor)!.on("request", () => {});
+				await load(page, "posts-on-activate.html");
+				const result = await runDisclosureOperabilityAudit(page.adaptor);
+				await settle();
+
+				expect(result.requestBlocking).toBe("unavailable");
+				expect(selectors(result.passed)).toEqual(["#q1", "#q2", "#q3"]);
+				expect(result.passed.map(({ blockedRequest }) => blockedRequest)).toEqual([
+					null,
+					null,
+					null,
+				]);
+				expect(posts("/track")).toBeGreaterThanOrEqual(3);
+			} finally {
+				await page.close();
+			}
 		});
 	},
 );

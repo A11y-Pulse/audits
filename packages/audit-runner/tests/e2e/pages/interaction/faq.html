@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Help | Trailhead Outfitters</title>
+<link rel="stylesheet" href="../assets/storefront.css">
+</head>
+<body>
+<a id="skip-link" class="sr-only-focusable" href="#main">Skip to main content</a>
+
+<main id="main" tabindex="-1">
+	<h1>Help</h1>
+
+	<section aria-labelledby="faq-heading">
+		<h2 id="faq-heading">Frequently asked questions</h2>
+		<ul class="faq">
+			<li class="faq-item"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-1">Question 1</button><div id="faq-1" hidden><p>Order number <input name="order-1"></p></div></li>
+			<li class="faq-item"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-2">Question 2</button><div id="faq-2" hidden><p>Order number <input name="order-2"></p></div></li>
+			<li class="faq-item"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-3">Question 3</button><div id="faq-3" hidden><p>Order number <input name="order-3"></p></div></li>
+			<li class="faq-item"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-4">Question 4</button><div id="faq-4" hidden><p>Order number <input name="order-4"></p></div></li>
+			<li class="faq-item"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-5">Question 5</button><div id="faq-5" hidden><p>Order number <input name="order-5"></p></div></li>
+		</ul>
+	</section>
+
+	<section>
+		<h2><button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button></h2>
+		<div id="ship" hidden>
+			<p>Postcode <input id="postcode" name="postcode" autocomplete="postal-code"></p>
+		</div>
+	</section>
+</main>
+
+<script>
+	for (const trigger of document.querySelectorAll("button[aria-expanded]")) {
+		trigger.addEventListener("click", () => {
+			const open = trigger.getAttribute("aria-expanded") !== "true";
+			trigger.setAttribute("aria-expanded", String(open));
+			document.getElementById(trigger.getAttribute("aria-controls")).hidden = !open;
+		});
+	}
+</script>
+</body>
+</html>

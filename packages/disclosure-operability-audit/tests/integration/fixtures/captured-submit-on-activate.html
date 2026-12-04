@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Questions that report to a new window</title>
+<script>
+	const submit = HTMLFormElement.prototype.submit;
+</script>
+<style>
+	body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 40rem; }
+	.faq-question { font: inherit; width: 100%; text-align: left; padding: 0.75rem; }
+	[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+	<h1>Questions</h1>
+	<!-- Each row reports that it was opened by posting a form to a new window, with the native submit() saved before any script could replace it. -->
+	<form id="track" method="post" action="/track" target="_blank"><input type="hidden" name="opened" value="1"></form>
+	<button id="q1" class="faq-question" type="button" aria-expanded="false" aria-controls="a1">When will my order arrive?</button>
+	<div id="a1" hidden><p>Within three working days.</p></div>
+	<button id="q2" class="faq-question" type="button" aria-expanded="false" aria-controls="a2">Can I change my order?</button>
+	<div id="a2" hidden><p>Until it has been packed.</p></div>
+</main>
+<script>
+	for (const button of document.querySelectorAll(".faq-question")) {
+		button.addEventListener("click", () => {
+			const open = button.getAttribute("aria-expanded") !== "true";
+
+			button.setAttribute("aria-expanded", String(open));
+			document.getElementById(button.getAttribute("aria-controls")).hidden = !open;
+
+			if (open) {
+				submit.call(document.getElementById("track"));
+			}
+		});
+	}
+</script>
+</body>
+</html>

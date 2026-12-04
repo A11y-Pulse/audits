@@ -1,6 +1,6 @@
 {
 	"name": "@a11y-pulse/filename-alt-text-audit",
-	"version": "0.12.2",
+	"version": "0.12.1",
 	"description": "WCAG 1.1.1 Non-text Content audit that flags images whose alt text is their own filename, a camera file name, or placeholder text (failure F30).",
 	"type": "module",
 	"license": "SEE LICENSE IN LICENSE.md",
@@ -51,13 +51,13 @@
 		"access": "public"
 	},
 	"dependencies": {
-		"@a11y-pulse/browser-adaptor": "0.12.2"
+		"@a11y-pulse/browser-adaptor": "0.12.1"
 	},
 	"devDependencies": {
 		"@types/pngjs": "^6.0.5",
 		"happy-dom": "^21.0.4",
 		"playwright-core": "^1.65.0",
 		"pngjs": "^7.0.0",
-		"puppeteer": "^25.19.0"
+		"puppeteer": "^25.17.0"
 	}
 }

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Form POST to a new window</title></head><body>
+<form id="order" method="post" action="/order" target="_blank">
+	<input name="item" value="1">
+	<button id="go" type="button">Order</button>
+</form>
+<script>
+	document.getElementById("go").addEventListener("click", () => {
+		document.getElementById("order").submit();
+	});
+</script>
+</body></html>

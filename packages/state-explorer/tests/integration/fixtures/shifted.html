@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Shifted</title><script src="disclosures.js"></script></head><body>
+<div class="row">
+	<button id="first" class="kind-a" type="button" aria-expanded="false" aria-controls="panel-a">First</button>
+	<button id="second" class="kind-b" type="button" aria-expanded="false" aria-controls="panel-b2">Second</button>
+	<button id="third" class="kind-b" type="button" aria-expanded="false" aria-controls="panel-b3">Third</button>
+</div>
+<div id="panel-a" hidden><input name="a"></div>
+<div id="panel-b2" hidden><input name="b2"></div>
+<div id="panel-b3" hidden><input name="b3"></div>
+<script>
+	document.getElementById("first").addEventListener("click", () => {
+		if (!document.getElementById("inserted")) {
+			const inserted = document.createElement("button");
+			inserted.id = "inserted";
+			inserted.className = "kind-a";
+			inserted.type = "button";
+			inserted.textContent = "Inserted";
+			inserted.setAttribute("aria-expanded", "false");
+			inserted.setAttribute("aria-controls", "panel-a");
+			document.getElementById("second").before(inserted);
+		}
+	});
+</script>
+</body></html>

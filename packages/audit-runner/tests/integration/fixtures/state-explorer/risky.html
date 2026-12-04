@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Account</title></head><body>
+<main>
+	<h1>Account</h1>
+	<button id="delete" type="button" aria-expanded="false" aria-controls="confirm">Delete account</button>
+	<div id="confirm" hidden><input name="reason"></div>
+</main>
+<script>
+	document.getElementById("delete").addEventListener("click", () => {
+		fetch("/delete", { method: "POST", body: "account" }).catch(() => {});
+	});
+</script>
+<script src="toggle-all.js"></script>
+</body></html>

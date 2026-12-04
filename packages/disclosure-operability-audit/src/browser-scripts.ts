@@ -1,23 +1,7 @@
-/** Why a trigger was found but left alone. */
-export type DisclosureSkipReason =
-	/** Not rendered, so no one can operate it as the page stands. */
-	| "hidden"
-	/** Disabled, `aria-disabled` or inside inert content. */
-	| "disabled"
-	/** A link that would leave the page, or a control inside one. */
-	| "navigating-link"
-	/** A submit or reset button, which would send or clear its form. */
-	| "submits-form"
-	/** A checkbox, radio button or switch: operating it changes a value, and Enter in a native one submits its form. */
-	| "checkable"
-	/** Its name suggests an action that cannot be undone, such as "Delete account" or "Sign out". */
-	| "risky-name"
-	/** A text field or combobox, which opens by typing or arrow keys, not Enter. */
-	| "text-entry"
-	/** A tree item, grid row or similar, which expands with arrow keys inside its widget. */
-	| "composite-item"
-	/** Not focusable itself but wraps something that is: the state sits on a container. */
-	| "state-on-container";
+import * as dom from "@a11y-pulse/browser-adaptor/dom";
+
+// Use local names so the test runner preserves helper references in the serialized script.
+const { ariaRole, controlledElements, everyElement, findDisclosureTriggers, isShown } = dom;
 
 /** A trigger as it was found, before anything was pressed. */
 export type CollectedTrigger = {
@@ -42,7 +26,7 @@ export type CollectedTrigger = {
 	link: boolean;
 };
 
-export type CollectedSkip = { html: string; reason: DisclosureSkipReason };
+export type CollectedSkip = { html: string; reason: dom.DisclosureSkipReason };
 
 export type DisclosureCollection = {
 	/** Triggers to exercise, in document order. `window[stashKey][i]` is the element. */
@@ -78,19 +62,18 @@ export type DisclosureReading = {
 	settling: boolean;
 	/** Clicks the browser itself delivered to the trigger since it was begun, as a key press does. */
 	clicks: number;
-	/** Form submissions and navigations to another document stopped since the trigger was begun. */
-	blocked: { submits: number; navigations: number };
+	/**
+	 * Form submissions, navigations to another document and other requests stopped since the
+	 * trigger was begun. The page only counts what it stops itself; the host adds what the network
+	 * layer stopped.
+	 */
+	blocked: { submits: number; navigations: number; requests: number };
 };
 
 /** What the audit is about to do to a trigger. */
 export type DisclosureAction = "key" | "click";
 
-export type DisclosureInstallOptions = {
-	/** Also treat a button with `aria-controls`, no `aria-expanded` and a hidden target as a trigger. */
-	includeControlsOnly?: boolean;
-	/** Source of a case-insensitive pattern: a trigger whose name matches is not operated. */
-	riskyNamePattern?: string | null;
-};
+export type DisclosureInstallOptions = dom.DisclosureTriggerOptions;
 
 export type DisclosureApi = {
 	begin(index: number): DisclosureReading;
@@ -116,14 +99,12 @@ export type DisclosureGone = { gone: true };
  * elements on `window[stashKey + "Controls"]`) and leave the functions the audit drives them with
  * on `window[stashKey + "Api"]`.
  *
- * A trigger is an element with `aria-expanded`. With `includeControlsOnly`, so is a button-like
- * element whose `aria-controls` names content that is not rendered. Native `<details>` and
- * `<select>` are not triggers.
+ * The triggers are those `findDisclosureTriggers` finds eligible, and those it skips are listed.
  *
  * Until `finish` is called, form submissions and navigations to another document are stopped, so
  * that nothing a trigger does can send data or leave the page.
  */
-export function installDisclosureScript(
+function installDisclosureScript(
 	stashKey: string,
 	triggerLimit: number,
 	skipLimit: number,
@@ -132,315 +113,19 @@ export function installDisclosureScript(
 ): DisclosureCollection {
 	const HTML_LIMIT = 2000;
 	const COMPOSITE = "[role=menu],[role=menubar],[role=toolbar],[role=tablist],[role=listbox]";
-	const COMPOSITE_ITEM = new Set([
-		"treeitem",
-		"row",
-		"gridcell",
-		"columnheader",
-		"rowheader",
-		"option",
-		"tab",
-	]);
-	const NOT_A_DISCLOSURE = new Set([
-		"tab",
-		"combobox",
-		"scrollbar",
-		"slider",
-		"spinbutton",
-		"textbox",
-		"searchbox",
-		"radio",
-		"checkbox",
-		"switch",
-		"option",
-		"treeitem",
-		"row",
-		"gridcell",
-	]);
-	const CHECKABLE = new Set(["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"]);
-	const riskyName = options.riskyNamePattern ? new RegExp(options.riskyNamePattern, "i") : null;
-	const FOCUSABLE =
-		"a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=''],[contenteditable=true]";
-
-	function everyElement(root: ParentNode, out: Element[]): Element[] {
-		for (const element of root.querySelectorAll("*")) {
-			out.push(element);
-
-			if (element.shadowRoot) {
-				everyElement(element.shadowRoot, out);
-			}
-		}
-
-		return out;
-	}
-
-	/**
-	 * Whether the element is on show to the user. With `anywhere`, an element parked outside the
-	 * document still counts: only whether it is rendered at all is asked.
-	 */
-	function isShown(element: Element, anywhere = false): boolean {
-		const rect = element.getBoundingClientRect();
-
-		if (rect.width <= 0 || rect.height <= 0) {
-			return false;
-		}
-
-		// Parked off the top or either side of the document, where no scrolling reaches it.
-		const pageWidth = Math.max(document.documentElement.scrollWidth, window.innerWidth);
-
-		if (
-			!anywhere &&
-			(rect.right + window.scrollX <= 0 ||
-				rect.bottom + window.scrollY <= 0 ||
-				rect.left + window.scrollX >= pageWidth)
-		) {
-			return false;
-		}
-
-		if (typeof element.checkVisibility !== "function") {
-			return true;
-		}
-
-		return element.checkVisibility({
-			opacityProperty: true,
-			visibilityProperty: true,
-			// The older names, for engines that shipped before the rename.
-			checkOpacity: true,
-			checkVisibilityCSS: true,
-		});
-	}
-
-	function role(element: Element): string | null {
-		return element.getAttribute("role")?.trim().toLowerCase() || null;
-	}
-
-	function controlled(element: Element): Element[] {
-		const root = element.getRootNode() as Document | ShadowRoot;
-		const found: Element[] = [];
-
-		for (const id of (element.getAttribute("aria-controls") ?? "").split(/\s+/)) {
-			const target =
-				id && typeof root.getElementById === "function" ? root.getElementById(id) : null;
-
-			if (target) {
-				found.push(target);
-			}
-		}
-
-		return found;
-	}
-
-	function navigates(element: Element): boolean {
-		const link = element.closest("a[href], area[href]");
-
-		if (!link) {
-			return false;
-		}
-
-		const href = (link.getAttribute("href") ?? "").trim();
-
-		return !(href === "" || href.startsWith("#") || /^javascript:/i.test(href));
-	}
-
-	function submits(element: Element): boolean {
-		if (element instanceof HTMLButtonElement) {
-			return element.form !== null && element.type !== "button";
-		}
-
-		if (element instanceof HTMLInputElement) {
-			return element.type === "submit" || element.type === "image" || element.type === "reset";
-		}
-
-		return false;
-	}
-
-	/** A control that holds a value. Operating it changes the value, and Enter in a native one submits. */
-	function isCheckable(element: Element): boolean {
-		if (element instanceof HTMLInputElement) {
-			return element.type === "checkbox" || element.type === "radio";
-		}
-
-		const elementRole = role(element);
-
-		return elementRole !== null && CHECKABLE.has(elementRole);
-	}
-
-	/** The trigger's name, near enough to match words in: labels first, then its own text. */
-	function nameOf(element: Element): string {
-		const root = element.getRootNode() as Document | ShadowRoot;
-		let parts: string[] = [];
-
-		for (const id of (element.getAttribute("aria-labelledby") ?? "").split(/\s+/)) {
-			const label =
-				id && typeof root.getElementById === "function" ? root.getElementById(id) : null;
-
-			if (label) {
-				parts.push(label.textContent ?? "");
-			}
-		}
-
-		if (parts.join("").trim() === "") {
-			parts = [element.getAttribute("aria-label") ?? ""];
-		}
-
-		if (parts.join("").trim() === "") {
-			parts = [element.textContent ?? ""];
-
-			for (const named of element.querySelectorAll("img[alt], [aria-label]")) {
-				parts.push(named.getAttribute("alt") ?? named.getAttribute("aria-label") ?? "");
-			}
-
-			if (element instanceof HTMLInputElement) {
-				parts.push(element.value);
-			}
-
-			parts.push(element.getAttribute("title") ?? "");
-		}
-
-		return parts.join(" ").replace(/\s+/g, " ").trim();
-	}
-
-	function isTextEntry(element: Element): boolean {
-		if (role(element) === "combobox" || element instanceof HTMLTextAreaElement) {
-			return true;
-		}
-
-		if (element instanceof HTMLInputElement) {
-			return !["button", "checkbox", "radio"].includes(element.type);
-		}
-
-		return element instanceof HTMLElement && element.isContentEditable;
-	}
-
-	function isDisabled(element: Element): boolean {
-		return (
-			(element as HTMLButtonElement).disabled === true ||
-			element.getAttribute("aria-disabled") === "true" ||
-			element.closest("[inert]") !== null ||
-			element.closest("fieldset[disabled]") !== null
-		);
-	}
-
-	function isButtonLike(element: Element): boolean {
-		const tag = element.localName;
-
-		return (
-			tag === "button" ||
-			role(element) === "button" ||
-			role(element) === "menuitem" ||
-			(element instanceof HTMLInputElement && element.type === "button") ||
-			(tag === "a" && !navigates(element)) ||
-			element.hasAttribute("tabindex")
-		);
-	}
-
-	/** Whether `element` declares itself a disclosure trigger. */
-	function isTrigger(element: Element): boolean {
-		const tag = element.localName;
-
-		if (tag === "details" || tag === "summary" || tag === "select" || tag === "option") {
-			return false;
-		}
-
-		if (element.hasAttribute("aria-expanded")) {
-			return true;
-		}
-
-		if (!options.includeControlsOnly || !element.hasAttribute("aria-controls")) {
-			return false;
-		}
-
-		// With no expanded state, only a button whose target is not on show can be a disclosure.
-		// A dialog's opener is not one: a dialog has no expanded state to report.
-		const elementRole = role(element);
-		const popup = element.getAttribute("aria-haspopup");
-
-		if (
-			(elementRole !== null && NOT_A_DISCLOSURE.has(elementRole)) ||
-			popup === "dialog" ||
-			!isButtonLike(element) ||
-			isTextEntry(element)
-		) {
-			return false;
-		}
-
-		const targets = controlled(element);
-
-		return targets.length > 0 && targets.every((target) => !isShown(target));
-	}
-
-	function skipReason(element: Element): DisclosureSkipReason | null {
-		if (!isShown(element)) {
-			return "hidden";
-		}
-
-		if (isDisabled(element)) {
-			return "disabled";
-		}
-
-		if (isCheckable(element)) {
-			return "checkable";
-		}
-
-		if (isTextEntry(element)) {
-			return "text-entry";
-		}
-
-		const elementRole = role(element);
-
-		if (elementRole !== null && COMPOSITE_ITEM.has(elementRole)) {
-			return "composite-item";
-		}
-
-		if (navigates(element)) {
-			return "navigating-link";
-		}
-
-		if (submits(element)) {
-			return "submits-form";
-		}
-
-		if (riskyName?.test(nameOf(element))) {
-			return "risky-name";
-		}
-
-		const focusable = element instanceof HTMLElement && element.tabIndex >= 0;
-
-		if (!focusable && !element.hasAttribute("tabindex") && element.querySelector(FOCUSABLE)) {
-			return "state-on-container";
-		}
-
-		return null;
-	}
 
 	function html(element: Element): string {
 		return element.outerHTML.slice(0, HTML_LIMIT);
 	}
 
-	const eligible: Element[] = [];
-	const skippedElements: Element[] = [];
-	const skipped: CollectedSkip[] = [];
-	let skippedTotal = 0;
-
-	for (const element of everyElement(document, [])) {
-		if (!isTrigger(element)) {
-			continue;
-		}
-
-		const reason = skipReason(element);
-
-		if (reason === null) {
-			eligible.push(element);
-			continue;
-		}
-
-		skippedTotal++;
-
-		if (skipped.length < skipLimit) {
-			skipped.push({ html: html(element), reason });
-			skippedElements.push(element);
-		}
-	}
+	const { eligible, skipped: left } = findDisclosureTriggers(options);
+	const listed = left.slice(0, skipLimit);
+	const skippedElements = listed.map(({ element }) => element);
+	const skipped: CollectedSkip[] = listed.map(({ element, reason }) => ({
+		html: html(element),
+		reason,
+	}));
+	const skippedTotal = left.length;
 
 	// Past the limit, take an even sample so a long page is covered from top to bottom.
 	const sampled =
@@ -454,7 +139,7 @@ export function installDisclosureScript(
 	const store = window as unknown as Record<string, unknown>;
 
 	store[stashKey] = [...sampled, ...skippedElements];
-	store[`${stashKey}Controls`] = sampled.map((trigger) => controlled(trigger)[0] ?? null);
+	store[`${stashKey}Controls`] = sampled.map((trigger) => controlledElements(trigger)[0] ?? null);
 
 	function deepActiveElement(): Element | null {
 		let active = document.activeElement;
@@ -475,7 +160,7 @@ export function installDisclosureScript(
 	let focusAtBegin: Element | null = null;
 	let clicks = 0;
 	let geometry = "";
-	const blocked = { submits: 0, navigations: 0 };
+	const blocked = { submits: 0, navigations: 0, requests: 0 };
 
 	// Nothing a trigger does may send a form or leave the page while the audit is running.
 	const onSubmit = (event: Event): void => {
@@ -629,7 +314,7 @@ export function installDisclosureScript(
 
 	function read(index: number): DisclosureReading {
 		const trigger = sampled[index]!;
-		const targets = controlled(trigger);
+		const targets = controlledElements(trigger);
 		let appeared: number | null = null;
 		let disappeared: number | null = null;
 
@@ -686,7 +371,8 @@ export function installDisclosureScript(
 			clicks = 0;
 			blocked.submits = 0;
 			blocked.navigations = 0;
-			geometry = geometryOf(controlled(trigger));
+			blocked.requests = 0;
+			geometry = geometryOf(controlledElements(trigger));
 
 			return read(index);
 		},
@@ -789,12 +475,12 @@ export function installDisclosureScript(
 	return {
 		triggers: sampled.map((trigger) => ({
 			html: html(trigger),
-			role: role(trigger),
+			role: ariaRole(trigger),
 			expanded: trigger.getAttribute("aria-expanded"),
-			hasControlled: controlled(trigger).length > 0,
+			hasControlled: controlledElements(trigger).length > 0,
 			inTabOrder: trigger instanceof HTMLElement && trigger.tabIndex >= 0,
 			inComposite: trigger.closest(COMPOSITE) !== null,
-			spaceExpected: trigger.localName === "button" || role(trigger) === "button",
+			spaceExpected: trigger.localName === "button" || ariaRole(trigger) === "button",
 			link: trigger.localName === "a" && trigger.hasAttribute("href"),
 		})),
 		skipped,
@@ -802,6 +488,13 @@ export function installDisclosureScript(
 		eligible: eligible.length,
 	};
 }
+
+const composedInstallScript = dom.withHelpers(
+	dom.DISCLOSURE_TRIGGER_HELPERS,
+	installDisclosureScript,
+);
+
+export { composedInstallScript as installDisclosureScript };
 
 /**
  * Call one of the functions installDisclosureScript left on the page. Answers `{ gone: true }` when

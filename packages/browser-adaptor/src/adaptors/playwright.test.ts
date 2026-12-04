@@ -306,3 +306,315 @@ describe("PlaywrightAdaptor.ensureFocusReporting", () => {
 		warn.mockRestore();
 	});
 });
+
+describe("PlaywrightAdaptor.blockRequests", () => {
+	type RouteHandler = (route: unknown) => Promise<void>;
+
+	type SendOptions = {
+		fails?: Error;
+		navigation?: boolean;
+		/**
+		 * Whose request it is: the wrapped page's, a window it opened, a tab that was open before
+		 * blocking began, or one Playwright has no page for.
+		 */
+		owner?: "wrapped" | "popup" | "sibling" | "none";
+		worker?: boolean;
+		/** Which routes it meets: the page's, or the context's once the page's fell back. */
+		via?: "page" | "context";
+	};
+
+	function routingPage(): {
+		page: Page;
+		handlers: RouteHandler[];
+		contextHandlers: RouteHandler[];
+		pageListeners: ((opened: unknown) => void)[];
+		unroute: ReturnType<typeof vi.fn>;
+		contextUnroute: ReturnType<typeof vi.fn>;
+		send: (
+			method: string,
+			url: string,
+			options?: SendOptions,
+		) => Promise<{ abort: ReturnType<typeof vi.fn>; fallback: ReturnType<typeof vi.fn> }>;
+	} {
+		const handlers: RouteHandler[] = [];
+		const contextHandlers: RouteHandler[] = [];
+		const pageListeners: ((opened: unknown) => void)[] = [];
+		const remover = (list: unknown[]) =>
+			vi.fn(async (_url: string, handler: unknown) => {
+				const at = list.indexOf(handler);
+
+				if (at !== -1) {
+					list.splice(at, 1);
+				}
+			});
+		const unroute = remover(handlers);
+		const contextUnroute = remover(contextHandlers);
+		const context = {
+			route: async (_url: string, handler: RouteHandler) => {
+				contextHandlers.push(handler);
+			},
+			unroute: contextUnroute,
+			on: (_event: string, listener: (opened: unknown) => void) => {
+				pageListeners.push(listener);
+			},
+			off: (_event: string, listener: (opened: unknown) => void) => {
+				pageListeners.splice(pageListeners.indexOf(listener), 1);
+			},
+		};
+		const page = {
+			route: async (_url: string, handler: RouteHandler) => {
+				handlers.push(handler);
+			},
+			unroute,
+			context: () => context,
+		} as unknown as Page;
+		const sibling = {};
+		const mainFrame = { page: () => page };
+		const popupFrame = { page: () => ({}) };
+		const siblingFrame = { page: () => sibling };
+		(context as unknown as { pages: () => unknown[] }).pages = () => [sibling, page];
+		(page as unknown as { mainFrame: () => unknown }).mainFrame = () => mainFrame;
+
+		return {
+			page,
+			handlers,
+			contextHandlers,
+			pageListeners,
+			unroute,
+			contextUnroute,
+			send: async (method, url, options = {}) => {
+				const { fails, navigation = false, owner = "wrapped", worker = false } = options;
+				const via = options.via ?? (owner === "wrapped" && !worker ? "page" : "context");
+				const settle = async (): Promise<void> => {
+					if (fails) {
+						throw fails;
+					}
+				};
+				const route = {
+					request: () => ({
+						method: () => method,
+						url: () => url,
+						isNavigationRequest: () => navigation,
+						serviceWorker: () => (worker ? {} : null),
+						frame: () => {
+							if (owner === "none" || worker) {
+								throw new Error("Service Worker requests do not have an associated frame.");
+							}
+
+							return owner === "wrapped"
+								? mainFrame
+								: owner === "sibling"
+									? siblingFrame
+									: popupFrame;
+						},
+					}),
+					abort: vi.fn(settle),
+					fallback: vi.fn(settle),
+				};
+
+				for (const handler of [...(via === "page" ? handlers : contextHandlers)]) {
+					await handler(route);
+				}
+
+				return route;
+			},
+		};
+	}
+
+	const blockPosts = (request: { method: string }): boolean => request.method === "POST";
+
+	it("aborts a request the filter blocks and reports it", async () => {
+		const { page, send } = routingPage();
+		const onBlocked = vi.fn();
+		await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const route = await send("POST", "https://example.test/cart");
+
+		expect(route.abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
+		expect(route.fallback).not.toHaveBeenCalled();
+		expect(onBlocked).toHaveBeenCalledExactlyOnceWith({
+			method: "POST",
+			url: "https://example.test/cart",
+			navigation: false,
+		});
+	});
+
+	it("aborts a blocked navigation so the page keeps its document", async () => {
+		const { page, send } = routingPage();
+		const onBlocked = vi.fn();
+		await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const route = await send("POST", "https://example.test/order", { navigation: true });
+
+		expect(route.abort).toHaveBeenCalledExactlyOnceWith("aborted");
+		expect(onBlocked).toHaveBeenCalledExactlyOnceWith({
+			method: "POST",
+			url: "https://example.test/order",
+			navigation: true,
+		});
+	});
+
+	it("continues one it does not", async () => {
+		const { page, send } = routingPage();
+		const onBlocked = vi.fn();
+		await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const route = await send("GET", "https://example.test/pixel.svg");
+
+		expect(route.fallback).toHaveBeenCalledExactlyOnceWith();
+		expect(route.abort).not.toHaveBeenCalled();
+		expect(onBlocked).not.toHaveBeenCalled();
+	});
+
+	it("release is idempotent", async () => {
+		const { page, handlers, unroute } = routingPage();
+		const release = await new PlaywrightAdaptor(page).blockRequests(blockPosts, () => {});
+
+		await Promise.all([release(), release()]);
+		await release();
+
+		expect(handlers).toHaveLength(0);
+		expect(unroute).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports a blocked request before aborting it, even when reporting throws", async () => {
+		const { page, send } = routingPage();
+		const onBlocked = vi.fn(() => {
+			throw new Error("report failed");
+		});
+		await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const route = await send("POST", "https://example.test/order");
+
+		expect(route.abort).toHaveBeenCalledTimes(1);
+		expect(onBlocked.mock.invocationCallOrder[0]).toBeLessThan(
+			route.abort.mock.invocationCallOrder[0]!,
+		);
+	});
+
+	it.each([
+		["abort", "POST"],
+		["fallback", "GET"],
+	])("swallows a failed %s", async (_name, method) => {
+		const { page, send } = routingPage();
+		await new PlaywrightAdaptor(page).blockRequests(blockPosts, () => {});
+
+		await expect(
+			send(method, "https://example.test/order", {
+				fails: new Error("Route is already handled"),
+			}),
+		).resolves.toBeDefined();
+	});
+
+	it.each([
+		["a window the page opened", "popup"],
+		["a window Playwright has no page for yet", "none"],
+	] as const)("aborts every request of %s, whatever the filter says", async (_name, owner) => {
+		const { page, send } = routingPage();
+		const onBlocked = vi.fn();
+		await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const route = await send("GET", "https://example.test/offers", { owner, navigation: true });
+
+		expect(route.abort).toHaveBeenCalledExactlyOnceWith("aborted");
+		expect(route.fallback).not.toHaveBeenCalled();
+		expect(onBlocked).toHaveBeenCalledExactlyOnceWith({
+			method: "GET",
+			url: "https://example.test/offers",
+			navigation: false,
+			popup: true,
+			prevented: true,
+		});
+	});
+
+	it("lets every request of a tab that was open before blocking began through, unreported", async () => {
+		const { page, send } = routingPage();
+		const onBlocked = vi.fn();
+		await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const get = await send("GET", "https://example.test/pixel.svg", { owner: "sibling" });
+		const post = await send("POST", "https://example.test/cart", { owner: "sibling" });
+
+		expect(get.fallback).toHaveBeenCalledTimes(1);
+		expect(post.fallback).toHaveBeenCalledTimes(1);
+		expect(post.abort).not.toHaveBeenCalled();
+		expect(onBlocked).not.toHaveBeenCalled();
+	});
+
+	it("filters a service worker's requests as the page's", async () => {
+		const { page, send } = routingPage();
+		const onBlocked = vi.fn();
+		await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const get = await send("GET", "https://example.test/pixel.svg", { worker: true });
+		const post = await send("POST", "https://example.test/cart", { worker: true });
+
+		expect(get.fallback).toHaveBeenCalledTimes(1);
+		expect(post.abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
+		expect(onBlocked).toHaveBeenCalledExactlyOnceWith({
+			method: "POST",
+			url: "https://example.test/cart",
+			navigation: false,
+		});
+	});
+
+	it("lets the page's own request that reaches the context route through", async () => {
+		const { page, send } = routingPage();
+		const onBlocked = vi.fn();
+		await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const route = await send("GET", "https://example.test/pixel.svg", { via: "context" });
+
+		expect(route.fallback).toHaveBeenCalledTimes(1);
+		expect(route.abort).not.toHaveBeenCalled();
+		expect(onBlocked).not.toHaveBeenCalled();
+	});
+
+	it("reports a window opened while blocking is held", async () => {
+		const { page, pageListeners } = routingPage();
+		const onBlocked = vi.fn();
+		const release = await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		for (const listener of [...pageListeners]) {
+			listener(page);
+			listener({ url: () => "about:blank" });
+		}
+
+		await release();
+
+		expect(onBlocked).toHaveBeenCalledExactlyOnceWith({
+			method: "GET",
+			url: "about:blank",
+			navigation: false,
+			popup: true,
+			prevented: true,
+		});
+		expect(pageListeners).toHaveLength(0);
+	});
+
+	it("takes its context route off on release", async () => {
+		const { page, contextHandlers, contextUnroute } = routingPage();
+		const release = await new PlaywrightAdaptor(page).blockRequests(blockPosts, () => {});
+
+		expect(contextHandlers).toHaveLength(1);
+
+		await Promise.all([release(), release()]);
+
+		expect(contextHandlers).toHaveLength(0);
+		expect(contextUnroute).toHaveBeenCalledTimes(1);
+	});
+
+	it("takes its routes back off when routing fails", async () => {
+		const { page, unroute, contextUnroute, pageListeners } = routingPage();
+		page.route = vi.fn(async () => {
+			throw new Error("target closed");
+		});
+
+		await expect(new PlaywrightAdaptor(page).blockRequests(blockPosts, () => {})).rejects.toThrow(
+			"target closed",
+		);
+		expect(unroute).toHaveBeenCalledTimes(1);
+		expect(contextUnroute).toHaveBeenCalledTimes(1);
+		expect(pageListeners).toHaveLength(0);
+	});
+});

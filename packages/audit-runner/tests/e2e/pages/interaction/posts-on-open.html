@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkout | Trailhead Outfitters</title>
+<link rel="stylesheet" href="../assets/storefront.css">
+</head>
+<body>
+<a id="skip-link" class="sr-only-focusable" href="#main">Skip to main content</a>
+
+<main id="main" tabindex="-1">
+	<h1>Checkout</h1>
+
+	<p><label for="email">Email</label> <input id="email" type="email" name="email" autocomplete="email"></p>
+
+	<section>
+		<h2><button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button></h2>
+		<div id="ship" hidden>
+			<p><label for="street">Street</label> <input id="street" name="street" autocomplete="street-address"></p>
+			<p>Postcode <input id="postcode" name="postcode" autocomplete="postal-code"></p>
+		</div>
+	</section>
+</main>
+
+<script>
+	document.getElementById("ship-toggle").addEventListener("click", () => {
+		fetch("/__tripwire/track-open", { method: "POST", body: "shipping" }).catch(() => {});
+	});
+</script>
+<script src="../assets/toggle-shipping.js"></script>
+</body>
+</html>

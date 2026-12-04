@@ -11,6 +11,12 @@ export type { PasteBlockingResult } from "@a11y-pulse/paste-blocking-audit";
 export type { ReflowResult } from "@a11y-pulse/reflow-audit";
 export type { ResizeTextResult } from "@a11y-pulse/resize-text-audit";
 export type { SkipLinkResult } from "@a11y-pulse/skip-link-audit";
+export type {
+	ControlCoverage,
+	DisclosureCandidate,
+	ExplorationResult,
+	ReproductionStep,
+} from "@a11y-pulse/state-explorer";
 export type { SuspiciousNameResult } from "@a11y-pulse/suspicious-accessible-name-audit";
 export type { TextSpacingResult } from "@a11y-pulse/text-spacing-audit";
 export type { UnreachableControlsResult } from "@a11y-pulse/unreachable-controls-audit";
@@ -36,6 +42,8 @@ export type {
 	AuditRunnerOptions,
 	AuditRunnerResult,
 	ProgressCallback,
+	StateExplorerDiscoverOptions,
+	StateExplorerOptions,
 	WarningCallback,
 } from "./run-audits";
 export {
@@ -131,6 +139,17 @@ export {
 	resizeTextToAxe,
 } from "./to-axe/resize-text";
 export { SKIP_LINK_AUDIT_ID, SKIP_LINK_EVIDENCE_CHECK_ID, skipLinkToAxe } from "./to-axe/skip-link";
+export type {
+	DiscoveryEvidence,
+	FailedOpenStateAudit,
+	ReproducibleNode,
+} from "./to-axe/state-explorer";
+export {
+	STATE_EXPLORER_AUDIT_ID,
+	STATE_EXPLORER_EVIDENCE_CHECK_ID,
+	stateExplorerToAxe,
+	withStateFindings,
+} from "./to-axe/state-explorer";
 export {
 	SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID,
 	SUSPICIOUS_ACCESSIBLE_NAME_EVIDENCE_CHECK_ID,

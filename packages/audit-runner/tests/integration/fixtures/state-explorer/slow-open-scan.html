@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout that is slow to scan when open</title></head><body>
+<main>
+<h1>Checkout</h1>
+<input id="coupon" name="coupon">
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><input id="postcode" name="postcode"></div>
+</main>
+<script>
+	const SLOW_SCAN_MS = 1500;
+	const toggle = document.getElementById("ship-toggle");
+	let axe;
+
+	// Delays axe-core's scan while the panel is open, as a large page would. axe-core sets
+	// window.axe before it has defined axe.run, so the scan is wrapped when it is first read.
+	let wrapped = false;
+
+	Object.defineProperty(window, "axe", {
+		configurable: true,
+		get() {
+			if (axe && !wrapped) {
+				const run = axe.run;
+
+				axe.run = async (...args) => {
+					if (toggle.getAttribute("aria-expanded") === "true") {
+						window.__slowScans = (window.__slowScans ?? 0) + 1;
+						await new Promise((resolve) => setTimeout(resolve, SLOW_SCAN_MS));
+					}
+
+					return run.apply(axe, args);
+				};
+				wrapped = true;
+			}
+
+			return axe;
+		},
+		set(value) {
+			axe = value;
+		},
+	});
+</script>
+<script src="toggle-shipping.js"></script>
+</body></html>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Search that reports focus</title>
+<style>
+	body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 40rem; }
+	button, input { font: inherit; }
+	[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+	<h1>Help</h1>
+	<!-- Reports every time the search field is focused again after load, as analytics on focus do. -->
+	<label for="search">Search</label>
+	<input id="search" type="search">
+	<button id="shipping-toggle" type="button" aria-expanded="false" aria-controls="shipping">Shipping</button>
+	<div id="shipping" hidden><p>Free over $50.</p></div>
+</main>
+<script>
+	const search = document.getElementById("search");
+	const toggle = document.getElementById("shipping-toggle");
+
+	search.focus();
+	search.addEventListener("focus", () => {
+		fetch("/focused", { method: "POST" }).catch(() => {});
+	});
+	toggle.addEventListener("click", () => {
+		const open = toggle.getAttribute("aria-expanded") !== "true";
+
+		toggle.setAttribute("aria-expanded", String(open));
+		document.getElementById("shipping").hidden = !open;
+	});
+</script>
+</body>
+</html>

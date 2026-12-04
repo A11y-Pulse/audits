@@ -1,6 +1,7 @@
-import type { Page } from "puppeteer";
+import { DEFAULT_INTERCEPT_RESOLUTION_PRIORITY, type Page } from "puppeteer";
 import { describe, expect, it, vi } from "vitest";
-import { PuppeteerAdaptor } from "./puppeteer";
+import { RequestBlockingUnavailableError } from "../adaptor";
+import { PuppeteerAdaptor, RequestInterception } from "./puppeteer";
 
 // What the adaptor does to a real page (key presses, clipped captures, focus emulation, evaluating
 // with handles, dismissing dialogs) is covered against real browsers by
@@ -270,5 +271,350 @@ describe("PuppeteerAdaptor dialogs", () => {
 
 		expect(on).not.toHaveBeenCalled();
 		expect(adaptor.takeDismissedDialogs()).toBe(0);
+	});
+});
+
+describe("PuppeteerAdaptor.blockRequests", () => {
+	const OVERRIDES = { headers: { "x-caller": "kept" } };
+	type RequestListener = (request: unknown) => Promise<void> | void;
+
+	function interceptingPage(): {
+		page: Page;
+		setRequestInterception: ReturnType<typeof vi.fn>;
+		listeners: RequestListener[];
+		targetListeners: ((target: unknown) => void)[];
+		send: (
+			method: string,
+			url: string,
+			options?: { fails?: Error; action?: string; navigation?: boolean },
+		) => Promise<{ abort: ReturnType<typeof vi.fn>; continue: ReturnType<typeof vi.fn> }>;
+	} {
+		const mainFrame = {};
+		const puppeteerOwn: RequestListener = () => {};
+		const listeners: RequestListener[] = [puppeteerOwn];
+		const setRequestInterception = vi.fn(async () => {});
+		const targetListeners: ((target: unknown) => void)[] = [];
+		const context = {
+			on: (_event: string, listener: (target: unknown) => void) => {
+				targetListeners.push(listener);
+			},
+			off: (_event: string, listener: (target: unknown) => void) => {
+				targetListeners.splice(targetListeners.indexOf(listener), 1);
+			},
+		};
+		const page = {
+			browserContext: () => context,
+			on: (event: string, listener: RequestListener) => {
+				if (event === "request") {
+					listeners.push(listener);
+				}
+			},
+			off: (event: string, listener: RequestListener) => {
+				const at = listeners.indexOf(listener);
+
+				if (event === "request" && at !== -1) {
+					listeners.splice(at, 1);
+				}
+			},
+			listenerCount: () => listeners.length,
+			mainFrame: () => mainFrame,
+			setRequestInterception,
+		} as unknown as Page;
+
+		return {
+			page,
+			setRequestInterception,
+			listeners,
+			targetListeners,
+			send: async (method, url, { fails, action = "none", navigation = false } = {}) => {
+				const settle = async (): Promise<void> => {
+					if (fails) {
+						throw fails;
+					}
+				};
+				const request = {
+					method: () => method,
+					url: () => url,
+					isNavigationRequest: () => navigation,
+					frame: () => mainFrame,
+					isInterceptResolutionHandled: () => false,
+					interceptResolutionState: () => ({ action }),
+					continueRequestOverrides: () => OVERRIDES,
+					abort: vi.fn(settle),
+					continue: vi.fn(settle),
+				};
+
+				for (const listener of [...listeners]) {
+					await listener(request);
+				}
+
+				return request;
+			},
+		};
+	}
+
+	const blockPosts = (request: { method: string }): boolean => request.method === "POST";
+
+	it("aborts a request the filter blocks and reports it", async () => {
+		const { page, send } = interceptingPage();
+		const onBlocked = vi.fn();
+		await new PuppeteerAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const request = await send("POST", "https://example.test/cart");
+
+		expect(request.abort).toHaveBeenCalledExactlyOnceWith(
+			"blockedbyclient",
+			DEFAULT_INTERCEPT_RESOLUTION_PRIORITY,
+		);
+		expect(request.continue).not.toHaveBeenCalled();
+		expect(onBlocked).toHaveBeenCalledExactlyOnceWith({
+			method: "POST",
+			url: "https://example.test/cart",
+			navigation: false,
+		});
+	});
+
+	it("aborts a blocked navigation so the page keeps its document", async () => {
+		const { page, send } = interceptingPage();
+		const onBlocked = vi.fn();
+		await new PuppeteerAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const request = await send("POST", "https://example.test/order", { navigation: true });
+
+		expect(request.abort).toHaveBeenCalledExactlyOnceWith(
+			"aborted",
+			DEFAULT_INTERCEPT_RESOLUTION_PRIORITY,
+		);
+		expect(onBlocked).toHaveBeenCalledExactlyOnceWith({
+			method: "POST",
+			url: "https://example.test/order",
+			navigation: true,
+		});
+	});
+
+	it("continues one it does not", async () => {
+		const { page, send } = interceptingPage();
+		const onBlocked = vi.fn();
+		await new PuppeteerAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const request = await send("GET", "https://example.test/pixel.svg");
+
+		expect(request.continue).toHaveBeenCalledExactlyOnceWith(
+			OVERRIDES,
+			DEFAULT_INTERCEPT_RESOLUTION_PRIORITY,
+		);
+		expect(request.abort).not.toHaveBeenCalled();
+		expect(onBlocked).not.toHaveBeenCalled();
+	});
+
+	it("release is idempotent", async () => {
+		const { page, setRequestInterception, listeners } = interceptingPage();
+		const release = await new PuppeteerAdaptor(page).blockRequests(blockPosts, () => {});
+
+		await Promise.all([release(), release()]);
+		await release();
+
+		expect(listeners).toHaveLength(1);
+		expect(setRequestInterception.mock.calls).toEqual([[true], [false]]);
+	});
+
+	it("declines without touching interception when the caller listens for requests", async () => {
+		const { page, setRequestInterception, listeners } = interceptingPage();
+		const adaptor = new PuppeteerAdaptor(page);
+		page.on("request", () => {});
+
+		await expect(adaptor.blockRequests(blockPosts, () => {})).rejects.toBeInstanceOf(
+			RequestBlockingUnavailableError,
+		);
+		expect(listeners).toHaveLength(2);
+		expect(setRequestInterception).not.toHaveBeenCalled();
+	});
+
+	it("declines when the caller listened before the adaptor wrapped the page", async () => {
+		const { page, setRequestInterception, listeners } = interceptingPage();
+		page.on("request", () => {});
+
+		await expect(
+			new PuppeteerAdaptor(page).blockRequests(blockPosts, () => {}),
+		).rejects.toBeInstanceOf(RequestBlockingUnavailableError);
+		expect(listeners).toHaveLength(2);
+		expect(setRequestInterception).not.toHaveBeenCalled();
+	});
+
+	it("reports a blocked request before aborting it, even when reporting throws", async () => {
+		const { page, send } = interceptingPage();
+		const onBlocked = vi.fn(() => {
+			throw new Error("report failed");
+		});
+		await new PuppeteerAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const request = await send("POST", "https://example.test/cart");
+
+		expect(request.abort).toHaveBeenCalledTimes(1);
+		expect(onBlocked.mock.invocationCallOrder[0]).toBeLessThan(
+			request.abort.mock.invocationCallOrder[0]!,
+		);
+	});
+
+	it.each([
+		["abort", "POST"],
+		["continue", "GET"],
+	])("swallows a failed %s", async (_name, method) => {
+		const { page, send } = interceptingPage();
+		await new PuppeteerAdaptor(page).blockRequests(blockPosts, () => {});
+
+		await expect(
+			send(method, "https://example.test/cart", {
+				fails: new Error("Request is already handled"),
+			}),
+		).resolves.toBeDefined();
+	});
+
+	it("leaves a request alone once interception is off", async () => {
+		const { page, send } = interceptingPage();
+		const onBlocked = vi.fn();
+		await new PuppeteerAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		const request = await send("POST", "https://example.test/cart", { action: "disabled" });
+
+		expect(request.abort).not.toHaveBeenCalled();
+		expect(onBlocked).not.toHaveBeenCalled();
+	});
+
+	it("reports a window opened in the page's context while blocking is held, as detected and not prevented", async () => {
+		const { page, targetListeners } = interceptingPage();
+		const onBlocked = vi.fn();
+		const release = await new PuppeteerAdaptor(page).blockRequests(blockPosts, onBlocked);
+
+		for (const listener of [...targetListeners]) {
+			listener({ type: () => "service_worker", url: () => "https://example.test/sw.js" });
+			listener({ type: () => "page", url: () => "about:blank" });
+		}
+
+		await Promise.all([release(), release()]);
+
+		expect(onBlocked).toHaveBeenCalledExactlyOnceWith({
+			method: "GET",
+			url: "about:blank",
+			navigation: false,
+			popup: true,
+			prevented: false,
+		});
+		expect(targetListeners).toHaveLength(0);
+	});
+
+	it("takes its listener back off when interception cannot be turned on", async () => {
+		const { page, setRequestInterception, listeners } = interceptingPage();
+		setRequestInterception.mockImplementation(async (enabled: boolean) => {
+			if (enabled) {
+				throw new Error("target closed");
+			}
+		});
+
+		await expect(new PuppeteerAdaptor(page).blockRequests(blockPosts, () => {})).rejects.toThrow(
+			"target closed",
+		);
+		expect(listeners).toHaveLength(1);
+		expect(setRequestInterception.mock.calls).toEqual([[true], [false]]);
+	});
+
+	describe("with a RequestInterception", () => {
+		it("blocks alongside the coordinator's handler", async () => {
+			const { page, listeners, send } = interceptingPage();
+			const interception = RequestInterception.for(page);
+			const handler = vi.fn();
+			await interception.use(handler);
+			const onBlocked = vi.fn();
+
+			await new PuppeteerAdaptor(page, { interception }).blockRequests(blockPosts, onBlocked);
+
+			expect(listeners).toHaveLength(2);
+
+			const post = await send("POST", "https://example.test/save");
+			const get = await send("GET", "https://example.test/data");
+
+			expect(post.abort).toHaveBeenCalledTimes(1);
+			expect(onBlocked).toHaveBeenCalledTimes(1);
+			expect(handler.mock.calls).toEqual([[get]]);
+		});
+
+		it("refuses when another listener is present", async () => {
+			const { page, listeners, setRequestInterception, send } = interceptingPage();
+			const interception = RequestInterception.for(page);
+			const handler = vi.fn();
+			await interception.use(handler);
+			const raw = vi.fn();
+			page.on("request", raw);
+
+			await expect(
+				new PuppeteerAdaptor(page, { interception }).blockRequests(blockPosts, () => {}),
+			).rejects.toBeInstanceOf(RequestBlockingUnavailableError);
+			expect(listeners).toHaveLength(3);
+			expect(setRequestInterception.mock.calls).toEqual([[true]]);
+
+			await send("POST", "https://example.test/save");
+
+			expect(raw).toHaveBeenCalledTimes(1);
+			expect(handler).toHaveBeenCalledTimes(1);
+		});
+
+		it("refuses a coordinator that was not passed in", async () => {
+			const { page } = interceptingPage();
+			await RequestInterception.for(page).use(() => {});
+
+			await expect(
+				new PuppeteerAdaptor(page).blockRequests(blockPosts, () => {}),
+			).rejects.toBeInstanceOf(RequestBlockingUnavailableError);
+		});
+
+		it("refuses a second block", async () => {
+			const { page } = interceptingPage();
+			const interception = RequestInterception.for(page);
+			const adaptor = new PuppeteerAdaptor(page, { interception });
+			await adaptor.blockRequests(blockPosts, () => {});
+
+			await expect(adaptor.blockRequests(blockPosts, () => {})).rejects.toBeInstanceOf(
+				RequestBlockingUnavailableError,
+			);
+		});
+
+		it("keeps interception on after release while a handler is installed", async () => {
+			const { page, listeners, setRequestInterception, targetListeners } = interceptingPage();
+			const interception = RequestInterception.for(page);
+			await interception.use(() => {});
+			const release = await new PuppeteerAdaptor(page, { interception }).blockRequests(
+				blockPosts,
+				() => {},
+			);
+
+			await Promise.all([release(), release()]);
+
+			expect(listeners).toHaveLength(2);
+			expect(targetListeners).toHaveLength(0);
+			expect(setRequestInterception.mock.calls).toEqual([[true]]);
+		});
+
+		it("turns interception off after release when there is no handler", async () => {
+			const { page, listeners, setRequestInterception } = interceptingPage();
+			const interception = RequestInterception.for(page);
+			const release = await new PuppeteerAdaptor(page, { interception }).blockRequests(
+				blockPosts,
+				() => {},
+			);
+
+			await release();
+
+			expect(listeners).toHaveLength(1);
+			expect(setRequestInterception.mock.calls).toEqual([[true], [false]]);
+		});
+
+		it("throws for a coordinator of another page", () => {
+			const { page } = interceptingPage();
+			const { page: other } = interceptingPage();
+
+			expect(
+				() => new PuppeteerAdaptor(page, { interception: RequestInterception.for(other) }),
+			).toThrow(TypeError);
+		});
 	});
 });

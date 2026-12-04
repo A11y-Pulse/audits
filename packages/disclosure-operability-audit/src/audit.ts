@@ -1,9 +1,13 @@
 import {
 	type BrowserAdaptor,
+	type InterceptedRequest,
+	popupEscaped,
+	RequestBlockingUnavailableError,
 	releaseStashedElements,
 	stashedElementSelectors,
+	unsafeRequest,
 } from "@a11y-pulse/browser-adaptor";
-import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
+import { DEFAULT_RISKY_NAME_PATTERN, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
 import {
 	type CollectedTrigger,
 	callDisclosureScript,
@@ -26,14 +30,6 @@ import type { DisclosureOperabilityResult, DisclosureSkipped, DisclosureTrigger 
 export const DEFAULT_TRIGGER_LIMIT = 20;
 export const DEFAULT_ACTIVATION_TIMEOUT_MS = 250;
 
-/**
- * Names the audit will not activate, as the source of a case-insensitive pattern. A control that
- * carries `aria-expanded` but is named for an action that cannot be undone is left alone: the
- * audit cannot tell what its handler does until it has run.
- */
-export const DEFAULT_RISKY_NAME_PATTERN =
-	"\\b(delete|remove|erase|log\\s?out|sign\\s?out|unsubscribe|pay|buy|purchase|send|order\\s+now|(place|confirm|complete|submit)\\s+(your\\s+|my\\s+)?order)\\b";
-
 /** How many skipped triggers to list. */
 const SKIP_LIMIT = 10;
 
@@ -51,6 +47,9 @@ const SETTLE_LIMIT_MS = 1000;
 
 /** How long the page is watched untouched, to tell a change the audit caused from one it did not. */
 const IDLE_WATCH_MS = 50;
+
+/** Keep blocking requests briefly after restoring focus to catch requests from focus handlers. */
+const QUIET_AFTER_FINISH_MS = 100;
 
 const STASH_KEY = "__a11yPulseDisclosure";
 
@@ -77,6 +76,18 @@ export type DisclosureOperabilityOptions = {
 	 * operating it runs whatever its handler does.
 	 */
 	includeControlsOnly?: boolean;
+	/**
+	 * Skip triggers matching these selectors. Each selector must match exactly one element in the
+	 * main document. Ignore invalid selectors and selectors with zero or multiple matches.
+	 * The audit lists matching triggers as `excluded` and never interacts with them.
+	 */
+	exclude?: string | readonly string[];
+	/**
+	 * Require network request blocking before operating triggers. If unavailable, stop with
+	 * `requests-unblockable`. If a popup escapes, stop with `popup-escaped`. By default, the audit
+	 * continues with in-page guards when blocking is unavailable and flags escaped popups for review.
+	 */
+	requireRequestBlocking?: boolean;
 };
 
 /** Thrown by a probe when the document the audit started on has been replaced. */
@@ -87,13 +98,21 @@ export class DocumentReplacedError extends Error {
 	}
 }
 
+/**
+ * Include network reports since this trigger started. `escapes` counts detected popups
+ * separately from blocked requests.
+ */
+export type ProbeReading = DisclosureReading & {
+	blocked: DisclosureReading["blocked"] & { escapes?: number };
+};
+
 /** The browser-coupled seams the audit drives. Faked in unit tests. */
 export type DisclosureProbe = {
 	/** Record the page as it stands before trigger `index` is touched. */
-	begin(index: number): Promise<DisclosureReading>;
+	begin(index: number): Promise<ProbeReading>;
 	/** Focus the trigger. Resolves to whether it took focus. */
 	focus(index: number): Promise<boolean>;
-	read(index: number): Promise<DisclosureReading>;
+	read(index: number): Promise<ProbeReading>;
 	/** Whether a key press or a click on the trigger would land where it is meant to. */
 	ready(index: number, action: DisclosureAction): Promise<boolean>;
 	blur(index: number): Promise<void>;
@@ -325,7 +344,7 @@ async function exerciseTrigger(
 		openedOnFocus: null,
 		attempts: [],
 		pointer: { click: null, hover: null },
-		blocked: { submit: false, navigation: false },
+		blocked: { submit: false, navigation: false, request: false, escaped: false },
 		removed: false,
 		navigated: false,
 		restored: true,
@@ -334,11 +353,17 @@ async function exerciseTrigger(
 	const keysTried: DisclosureKey[] = [];
 	const done = (): Exercised => ({ observation: { ...observation, attempts }, keysTried });
 
-	const noteBlocked = ({ blocked }: DisclosureReading): boolean => {
+	const noteBlocked = ({ blocked }: ProbeReading): boolean => {
+		const escaped = (blocked.escapes ?? 0) > 0;
+
 		observation.blocked.submit ||= blocked.submits > 0;
 		observation.blocked.navigation ||= blocked.navigations > 0;
+		observation.blocked.request ||= blocked.requests > 0;
+		observation.blocked.escaped ||= escaped;
 
-		return blocked.submits > 0 || blocked.navigations > 0;
+		// A stopped request says nothing about whether the next key works, so only a submission, a
+		// page load or a window that could not be stopped ends the trigger's attempts.
+		return blocked.submits > 0 || blocked.navigations > 0 || escaped;
 	};
 
 	const operate = async (): Promise<void> => {
@@ -423,7 +448,7 @@ async function exerciseTrigger(
 					return;
 				}
 
-				const { clicks } = await probe.read(index);
+				const { clicks, blocked } = await probe.read(index);
 
 				keysTried.push(key);
 				await probe.pressKey(key);
@@ -435,6 +460,7 @@ async function exerciseTrigger(
 					expandedAfter: after.expanded,
 					contentChanged: contentChanged(exercise, initial, after),
 					restoredBy: null,
+					requestBlocked: after.blocked.requests > blocked.requests,
 				};
 
 				attempts.push(attempt);
@@ -533,14 +559,18 @@ async function exerciseTrigger(
 
 export type DisclosureLoopResult = {
 	exercised: Exercised[];
-	stopped: "navigated" | null;
+	stopped: DisclosureOperabilityResult["stopped"];
 };
 
-/** The engine-neutral loop over the collected triggers. Exported for unit testing with a fake probe. */
+/**
+ * The engine-neutral loop over the collected triggers. With `stopOnEscape`, a window the adaptor
+ * could not stop ends the loop. Exported for unit testing with a fake probe.
+ */
 export async function runDisclosureLoop(
 	probe: DisclosureProbe,
 	triggers: readonly CollectedTrigger[],
 	timeout: number,
+	stopOnEscape = false,
 ): Promise<DisclosureLoopResult> {
 	const exercised: Exercised[] = [];
 
@@ -552,12 +582,72 @@ export async function runDisclosureLoop(
 		if (outcome.observation.navigated) {
 			return { exercised, stopped: "navigated" };
 		}
+
+		if (stopOnEscape && outcome.observation.blocked.escaped) {
+			return { exercised, stopped: "popup-escaped" };
+		}
 	}
 
 	return { exercised, stopped: null };
 }
 
-function createAdaptorProbe(adaptor: BrowserAdaptor): DisclosureProbe {
+/** Request reports in arrival order and the starting offset for each trigger. */
+type NetworkBlocks = { requests: InterceptedRequest[]; starts: number[] };
+
+/** Return the first network report for trigger `index`. */
+function firstBlocked(network: NetworkBlocks, index: number): InterceptedRequest | null {
+	const start = network.starts[index];
+	const end = network.starts[index + 1] ?? network.requests.length;
+
+	return start !== undefined && start < end ? network.requests[start]! : null;
+}
+
+/**
+ * Abort requests that could change something, and page loads, until the returned function is
+ * called, adding each to `blocked`. Null when the adaptor cannot block them on this page.
+ */
+async function blockUnsafeRequests(
+	adaptor: BrowserAdaptor,
+	blocked: InterceptedRequest[],
+): Promise<(() => Promise<void>) | null> {
+	if (!adaptor.blockRequests) {
+		return null;
+	}
+
+	try {
+		return await adaptor.blockRequests(unsafeRequest, (request) => {
+			blocked.push(request);
+		});
+	} catch (error) {
+		if (error instanceof RequestBlockingUnavailableError) {
+			return null;
+		}
+
+		throw error;
+	}
+}
+
+function createAdaptorProbe(adaptor: BrowserAdaptor, network: NetworkBlocks): DisclosureProbe {
+	let since = 0;
+
+	// Count blocked navigations and requests alongside the in-page guard's counts.
+	// Track escaped popups separately because their requests may have reached the server.
+	const withNetwork = (reading: DisclosureReading): ProbeReading => {
+		const reported = network.requests.slice(since);
+		const navigations = reported.filter(({ navigation }) => navigation).length;
+		const escapes = reported.filter(popupEscaped).length;
+
+		return {
+			...reading,
+			blocked: {
+				submits: reading.blocked.submits,
+				navigations: reading.blocked.navigations + navigations,
+				requests: reading.blocked.requests + reported.length - navigations - escapes,
+				escapes,
+			},
+		};
+	};
+
 	const call = async <T>(method: keyof DisclosureApi, ...args: unknown[]): Promise<T> => {
 		let answer: unknown;
 
@@ -591,9 +681,14 @@ function createAdaptorProbe(adaptor: BrowserAdaptor): DisclosureProbe {
 	};
 
 	return {
-		begin: (index) => call("begin", index),
+		begin: async (index) => {
+			since = network.requests.length;
+			network.starts[index] = since;
+
+			return withNetwork(await call("begin", index));
+		},
 		focus: (index) => call("focus", index),
-		read: (index) => call("read", index),
+		read: async (index) => withNetwork(await call("read", index)),
 		ready: (index, action) => call("ready", index, action),
 		blur: (index) => call("blur", index),
 		pressKey: (key) => adaptor.pressKey(key),
@@ -635,8 +730,10 @@ async function selectorsFor(
  * This activates controls on the page. Links that leave the page, buttons that submit a form,
  * checkboxes, radio buttons and controls named for an action that cannot be undone are never
  * activated; a key is only pressed while the trigger holds focus; and form submissions and
- * navigations to another document are stopped for as long as the audit runs. Every trigger is put
- * back as it was found where the page allows it, along with focus and scrolling.
+ * navigations to another document are stopped for as long as the audit runs. Where the adaptor can,
+ * requests other than `GET`, `HEAD` and `OPTIONS`, and page loads, are also aborted at the network
+ * layer from before the page is touched until the audit finishes. Every trigger is put back as it
+ * was found where the page allows it, along with focus and scrolling.
  */
 export async function runDisclosureOperabilityAudit(
 	adaptor: BrowserAdaptor,
@@ -655,18 +752,24 @@ export async function runDisclosureOperabilityAudit(
 	// A trigger that opens on focus only does so on a page that has focus.
 	await adaptor.ensureFocusReporting();
 
-	const collection = await adaptor.evaluate(
-		installDisclosureScript,
-		STASH_KEY,
-		triggerLimit,
-		SKIP_LIMIT,
-		SCAN_LIMIT,
-		{ includeControlsOnly: options.includeControlsOnly ?? false, riskyNamePattern },
-	);
-
-	let stopped: "navigated" | null = null;
+	const network: NetworkBlocks = { requests: [], starts: [] };
+	const release = await blockUnsafeRequests(adaptor, network.requests);
+	let stopped: DisclosureOperabilityResult["stopped"] = null;
 
 	try {
+		const collection = await adaptor.evaluate(
+			installDisclosureScript,
+			STASH_KEY,
+			triggerLimit,
+			SKIP_LIMIT,
+			SCAN_LIMIT,
+			{
+				includeControlsOnly: options.includeControlsOnly ?? false,
+				riskyNamePattern,
+				exclude: options.exclude,
+			},
+		);
+
 		// Resolved before anything is pressed: a trigger may not survive being operated.
 		const selectors = await selectorsFor(adaptor, collection);
 
@@ -674,7 +777,15 @@ export async function runDisclosureOperabilityAudit(
 		await releaseStashedElements(adaptor, STASH_KEY);
 		await releaseStashedElements(adaptor, `${STASH_KEY}Controls`);
 
-		const loop = await runDisclosureLoop(createAdaptorProbe(adaptor), collection.triggers, timeout);
+		const loop: DisclosureLoopResult =
+			release === null && options.requireRequestBlocking
+				? { exercised: [], stopped: "requests-unblockable" }
+				: await runDisclosureLoop(
+						createAdaptorProbe(adaptor, network),
+						collection.triggers,
+						timeout,
+						options.requireRequestBlocking,
+					);
 
 		stopped = loop.stopped;
 
@@ -697,6 +808,7 @@ export async function runDisclosureOperabilityAudit(
 				pointer: observation.pointer,
 				openedOnFocus: observation.openedOnFocus !== null,
 				restored: observation.restored && !observation.removed && !observation.navigated,
+				blockedRequest: firstBlocked(network, index),
 			};
 
 			(verdict === "failed" ? failed : verdict === "review" ? needsReview : passed).push(trigger);
@@ -714,6 +826,7 @@ export async function runDisclosureOperabilityAudit(
 			passed,
 			skipped,
 			stopped,
+			requestBlocking: release === null ? "unavailable" : "held",
 			summary: {
 				checked: loop.exercised.length,
 				failed: failed.length,
@@ -724,14 +837,21 @@ export async function runDisclosureOperabilityAudit(
 			},
 		};
 	} finally {
-		// Runs on every way out, an exception included: this is what lets forms submit and links
-		// navigate again, and puts focus and scrolling back.
-		if (stopped === null) {
-			try {
-				await adaptor.evaluate(callDisclosureScript, STASH_KEY, "finish");
-			} catch {
-				// The document went away after the last trigger: there is nothing left to tidy.
+		// Keep interception active during cleanup because restoring focus can trigger requests.
+		try {
+			if (stopped !== "navigated") {
+				try {
+					await adaptor.evaluate(callDisclosureScript, STASH_KEY, "finish");
+				} catch {
+					// The document went away after the last trigger: there is nothing left to tidy.
+				}
+
+				if (release) {
+					await new Promise((resolve) => setTimeout(resolve, QUIET_AFTER_FINISH_MS));
+				}
 			}
+		} finally {
+			await release?.();
 		}
 	}
 }

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>GET image</title></head><body>
+<button id="go" type="button">Show</button>
+<script>
+	document.getElementById("go").addEventListener("click", () => {
+		const image = document.createElement("img");
+		image.src = "/pixel.svg";
+		image.alt = "";
+		document.body.append(image);
+	});
+</script>
+</body></html>

@@ -14,6 +14,7 @@ import { METADATA as pasteBlocking } from "./paste-blocking";
 import { METADATA as reflow } from "./reflow";
 import { METADATA as resizeText } from "./resize-text";
 import { METADATA as skipLink } from "./skip-link";
+import { METADATA as stateExplorer } from "./state-explorer";
 import { METADATA as suspiciousAccessibleName } from "./suspicious-accessible-name";
 import { METADATA as textSpacing } from "./text-spacing";
 import {
@@ -29,6 +30,7 @@ export const AUDIT_METADATA: Readonly<Record<string, AuditDescription>> = Object
 	[
 		contextChangeOnFocus,
 		disclosureOperability,
+		stateExplorer,
 		filenameAltText,
 		focusAppearance,
 		focusColorOnly,

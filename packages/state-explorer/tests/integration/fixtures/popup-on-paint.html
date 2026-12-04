@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Popup on paint</title><script src="toggle.js"></script><script src="next-frame.js"></script></head><body>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><input name="postcode"></div>
+<script>
+	onShippingClick(() => {
+		setShipping(!shippingOpen());
+
+		if (shippingOpen()) {
+			onNextFrame(() => window.open("/promo.html"));
+		}
+	});
+</script>
+</body></html>

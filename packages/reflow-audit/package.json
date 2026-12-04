@@ -1,6 +1,6 @@
 {
 	"name": "@a11y-pulse/reflow-audit",
-	"version": "0.12.2",
+	"version": "0.12.1",
 	"description": "WCAG 1.4.10 Reflow audit that narrows the viewport to 320px and measures whether the page requires two-dimensional scrolling.",
 	"type": "module",
 	"license": "SEE LICENSE IN LICENSE.md",
@@ -61,11 +61,11 @@
 		"access": "public"
 	},
 	"dependencies": {
-		"@a11y-pulse/browser-adaptor": "0.12.2"
+		"@a11y-pulse/browser-adaptor": "0.12.1"
 	},
 	"peerDependencies": {
 		"playwright-core": ">=1.40",
-		"puppeteer": "^25.19.0"
+		"puppeteer": "^25.17.0"
 	},
 	"peerDependenciesMeta": {
 		"playwright-core": {
@@ -78,6 +78,6 @@
 	"devDependencies": {
 		"happy-dom": "^21.0.4",
 		"playwright-core": "^1.65.0",
-		"puppeteer": "^25.19.0"
+		"puppeteer": "^25.17.0"
 	}
 }

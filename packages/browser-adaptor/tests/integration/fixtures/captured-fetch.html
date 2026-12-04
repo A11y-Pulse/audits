@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Captured fetch</title>
+<script>
+	const send = window.fetch;
+</script>
+</head><body>
+<button id="go" type="button">Add to cart</button>
+<script>
+	document.getElementById("go").addEventListener("click", () => {
+		send("/cart", { method: "POST", body: "item=1" }).catch(() => {});
+	});
+</script>
+</body></html>

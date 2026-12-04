@@ -23,7 +23,7 @@ npm install @a11y-pulse/browser-adaptor
 | `@a11y-pulse/browser-adaptor` | `BrowserAdaptor`, `ElementRef`, `Rect`, `bufferedClip`, `captureElementScreenshot`, `contrastRatio`, `parseOpaqueRgb`, `relativeLuminance`, `stashedElementHandle`, `stashedElementSelectors`, `releaseStashedElements`, and the page scripts `captureElementScreenshot` is built on |
 | `@a11y-pulse/browser-adaptor/puppeteer` | `PuppeteerAdaptor` |
 | `@a11y-pulse/browser-adaptor/playwright` | `PlaywrightAdaptor` |
-| `@a11y-pulse/browser-adaptor/dom` | `getSelector`, `resolveSelector`, `truncateHtml` |
+| `@a11y-pulse/browser-adaptor/dom` | `getSelector`, `resolveSelector`, `truncateHtml`, `withHelpers`, `nextPaintScript`, the trigger checks `navigatesAway`, `submitsForm`, `triggerName` and `triggerRole`, and the disclosure trigger helpers `findDisclosureTriggers`, `everyElement`, `isShown`, `ariaRole`, `controlledElements`, `DISCLOSURE_TRIGGER_HELPERS` and `DEFAULT_RISKY_NAME_PATTERN` |
 
 ## Quickstart
 
@@ -58,12 +58,17 @@ interface BrowserAdaptor {
   ensureFocusReporting(): Promise<void>; // must not throw
   takeDismissedDialogs?(): number; // optional
   startDismissingDialogs?(): () => void; // optional
+  blockRequests?(shouldBlock: RequestFilter, onBlocked: (request: InterceptedRequest) => void): Promise<() => Promise<void>>; // optional
 }
 ```
 
 Consumers may ignore methods they do not need. `ensureFocusReporting` is best-effort and must not throw.
 
 **Native dialogs.** An `alert`, `confirm`, `prompt` or `beforeunload` dialog blocks the page's scripts until something answers it, so a page that raises one from a focus handler would hang every later call. An adaptor should dismiss the dialogs an audit raises, and can report how many it has dismissed since the last call through the optional `takeDismissedDialogs`.
+
+**Blocking requests.** `blockRequests` reports each request that matches the filter, then aborts it. Call the returned function to release the block. Both adaptors report new popup windows with `popup: true` regardless of the filter.
+
+Playwright intercepts popup requests across the browser context, including the first request, and reports `prevented: true`. It ignores other tabs that were already open. Puppeteer detects a new window after its first request and reports `prevented: false`. Use an in-page popup guard as `@a11y-pulse/state-explorer` does. If `popupEscaped(request)` returns true, the popup may have sent a request.
 
 Both bundled adaptors take a `dismissDialogs` option:
 
@@ -84,6 +89,41 @@ Clipped screenshots go over that CDP session with `captureBeyondViewport` off, s
 ```js
 new PuppeteerAdaptor(page, { captureBeyondViewport: true });
 ```
+
+### Request interception
+
+**Why you need it.** On Puppeteer, `blockRequests` refuses with `RequestBlockingUnavailableError` if the page already has a `request` listener of yours. Your listener could let a request through before the block sees it. That is safe, but it means you cannot block requests if you also intercept them, for example to add a header to every request.
+
+`RequestInterception` fixes this. You hand your handler to it instead of adding a listener yourself, and pass it to the adaptor. It is then the page's only listener, so it can check the block before your handler sees a request.
+
+```js
+import { PuppeteerAdaptor, RequestInterception } from "@a11y-pulse/browser-adaptor/puppeteer";
+
+const interception = RequestInterception.for(page);
+const stopHandling = await interception.use((request) =>
+	request.continue({ headers: { ...request.headers(), "x-preview-token": token } }),
+);
+
+const adaptor = new PuppeteerAdaptor(page, { interception });
+```
+
+- `RequestInterception.for(page)` returns the page's one coordinator.
+- `use(handler)` installs your handler and turns interception on. It returns a function that removes it. Only one handler at a time: a second `use` throws a `TypeError`.
+- Your handler must continue, respond to or abort each request it gets, as any Puppeteer request handler must.
+- Pass the coordinator to the adaptor that wraps the same page. One for another page throws a `TypeError`.
+
+**While a block is held:**
+
+- A request the block selects is aborted and reported to `onBlocked`. Your handler never sees it.
+- Every other request goes to your handler as usual, so your headers are still added.
+- If your handler throws, the request is continued unchanged. Blocked requests never reach your handler, so this cannot let one through.
+- A handler that counts or logs requests misses the blocked ones.
+
+When the block is released, your handler keeps working and interception stays on until you remove it.
+
+**It still fails closed.** `blockRequests` refuses if the page has any other `request` listener besides Puppeteer's own and the coordinator's. It also refuses if you created a coordinator but did not pass it to the adaptor, and if a block is already held.
+
+**Playwright needs none of this.** It takes no `interception` option. Routes run newest first, and the block's route is added when blocking starts, so it runs before every route you added earlier. Add your routes before blocking starts. A route you add while a block is held runs before the block and could let a request through.
 
 ## Playwright adaptor
 

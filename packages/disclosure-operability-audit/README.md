@@ -43,8 +43,8 @@ console.log(result.failed);
 //     signals: ["keyboard-inoperable"],
 //     keysTried: ["Enter", "Space"],
 //     attempts: [
-//       { key: "Enter", expandedBefore: "false", expandedAfter: "false", contentChanged: false, restoredBy: null },
-//       { key: "Space", expandedBefore: "false", expandedAfter: "false", contentChanged: false, restoredBy: null }
+//       { key: "Enter", expandedBefore: "false", expandedAfter: "false", contentChanged: false, restoredBy: null, requestBlocked: false },
+//       { key: "Space", expandedBefore: "false", expandedAfter: "false", contentChanged: false, restoredBy: null, requestBlocked: false }
 //     ],
 //     pointer: { click: true, hover: null },
 //     openedOnFocus: false,
@@ -75,6 +75,7 @@ Some triggers are found and reported in `skipped` without being activated:
 
 | Reason | When |
 | --- | --- |
+| `excluded` | An `exclude` selector matches it and nothing else in the main document. The caller has reserved it, for example to operate it itself under its own guards |
 | `navigating-link` | An `<a href>` that leaves the page (anything other than `#…`, empty or `javascript:`), or a control inside one |
 | `submits-form` | A submit or reset button, including a `<button>` in a form with no `type` |
 | `checkable` | A native checkbox or radio button, or `role="checkbox"`, `"radio"`, `"switch"`, `"menuitemcheckbox"` or `"menuitemradio"`. Operating one changes a value, and Enter in a native one submits its form |
@@ -95,10 +96,15 @@ These apply to every trigger that is operated:
 - **A click is only made while focus has not moved elsewhere**, and neither a key nor a click is sent while a modal dialog (`<dialog>` opened modally, or a rendered `aria-modal="true"` element) that the trigger is not part of is on show.
 - **Escape is the only key pressed anywhere else.** When what a trigger opened takes focus and Escape does not close it, the audit stops there. The trigger is reported `not-restored` and the page is left with it open.
 - **Form submissions are stopped** for as long as the audit runs: `submit` events are cancelled before the page's own handlers see them, and `form.submit()` and `form.requestSubmit()` do nothing. A trigger that tried is reported `submit-blocked`.
-- **Navigations to another document are stopped** where the browser has the Navigation API (Chromium). A trigger that tried is reported `navigation-blocked`. Fragment and history-state changes are let through.
+- **Navigations to another document are stopped** in the page where the browser has the Navigation API. A trigger that tried is reported `navigation-blocked`. Fragment and history-state changes are let through.
+- **Request blocking.** The adaptor uses `unsafeRequest` from `@a11y-pulse/browser-adaptor` to block main-frame navigations and methods other than `GET`, `HEAD` and `OPTIONS`. This includes fetches, XHR and beacons. Blocking starts before the audit interacts with the page. The result records `requestBlocking: "held"`. A blocked navigation produces `navigation-blocked` even on engines without the Navigation API.
+- **Request evidence.** Each trigger records its first network request report in `blockedRequest`. Each key attempt records whether the adaptor blocked a request in `requestBlocked`. A blocked submission or navigation ends the trigger's attempts. Other blocked requests leave a working trigger's verdict intact. If the trigger only sent a blocked request, the audit reports `request-blocked` for review because the panel may need the response. This also applies when a pointer opens the panel but the keys only send blocked requests.
+- **Escaped popups.** A page can submit a form to a new window using a `form.submit` reference it saved at load. Playwright intercepts the popup's requests. Puppeteer detects the window after its first request and reports `prevented: false`. The audit marks that trigger `popup-escaped` for review and sends it no more keys. With `requireRequestBlocking: true`, it also stops the audit, sets `stopped: "popup-escaped"` and counts the remaining triggers in `summary.unchecked`.
 - **A handler that shows nothing is run once.** When Enter clicks the trigger and nothing changes, Space and the scripted click are not sent: they would only run the same handler again.
 
-All of this is undone when the audit finishes, on every way out including an error.
+The audit removes its guards even if it throws. It releases request blocking last, 100ms after restoring focus and scrolling, to catch requests from focus handlers.
+
+If the adaptor lacks `blockRequests` or throws `RequestBlockingUnavailableError`, the audit continues with its in-page guards and reports `requestBlocking: "unavailable"`. Puppeteer declines when the caller already has a `request` listener, for example to add authentication headers. Set `requireRequestBlocking: true` to skip activation in this case. The result then has `stopped: "requests-unblockable"` and counts eligible triggers in `summary.unchecked`. Other blocking errors propagate.
 
 ### How a trigger is operated
 
@@ -132,10 +138,12 @@ When the audit finishes, focus and scrolling are returned to where they were.
 | `trigger-removed` | `needsReview` | The trigger left the document when activated |
 | `not-in-tab-order` | `needsReview` | It works, but has a negative `tabindex` outside a menu, menubar, toolbar, tablist or listbox |
 | `navigated` | `needsReview` | Activating it replaced the document. The audit stopped there (`stopped: "navigated"`) |
+| `request-blocked` | `needsReview` | Operating it sent a request that was stopped, and nothing else changed, or Enter and Space sent one and did nothing while a pointer opened it. It may only open once that request returns |
+| `popup-escaped` | `needsReview` | Operating it opened a window the adaptor saw but could not stop, so a request may have been sent |
 
 ### When the page navigates
 
-Links that leave the page are never activated, but a `<button>` can still navigate from script. Where the browser has the Navigation API the navigation is stopped, the trigger is reported with `navigation-blocked` and the audit carries on. Elsewhere, activating such a trigger replaces the document and the audit stops: that trigger is reported with `navigated`, the result has `stopped: "navigated"`, the triggers after it are counted in `summary.unchecked`, and the page is no longer the one the audit started on. The caller should reload before running anything else.
+Links that leave the page are never activated, but a `<button>` can still navigate from script. The page cancels the navigation where the browser has the Navigation API, and the network layer aborts the page load elsewhere, so the trigger is reported with `navigation-blocked` and the audit carries on. When requests cannot be blocked and the browser has no Navigation API, or a script replaces the document in place (`document.open()`), the audit stops: that trigger is reported with `navigated`, the result has `stopped: "navigated"`, the triggers after it are counted in `summary.unchecked`, and the page is no longer the one the audit started on. The caller should reload before running anything else.
 
 ## Browser support
 
@@ -143,14 +151,14 @@ Links that leave the page are never activated, but a `<button>` can still naviga
 | --- | --- | --- |
 | Puppeteer | Chrome | Yes |
 | Playwright | Chromium | Yes |
-| Playwright | WebKit | Not yet verified |
-| Playwright | Firefox | Not yet verified |
+| Playwright | WebKit | Yes |
+| Playwright | Firefox | Yes |
 
-The integration suite runs on every engine in CI; it has so far only been run on the two Chromium engines.
+The integration suite runs on all four engines.
 
 ## Adaptor requirements
 
-The audit uses `evaluate`, `evaluateHandle` and `disposeRef` to inspect the page and build selectors, `pressKey` with `"Enter"`, `"Space"` and `"Escape"`, and calls `ensureFocusReporting` first so that a trigger which opens on focus does so when the page is not in the foreground. It takes no screenshots. `"Space"` was added to `KeyName` in `@a11y-pulse/browser-adaptor` for this audit; a custom adaptor must accept it.
+The audit uses `evaluate`, `evaluateHandle` and `disposeRef` to inspect the page and build selectors, `pressKey` with `"Enter"`, `"Space"` and `"Escape"`, and calls `ensureFocusReporting` first so that a trigger which opens on focus does so when the page is not in the foreground. It takes no screenshots. It holds `blockRequests` while it operates triggers when the adaptor has it (see [Safeguards](#safeguards)). `"Space"` was added to `KeyName` in `@a11y-pulse/browser-adaptor` for this audit; a custom adaptor must accept it.
 
 ## Options
 
@@ -160,6 +168,8 @@ The audit uses `evaluate`, `evaluateHandle` and `disposeRef` to inspect the page
 | `activationTimeout` | `number` | `250` | Milliseconds to wait for a key press to change something before deciding it did nothing. Raise it for slow, script-heavy pages. |
 | `riskyNamePattern` | `string \| null` | `DEFAULT_RISKY_NAME_PATTERN` | Source of a case-insensitive regular expression. A trigger whose accessible name matches is skipped as `risky-name`. Pass your own for a page in another language, or `null` to operate every trigger whatever it is called. |
 | `includeControlsOnly` | `boolean` | `false` | Also operate buttons with `aria-controls` naming hidden content and no `aria-expanded`. |
+| `requireRequestBlocking` | `boolean` | `false` | Operate triggers only while requests can be blocked. When they cannot, no trigger is operated and the result has `stopped: "requests-unblockable"`. When a trigger opens a window the adaptor could not stop, no trigger after it is operated and the result has `stopped: "popup-escaped"`. |
+| `exclude` | `string \| string[]` | none | Skip each trigger whose selector matches exactly one element in the main document. The audit lists it as `excluded` and never focuses, presses, clicks or hovers over it. It ignores invalid selectors and selectors with zero or multiple matches. |
 
 A trigger that works costs about 350ms, and up to a second when its panel animates. A `<button>` that responds to nothing is given a second to act after Enter, then a hover (about 1.4 seconds); a `div` that ignores keys waits out both keys, a click and a hover (about 900ms). A page of 20 dead buttons takes about 30 seconds.
 
@@ -175,6 +185,8 @@ type DisclosureAttempt = {
   contentChanged: boolean;
   /** What undid the change, or null when nothing changed or nothing undid it. */
   restoredBy: "Enter" | "Space" | "Escape" | "click" | "blur" | null;
+  /** Whether a request was stopped at the network layer between the key press and its outcome. */
+  requestBlocked: boolean;
 };
 
 type DisclosureTrigger = {
@@ -196,6 +208,17 @@ type DisclosureTrigger = {
   openedOnFocus: boolean;
   /** Whether it was left as it was found. */
   restored: boolean;
+  /**
+   * The first request stopped at the network layer while it was operated, or null. A window the
+   * adaptor only saw open is reported here too, with `prevented: false`.
+   */
+  blockedRequest: {
+    method: string;
+    url: string;
+    navigation: boolean;
+    popup?: true;
+    prevented?: boolean;
+  } | null;
 };
 
 type DisclosureOperabilityResult = {
@@ -204,8 +227,14 @@ type DisclosureOperabilityResult = {
   passed: DisclosureTrigger[];
   /** Triggers found but not operated, up to ten. */
   skipped: { selector: string; html: string; reason: DisclosureSkipReason }[];
-  /** Set when activating a trigger replaced the document. */
-  stopped: "navigated" | null;
+  /**
+   * `navigated` when activating a trigger replaced the document; `requests-unblockable` when
+   * `requireRequestBlocking` was set and requests could not be blocked; `popup-escaped` when it
+   * was set and a trigger opened a window the adaptor could not stop.
+   */
+  stopped: "navigated" | "requests-unblockable" | "popup-escaped" | null;
+  /** Whether requests were blocked at the network layer while triggers were operated. */
+  requestBlocking: "held" | "unavailable";
   summary: {
     checked: number;
     failed: number;
@@ -225,7 +254,8 @@ type DisclosureOperabilityResult = {
 
 - **Only declared disclosures.** A control without `aria-expanded` is not found, however much it behaves like a menu. A click-only `div` with no ARIA at all is a job for a keyboard-reachability check.
 - **Risky names are English words.** The default pattern does not recognise "Supprimer" or "Abmelden". Pass `riskyNamePattern` for other languages. A destructive control with a neutral name ("Continue", an icon with no name) is not recognised at all.
-- **Handlers run.** Activating a trigger runs its handler, at least once. Form submissions and, in Chromium, page loads are stopped, but a `fetch`, an analytics event or a change to stored state made by the handler is not.
+- **Handlers run.** Activating a trigger runs its handler, at least once. Form submissions, page loads and requests other than `GET`, `HEAD` and `OPTIONS` are stopped, but a `GET` the handler sends, a request from a service worker, and a change to cookies or stored state are not. Work a handler starts after the audit has finished is not stopped either. With `requestBlocking: "unavailable"`, only form submissions and, where the browser has the Navigation API, page loads are stopped.
+- **Blocking applies to the whole page.** While the audit runs, the page's own requests other than `GET`, `HEAD` and `OPTIONS` are stopped too, and are attributed to the trigger being operated at the time. With the Puppeteer adaptor, request interception also turns the page's cache off while it is held.
 - **Scripted pointer, not a real one.** The click is `element.click()` and the hover is dispatched `pointerover`, `pointerenter`, `mouseover` and `mouseenter` events. A menu opened purely by CSS `:hover` does not respond to those, so a CSS-only hover menu is reported as `unresponsive` for review, not as a keyboard failure.
 - **Content is "rendered or not".** An `aria-controls` target counts as shown when it has a box, is not parked off the side of the page and passes `checkVisibility()` including opacity. Everywhere else on the page only being rendered counts, not where: a carousel or ticker moves its slides in and out of the document all the time, and that must not be taken for content a key press revealed. So a panel with no `aria-controls` that is parked off-screen and moved into view, one that slides in with a transform, and one revealed by `clip-path` are not seen to change, which is why `state-without-content` is only reviewed.
 - **Pages over 5,000 elements** are not scanned for content appearing outside the `aria-controls` target, so there a trigger without a resolvable `aria-controls` can only be judged by its `aria-expanded`.
@@ -239,7 +269,7 @@ type DisclosureOperabilityResult = {
 
 Cases where the audit reports a problem that is not one. Each says which bucket it lands in.
 
-- **A trigger that needs more than a second** (`needsReview`). A panel fetched over the network before it opens looks like a key that did nothing, and is `unresponsive`. A custom control (not a `<button>`) that handles `keydown` itself is only given `activationTimeout`, so raise that for a page of slow custom controls.
+- **A trigger that needs more than a second** (`needsReview`). A panel fetched with a `GET` that takes longer than that before it opens looks like a key that did nothing, and is `unresponsive`. One fetched with a `POST` is `request-blocked`. A custom control (not a `<button>`) that handles `keydown` itself is only given `activationTimeout`, so raise that for a page of slow custom controls.
 - **`aria-controls` on a button that reveals unrelated hidden content** (`failed`, with `includeControlsOnly` only). A "Load more" button whose `aria-controls` names an empty, hidden list is taken for a disclosure with no expanded state.
 - **A trigger that opens a dialog which ignores Escape** (`needsReview`). The dialog takes focus, the audit will not press anything but Escape inside it, and the trigger is `not-restored`. That a dialog cannot be dismissed with Escape is worth a look in its own right.
 - **A page that adds and removes content by itself, but not during the 50ms watch** (`failed`). A rotating banner that swaps slides with `display` or `hidden`, or a feed that inserts items, can do so just as a key is pressed, which looks like content the key revealed. On a trigger that did nothing, that reads as `state-not-exposed`. A carousel that only moves its slides is not affected.

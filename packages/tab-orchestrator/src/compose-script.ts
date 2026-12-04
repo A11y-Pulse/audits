@@ -7,19 +7,6 @@ import type {
 
 export type ScriptParts = Record<string, PageFunction>;
 
-export function withHelpers<F extends PageFunction>(helpers: PageFunction[], fn: F): F {
-	const declarations = helpers.map((helper) => `const ${helper.name} = ${helper.toString()};`);
-	const source = `function (...args) {\n${declarations.join("\n")}\nreturn (${fn.toString()})(...args);\n}`;
-	const page = (...args: never[]) => fn(...args);
-
-	Object.defineProperties(page, {
-		name: { value: fn.name },
-		toString: { value: () => source },
-	});
-
-	return page as F;
-}
-
 /**
  * What a composed script's body uses to reach its parts. The same body runs in two places: inside
  * the page, where a part is a plain function call, and on the host, where each part is its own

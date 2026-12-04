@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Native submit() saved at load on open</title><script src="toggle.js"></script>
+<script>
+	const submit = HTMLFormElement.prototype.submit;
+</script>
+</head><body>
+<form id="track" method="post" action="/track" target="_blank"><input type="hidden" name="opened" value="1"></form>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><input name="postcode"></div>
+<script>
+	onShippingClick(() => {
+		submit.call(document.getElementById("track"));
+		setShipping(!shippingOpen());
+	});
+</script>
+</body></html>

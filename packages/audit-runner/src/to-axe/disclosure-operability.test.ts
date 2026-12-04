@@ -25,11 +25,13 @@ function trigger(overrides: Partial<DisclosureTrigger> = {}): DisclosureTrigger 
 				expandedAfter: "true",
 				contentChanged: true,
 				restoredBy: "Enter",
+				requestBlocked: false,
 			},
 		],
 		pointer: { click: null, hover: null },
 		openedOnFocus: false,
 		restored: true,
+		blockedRequest: null,
 		...overrides,
 	};
 }
@@ -45,6 +47,7 @@ function result(parts: Partial<DisclosureOperabilityResult> = {}): DisclosureOpe
 		passed,
 		skipped: [],
 		stopped: null,
+		requestBlocking: "held",
 		summary: {
 			checked: failed.length + needsReview.length + passed.length,
 			failed: failed.length,
@@ -199,8 +202,72 @@ describe("disclosureOperabilityToAxe", () => {
 					pointer: { click: null, hover: null },
 					openedOnFocus: false,
 					restored: true,
+					blockedRequest: null,
 				},
 			},
 		]);
+	});
+
+	it("says when a request was stopped and nothing else changed, and keeps the request as evidence", () => {
+		const blockedRequest = { method: "POST", url: "https://shop.test/track", navigation: false };
+		const output = disclosureOperabilityToAxe(
+			result({ needsReview: [trigger({ signals: ["request-blocked"], blockedRequest })] }),
+		);
+		const node = output.incomplete[0]?.nodes[0];
+
+		expect(node?.failureSummary).toBe(
+			"Activating this control tried to send a request, which was stopped, and nothing else changed. Check whether it opens once that request completes.",
+		);
+		expect(node?.any[0]?.data).toMatchObject({ blockedRequest });
+	});
+
+	it("is inconclusive when it was required to block requests and could not", () => {
+		const output = disclosureOperabilityToAxe(
+			result({
+				stopped: "requests-unblockable",
+				requestBlocking: "unavailable",
+				summary: { checked: 0, failed: 0, needsReview: 0, passed: 0, skipped: 0, unchecked: 3 },
+			}),
+		);
+
+		expect(output.inapplicable).toEqual([]);
+		expect(output.incomplete).toHaveLength(1);
+		expect(output.incomplete[0]?.description).toContain(
+			"requests could not be blocked on this page and requireRequestBlocking was set, so the 3 disclosure triggers found were not operated",
+		);
+	});
+
+	it("says a window the adaptor could not stop may have sent a request", () => {
+		const output = disclosureOperabilityToAxe(
+			result({ needsReview: [trigger({ signals: ["popup-escaped"] })] }),
+		);
+
+		expect(output.incomplete[0]?.nodes[0]?.failureSummary).toMatch(
+			/opened a window .* could not stop, so a request .* may have been sent/,
+		);
+	});
+
+	it("is inconclusive when a window escaped while it was required to block requests", () => {
+		const output = disclosureOperabilityToAxe(
+			result({
+				needsReview: [trigger({ signals: ["popup-escaped"] })],
+				stopped: "popup-escaped",
+				summary: { checked: 1, failed: 0, needsReview: 1, passed: 0, skipped: 0, unchecked: 2 },
+			}),
+		);
+
+		expect(output.incomplete).toHaveLength(1);
+		expect(output.incomplete[0]?.nodes).toEqual([]);
+		expect(output.incomplete[0]?.description).toContain(
+			"a disclosure opened a window the browser adaptor could see but not stop, so a request may have been sent, and requireRequestBlocking was set, so the audit stopped there and the other 2 disclosure triggers found were not operated",
+		);
+	});
+
+	it("is still inapplicable when it was required to block requests on a page with no triggers", () => {
+		const output = disclosureOperabilityToAxe(
+			result({ stopped: "requests-unblockable", requestBlocking: "unavailable" }),
+		);
+
+		expect(output.inapplicable.map(({ id }) => id)).toEqual([DISCLOSURE_OPERABILITY_AUDIT_ID]);
 	});
 });
