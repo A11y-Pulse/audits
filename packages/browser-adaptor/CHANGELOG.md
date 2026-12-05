@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.13.0
+
+### Minor Changes
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - Both adaptors now implement the optional `blockRequests` method. It reports each request the filter selects, then aborts it. Blocking a main-frame navigation keeps the current document open. Call the returned function to release the block.
+  
+  Both adaptors report new popup windows with `popup: true` regardless of the filter. Playwright intercepts every popup request, including the first, and reports `prevented: true`. It ignores tabs that were already open. Puppeteer can detect a popup only after its first request, so it reports `prevented: false`. Use `popupEscaped` to check for this case. `FROM_POPUP` and `FROM_DETECTED_POPUP` contain the respective report fields.
+  
+  Puppeteer rejects with `RequestBlockingUnavailableError` if the caller already has a `request` listener. It leaves existing handlers in place and installs none. Playwright routes take precedence over earlier routes.
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - `@a11y-pulse/browser-adaptor/dom` now exports `nextPaintScript`. This page function waits for the next paint, with a 200ms timeout for pages that do not render.
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - Add `RequestInterception` to the Puppeteer entry. If you intercept requests yourself, install your handler with `RequestInterception.for(page).use(handler)` and pass the coordinator to `new PuppeteerAdaptor(page, { interception })`. `blockRequests` then works alongside your handler: blocked requests never reach it, and every other request does. If your handler throws, the request is continued unchanged. Any other `request` listener still makes blocking refuse.
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - The disclosure audit now blocks main-frame navigations and requests with methods other than `GET`, `HEAD` and `OPTIONS`. Blocking starts before the audit interacts with the page and ends 100ms after it restores focus and scrolling. This covers requests from focus handlers as well as activation handlers. A blocked page load produces `navigation-blocked` on every engine. The audit continues with the next trigger.
+  
+  Each trigger records the first network request in `blockedRequest`. Each key attempt records `requestBlocked`. If a blocked request was the trigger's only response, the audit reports `request-blocked` for review. The same verdict applies when a pointer opens the panel but the keys only send blocked requests.
+  
+  The result records `requestBlocking` as `"held"` or `"unavailable"`. If the adaptor lacks `blockRequests` or Puppeteer detects an existing caller's `request` listener, the audit uses its in-page guards alone. Set `requireRequestBlocking` to skip all activation in that case and return `stopped: "requests-unblockable"`.
+  
+  If Puppeteer detects a popup whose first request may have reached the server, the audit reports `popup-escaped` for review and stops testing that trigger. With `requireRequestBlocking`, it also skips subsequent triggers and returns `stopped: "popup-escaped"`.
+  
+  The browser adaptor exports `unsafeRequest` and `SAFE_METHODS`. The disclosure audit and state explorer use the same filter. The runner warns once if the disclosure audit operated triggers without request blocking. It includes `blockedRequest` in the evidence, gives `request-blocked` and `popup-escaped` distinct messages, and marks both early stops as inconclusive.
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - `@a11y-pulse/browser-adaptor/dom` now exports `findDisclosureTriggers`. It finds disclosure triggers and gives a reason for each trigger it skips. The module also exports `everyElement`, `isShown`, `ariaRole`, `controlledElements`, and the `DISCLOSURE_TRIGGER_HELPERS` list for use with `withHelpers`. Both the DOM module and the disclosure audit export `DEFAULT_RISKY_NAME_PATTERN` and the `DisclosureSkipReason` type. The disclosure audit now uses the shared helpers.
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - The new `exploreDisclosures` function explores a list of controls in order, under one request block and one popup guard. Each control gets a coverage record whose `outcome` is `explored`, `not-opened`, `not-restored`, `popup-escaped`, `not-reached` or `target-changed`. Use it to tell a finding that was fixed from one that was not checked this time. A control that was not put back, or that let a popup escape, stops the loop: later controls are `not-reached` with reason `page-left-changed` or `after-popup-escaped`, and are never found or clicked.
+  
+  Pass `expect`, or build controls with `controlFromCandidate`, to check that the element at a selector still has the signature and name selection saw. If not, the explorer stops that control with `target-changed` and does not click it. The loop has one time limit, 10 seconds per control and at most 30 seconds by default (`defaultTimeLimit`, `MAX_DEFAULT_TIME_LIMIT_MS`).
+  
+  A request blocked from a control's click until its restoration ends belongs to that control. Requests blocked outside every control's window are in the result's own `blocked` list. `QUIET_AFTER_CLOSE_MS` is now exported.
+  
+  Each `step` now has `groupSignature`, the trigger's `role`, the `panelId` that was open, and `requestsBlocked`, which tells a replayer whether the step sent requests that were blocked. `trigger` has `groupSignature`. `exploreDisclosure` sets these too.
+  
+  `@a11y-pulse/browser-adaptor/dom` exports `triggerRole`, which gives an element's explicit role or its implicit `button` or `link` role.
+
+### Patch Changes
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - `@a11y-pulse/browser-adaptor/dom` now exports `withHelpers` to combine page functions into one self-contained script. It also exports `navigatesAway`, `submitsForm` and `triggerName`. The tab orchestrator and disclosure audit now import the shared functions.
+
 ## 0.12.2
 
 No changes in this release.

@@ -1,5 +1,63 @@
 # @a11y-pulse/audit-runner
 
+## 0.13.0
+
+### Minor Changes
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - Pass `--explore-auto <n>` on the CLI, or `stateExplorer.discover` to `runAllAudits`, to find the page's collapsed disclosures, choose up to `n` groups of similar controls the same way on every run, open one control from each and report what each revealed. Controls whose names suggest an action, such as delete, send or pay, and controls that submit, leave the page or open a dialog are never opened. `--explore` still works, alone or with `--explore-auto`: the named control goes first and does not count towards `n`.
+  
+  From the API, `discover` also takes `skip`, `keep`, `previousRepresentatives` and `riskyNamePattern`. A `keep` list longer than `max` throws a `RangeError` before any audit runs.
+  
+  The `state-explorer` entry now has one node per control. Each node's evidence adds `coverage`, `group`, `blockedOutsideControls` and, when the runner found the controls itself, `discovery`. A finding two controls reveal is reported once, with the step of the control explored first. The default time limit is 10 seconds per control, at most 30 seconds, within `--max-duration`.
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - With `--explore` or `stateExplorer`, the runner repeats `filename-alt-text`, `suspicious-accessible-name` and `orphaned-tab-roles` while the disclosure is open. It repeats only audits that completed at page load. Each new finding includes the same `reproduce` step as axe-core findings. The filename audit skips screenshots during this scan.
+  
+  If an audit fails while the disclosure is open, the runner warns, marks `state-explorer` as `incomplete` and records the audit ID and error. It keeps the findings from axe-core and the other completed audits.
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - Pass `--explore <selector>` on the CLI or `stateExplorer` to `runAllAudits` to open one collapsed disclosure after the other audits. The runner blocks unsafe requests and guards against popups while it repeats the axe-core scan. Each new node includes a `reproduce` step such as "Open Shipping." The simple format prints this step.
+  
+  The `state-explorer` result passes if the control opens, the scan completes and restoration succeeds. Its evidence lists blocked requests, including those that may explain why a panel failed to open. An escaped popup produces `popup-escaped` for review because the window may have sent a request.
+
+### Patch Changes
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - The disclosure audit now blocks main-frame navigations and requests with methods other than `GET`, `HEAD` and `OPTIONS`. Blocking starts before the audit interacts with the page and ends 100ms after it restores focus and scrolling. This covers requests from focus handlers as well as activation handlers. A blocked page load produces `navigation-blocked` on every engine. The audit continues with the next trigger.
+  
+  Each trigger records the first network request in `blockedRequest`. Each key attempt records `requestBlocked`. If a blocked request was the trigger's only response, the audit reports `request-blocked` for review. The same verdict applies when a pointer opens the panel but the keys only send blocked requests.
+  
+  The result records `requestBlocking` as `"held"` or `"unavailable"`. If the adaptor lacks `blockRequests` or Puppeteer detects an existing caller's `request` listener, the audit uses its in-page guards alone. Set `requireRequestBlocking` to skip all activation in that case and return `stopped: "requests-unblockable"`.
+  
+  If Puppeteer detects a popup whose first request may have reached the server, the audit reports `popup-escaped` for review and stops testing that trigger. With `requireRequestBlocking`, it also skips subsequent triggers and returns `stopped: "popup-escaped"`.
+  
+  The browser adaptor exports `unsafeRequest` and `SAFE_METHODS`. The disclosure audit and state explorer use the same filter. The runner warns once if the disclosure audit operated triggers without request blocking. It includes `blockedRequest` in the evidence, gives `request-blocked` and `popup-escaped` distinct messages, and marks both early stops as inconclusive.
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - If an audit changes the view in a hash-routed app, the runner restores the original fragment before the next audit. For example, if the page moves from `#/catalogue` to `#/cart`, the next audit starts at `#/catalogue` without a reload.
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - With `--explore` or `stateExplorer`, the disclosure audit skips the selected control even if the page-load axe-core scan fails. It also honours `disclosureOperability.exclude`. If the audit leaves another control open, the runner skips exploration and marks `state-explorer` inconclusive.
+  
+  The runner waits up to 30 seconds past `--max-duration` for an active scan and restoration. The CLI rejects `--explore` with `--skip state-explorer`.
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - The simple format prints control characters from the page as visible `\xNN` escapes. A selector, element's HTML, failure summary or URL can no longer move the cursor, clear the screen or restyle the terminal that shows the report.
+- Updated dependencies [[`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3)]:
+  - @a11y-pulse/browser-adaptor@0.13.0
+  - @a11y-pulse/disclosure-operability-audit@0.13.0
+  - @a11y-pulse/state-explorer@0.13.0
+  - @a11y-pulse/tab-orchestrator@0.13.0
+  - @a11y-pulse/context-change-on-focus-audit@0.13.0
+  - @a11y-pulse/filename-alt-text-audit@0.13.0
+  - @a11y-pulse/focus-appearance-audit@0.13.0
+  - @a11y-pulse/focus-not-obscured-audit@0.13.0
+  - @a11y-pulse/focus-order-audit@0.13.0
+  - @a11y-pulse/keyboard-trap-audit@0.13.0
+  - @a11y-pulse/moving-content-audit@0.13.0
+  - @a11y-pulse/orphaned-tab-roles-audit@0.13.0
+  - @a11y-pulse/paste-blocking-audit@0.13.0
+  - @a11y-pulse/reflow-audit@0.13.0
+  - @a11y-pulse/resize-text-audit@0.13.0
+  - @a11y-pulse/skip-link-audit@0.13.0
+  - @a11y-pulse/suspicious-accessible-name-audit@0.13.0
+  - @a11y-pulse/text-spacing-audit@0.13.0
+  - @a11y-pulse/unreachable-controls-audit@0.13.0
+
 ## 0.12.2
 
 ### Patch Changes

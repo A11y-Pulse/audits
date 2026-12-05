@@ -1,6 +1,6 @@
 {
 	"name": "@a11y-pulse/state-explorer",
-	"version": "0.12.1",
+	"version": "0.13.0",
 	"description": "Finds and opens collapsed disclosures, scans the content they reveal and puts the page back, for A11y Pulse audits.",
 	"type": "module",
 	"license": "MIT",
@@ -41,7 +41,7 @@
 		"access": "public"
 	},
 	"dependencies": {
-		"@a11y-pulse/browser-adaptor": "0.12.1"
+		"@a11y-pulse/browser-adaptor": "0.13.0"
 	},
 	"devDependencies": {
 		"@a11y-pulse/integration-harness": "*",
