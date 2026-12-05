@@ -16,13 +16,23 @@
     <a href="https://polyformproject.org/licenses/shield/1.0.0/"><img src="https://img.shields.io/badge/license-PolyForm%20Shield-blue" alt="License: PolyForm Shield"></a>
 </p>
 
-# Automated interaction-driven web accessibility testing
+# Pulse Engine: Automated interaction-driven web accessibility testing
 
-A collection of audits that are designed to complement static analysis tools like axe-core and HTML_CodeSniffer. They work by simulating user interaction through a real web browser, allowing them to test against WCAG success criteria that static analysis tools cannot.
+Pulse Engine is the automated accessibility engine that powers [A11y Pulse](https://www.a11ypulse.com/?utm_source=github&utm_content=audits-lead). The Pulse Engine audits are designed to complement static analysis tools like axe-core and HTML_CodeSniffer. They work by simulating user interaction through a real web browser, allowing them to test against WCAG success criteria that static analysis tools cannot.
 
 <sup>Made with ❤️ by the [A11y Pulse](https://www.a11ypulse.com/?utm_source=github&utm_content=audits-lead) team in New Zealand.</sup>
 
 <img src="./docs/images/audit-runner-cli.gif" alt="Running npx @a11y-pulse/audit-runner https://who.likesdogs.nz/ --format simple. A spinner steps through launching Chrome, loading the page, running axe-core and each A11y Pulse audit, then three failed audits are listed with their impact, description, selector and HTML.">
+
+## Quick Start
+
+The [@a11y-pulse/audit-runner package](./packages/audit-runner) is a simple command line tool to run the audits against a single URL:
+
+```bash
+npx @a11y-pulse/audit-runner https://example.com/
+```
+
+It also serves as an implementation reference for integrating the audits in your own automation pipeline. Individual audits can also be used on their own - see the README in each package for details.
 
 ## Coverage
 
@@ -54,16 +64,6 @@ A collection of audits that are designed to complement static analysis tools lik
 7. The `blink` and `marquee` audits only flag those two elements.<br />
 8. The `bypass` audit only checks that a bypass mechanism exists, not that it works.<br />
 </sup>
-
-## Quick Start
-
-The [@a11y-pulse/audit-runner package](./packages/audit-runner) is a simple command line tool to run the audits against a single URL:
-
-```bash
-npx @a11y-pulse/audit-runner https://example.com/
-```
-
-It also serves as an implementation reference for integrating the audits in your own automation pipeline. Individual audits can also be used on their own - see the README in each package for details.
 
 ## Packages
 
