@@ -4,7 +4,7 @@ import {
 	ACCESSIBLE_AUTHENTICATION_AUDIT_ID,
 	PASTE_BLOCKING_EVIDENCE_CHECK_ID,
 	pasteBlockingToAxe,
-} from "./paste-blocking";
+} from "./paste-blocking.js";
 
 function field(overrides: Partial<PasteBlockingField> = {}): PasteBlockingField {
 	return {

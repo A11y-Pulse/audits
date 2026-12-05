@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type CdpSession, inspectStashedElements } from "./cdp";
+import { type CdpSession, inspectStashedElements } from "./cdp.js";
 
 type Call = { method: string; params: Record<string, unknown> };
 

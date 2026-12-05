@@ -10,7 +10,7 @@ import {
 	type AuditOutput,
 	emptyOutput,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const ACCESSIBLE_AUTHENTICATION_AUDIT_ID = "accessible-authentication";
 

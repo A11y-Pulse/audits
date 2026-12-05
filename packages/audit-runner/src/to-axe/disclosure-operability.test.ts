@@ -7,7 +7,7 @@ import {
 	DISCLOSURE_OPERABILITY_AUDIT_ID,
 	DISCLOSURE_OPERABILITY_EVIDENCE_CHECK_ID,
 	disclosureOperabilityToAxe,
-} from "./disclosure-operability";
+} from "./disclosure-operability.js";
 
 function trigger(overrides: Partial<DisclosureTrigger> = {}): DisclosureTrigger {
 	return {

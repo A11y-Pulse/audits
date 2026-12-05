@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Identifier, NameSource } from "./browser-scripts";
-import { classifyName } from "./classify";
-import { roleWordsFor } from "./role-words";
+import type { Identifier, NameSource } from "./browser-scripts.js";
+import { classifyName } from "./classify.js";
+import { roleWordsFor } from "./role-words.js";
 
 function classify(
 	name: string,

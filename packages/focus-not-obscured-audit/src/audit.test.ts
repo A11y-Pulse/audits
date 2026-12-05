@@ -15,14 +15,14 @@ import {
 	clearObscurerScript,
 	type MeasureObscuringResult,
 	measureObscuringScript,
-} from "../../tab-orchestrator/src/browser-scripts";
-import { addContextOutlineScript } from "../../tab-orchestrator/src/capture-screenshot";
-import { createFocusNotObscuredAudit } from "./audit";
+} from "../../tab-orchestrator/src/browser-scripts.js";
+import { addContextOutlineScript } from "../../tab-orchestrator/src/capture-screenshot.js";
+import { createFocusNotObscuredAudit } from "./audit.js";
 import {
 	hasTopPinnedContentScript,
 	restoreScrollScript,
 	scrollToTopEdgeScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const EMPTY_STYLES = { element: {}, before: {}, after: {} };
 

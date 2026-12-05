@@ -1,6 +1,6 @@
-export { withHelpers } from "./compose";
-export { getSelector, resolveSelector } from "./get-selector";
-export { nextPaintScript } from "./paint";
+export { withHelpers } from "./compose.js";
+export { getSelector, resolveSelector } from "./get-selector.js";
+export { nextPaintScript } from "./paint.js";
 export {
 	ariaRole,
 	controlledElements,
@@ -16,5 +16,5 @@ export {
 	submitsForm,
 	triggerName,
 	triggerRole,
-} from "./trigger-checks";
-export { type TruncateHtmlOptions, truncateHtml } from "./truncate-html";
+} from "./trigger-checks.js";
+export { type TruncateHtmlOptions, truncateHtml } from "./truncate-html.js";

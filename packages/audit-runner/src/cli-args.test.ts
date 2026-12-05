@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseArgs } from "./cli-args";
+import { parseArgs } from "./cli-args.js";
 
 describe("parseArgs", () => {
 	it("accepts a single http(s) url, defaulting to puppeteer and chromium", () => {

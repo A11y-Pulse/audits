@@ -4,7 +4,7 @@
  * the text spacing audit's, imported from `@a11y-pulse/text-spacing-audit/measure`.
  */
 
-import type { ViewportMeta } from "./result";
+import type { ViewportMeta } from "./result.js";
 
 export type LayoutFingerprint = {
 	innerWidth: number;

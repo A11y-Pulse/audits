@@ -1,7 +1,7 @@
 import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runAxeCore } from "./axe-core";
+import { runAxeCore } from "./axe-core.js";
 
 type FakeWindow = {
 	name: string;

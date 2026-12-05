@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GROUP_SIGNATURE_PREFIX, groupSignature, signatureHash, stableHash } from "./signature";
+import { GROUP_SIGNATURE_PREFIX, groupSignature, signatureHash, stableHash } from "./signature.js";
 
 const FAQ_KEY = "button|||faq-q|li|faq-item|faq-#";
 const LONG_TEXT_LENGTH = 10_000;

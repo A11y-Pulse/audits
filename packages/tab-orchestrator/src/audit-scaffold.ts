@@ -1,4 +1,4 @@
-import type { SessionEndReason, TabSessionHandle } from "./types";
+import type { SessionEndReason, TabSessionHandle } from "./types.js";
 
 export const DEFAULT_ELEMENT_LIMIT = 1024;
 export const DEFAULT_SCREENSHOT_SETTLE_DELAY = 33; // ~2 frames at 60fps

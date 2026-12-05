@@ -1,11 +1,11 @@
 import { fakeStashAdaptor } from "@a11y-pulse/integration-harness/fake-stash-adaptor";
 import { describe, expect, it } from "vitest";
-import { runSuspiciousNameAudit } from "./audit";
+import { runSuspiciousNameAudit } from "./audit.js";
 import {
 	type CollectedElement,
 	collectNamedElementsScript,
 	type NamedElementCollection,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 function element(name: string, extra: Partial<CollectedElement> = {}): CollectedElement {
 	return {

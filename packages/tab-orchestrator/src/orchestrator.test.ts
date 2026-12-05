@@ -23,14 +23,14 @@ import {
 	pageDimensionsScript,
 	probeActiveElementScript,
 	scrollToCenterScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 import {
 	createTabOrchestrator,
 	isContextDestroyedError,
 	OBSCURING_RECHECK_DELAY_MS,
-} from "./orchestrator";
-import { sessionStartScript, tabStopScript } from "./session-scripts";
-import type { ActiveElementInfo, SessionEndDetail, TabConsumer, TabStopSnapshot } from "./types";
+} from "./orchestrator.js";
+import { sessionStartScript, tabStopScript } from "./session-scripts.js";
+import type { ActiveElementInfo, SessionEndDetail, TabConsumer, TabStopSnapshot } from "./types.js";
 
 function dummyAdaptor(): BrowserAdaptor {
 	return {

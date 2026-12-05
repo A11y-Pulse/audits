@@ -1,6 +1,6 @@
 import type { InterceptedRequest } from "@a11y-pulse/browser-adaptor";
 import type { DisclosureSkipReason } from "@a11y-pulse/browser-adaptor/dom";
-import type { DisclosureAttempt, DisclosureKey, DisclosureSignal } from "./classify";
+import type { DisclosureAttempt, DisclosureKey, DisclosureSignal } from "./classify.js";
 
 export type DisclosureTrigger = {
 	/** Selector for the trigger (see getSelector). */

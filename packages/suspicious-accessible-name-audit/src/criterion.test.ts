@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { wcagCriterion } from "./criterion";
+import { wcagCriterion } from "./criterion.js";
 
 const TEXT_BUTTON = { role: "button", iconOnly: false, linkContext: false };
 

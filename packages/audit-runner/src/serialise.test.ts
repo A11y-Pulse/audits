@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toJson } from "./serialise";
+import { toJson } from "./serialise.js";
 
 const PNG_MAGIC = [137, 80, 78, 71];
 

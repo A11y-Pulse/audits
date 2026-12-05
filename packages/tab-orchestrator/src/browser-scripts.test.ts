@@ -25,7 +25,7 @@ import {
 	submittedFormHandleScript,
 	TABBABLE_SELECTOR,
 	uninstallContextObserverScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const MARKER = "data-test-idx";
 

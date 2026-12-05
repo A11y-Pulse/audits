@@ -2,20 +2,20 @@ export type {
 	AuditSelfDisconnect,
 	BaseAuditOptions,
 	BaseAuditSummary,
-} from "./audit-scaffold";
+} from "./audit-scaffold.js";
 export {
 	createAuditSelfDisconnect,
 	DEFAULT_ELEMENT_LIMIT,
 	DEFAULT_FAILED_ELEMENT_LIMIT,
 	DEFAULT_SCREENSHOT_SETTLE_DELAY,
 	DEFAULT_TIMEOUT,
-} from "./audit-scaffold";
+} from "./audit-scaffold.js";
 export type {
 	ActiveElementBase,
 	BaselinePayload,
 	MeasureObscuringResult,
 	PairContextPayload,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 export {
 	activeElementHandleScript,
 	baselineScript,
@@ -41,18 +41,18 @@ export {
 	scrollToCenterScript,
 	TABBABLE_SELECTOR,
 	tabPreventedScript,
-} from "./browser-scripts";
-export { CONTEXT_SCREENSHOT_MARGIN, captureContextScreenshot } from "./capture-screenshot";
-export { FOCUS_STYLE_PROPERTIES } from "./focus-style";
-export { toObscuredMeasurement } from "./obscuring";
-export type { TabOrchestrator, TabSessionOptions } from "./orchestrator";
+} from "./browser-scripts.js";
+export { CONTEXT_SCREENSHOT_MARGIN, captureContextScreenshot } from "./capture-screenshot.js";
+export { FOCUS_STYLE_PROPERTIES } from "./focus-style.js";
+export { toObscuredMeasurement } from "./obscuring.js";
+export type { TabOrchestrator, TabSessionOptions } from "./orchestrator.js";
 export {
 	createTabOrchestrator,
 	DEFAULT_MAX_TAB_PRESSES,
 	OBSCURER_ATTR,
 	OBSCURING_RECHECK_DELAY_MS,
-} from "./orchestrator";
-export type { PairTarget } from "./pair-scripts";
+} from "./orchestrator.js";
+export type { PairTarget } from "./pair-scripts.js";
 export {
 	endPairScript,
 	hideCaretScript,
@@ -60,7 +60,7 @@ export {
 	pairTargetHandleScript,
 	pairTargetScript,
 	transitionsSettledScript,
-} from "./pair-scripts";
+} from "./pair-scripts.js";
 export type {
 	ActiveElementInfo,
 	Capability,
@@ -81,4 +81,4 @@ export type {
 	TabStopSnapshot,
 	UnattributedContextChange,
 	UnfocusedPair,
-} from "./types";
+} from "./types.js";

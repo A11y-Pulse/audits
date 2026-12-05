@@ -7,7 +7,7 @@ import {
 	ORPHANED_TAB_ROLES_AUDIT_ID,
 	ORPHANED_TAB_ROLES_EVIDENCE_CHECK_ID,
 	orphanedTabRolesToAxe,
-} from "./orphaned-tab-roles";
+} from "./orphaned-tab-roles.js";
 
 function element(overrides: Partial<OrphanedTabRolesElement> = {}): OrphanedTabRolesElement {
 	return { selector: "#a", html: "<button>", role: "tab", finding: null, ...overrides };

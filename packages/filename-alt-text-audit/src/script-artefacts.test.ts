@@ -5,7 +5,7 @@ import {
 	SCRIPT_VALUES,
 	WHOLE_TEMPLATE_TOKEN,
 	WHOLE_WEAK_TOKEN,
-} from "./script-artefacts";
+} from "./script-artefacts.js";
 
 const OTHER_PACKAGE = "suspicious-accessible-name-audit";
 

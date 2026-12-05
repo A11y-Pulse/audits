@@ -9,7 +9,7 @@ import {
 	type AuditOutput,
 	evidenceCheck,
 	sortedResultToAxe,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const ORPHANED_TAB_ROLES_AUDIT_ID = "orphaned-tab-roles";
 

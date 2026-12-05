@@ -1,6 +1,6 @@
 import type { AxeResults, Result } from "axe-core";
 import { describe, expect, it } from "vitest";
-import { formatSimple } from "./format-simple";
+import { formatSimple } from "./format-simple.js";
 
 function violation(overrides: Partial<Result>): Result {
 	return {

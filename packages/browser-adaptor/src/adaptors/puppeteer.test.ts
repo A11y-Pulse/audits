@@ -1,7 +1,7 @@
 import { DEFAULT_INTERCEPT_RESOLUTION_PRIORITY, type Page } from "puppeteer";
 import { describe, expect, it, vi } from "vitest";
-import { RequestBlockingUnavailableError } from "../adaptor";
-import { PuppeteerAdaptor, RequestInterception } from "./puppeteer";
+import { RequestBlockingUnavailableError } from "../adaptor.js";
+import { PuppeteerAdaptor, RequestInterception } from "./puppeteer.js";
 
 // What the adaptor does to a real page (key presses, clipped captures, focus emulation, evaluating
 // with handles, dismissing dialogs) is covered against real browsers by

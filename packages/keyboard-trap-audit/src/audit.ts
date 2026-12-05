@@ -30,7 +30,7 @@ import {
 	probeFocusScript,
 	type RingInspection,
 	watchEscapeScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 import type {
 	EscapeAttempt,
 	EscapeKey,
@@ -39,9 +39,9 @@ import type {
 	KeyboardTrapElement,
 	KeyboardTrapOutcome,
 	KeyboardTrapResult,
-} from "./result";
+} from "./result.js";
 
-export type { EscapeKey } from "./result";
+export type { EscapeKey } from "./result.js";
 
 export const DEFAULT_ESCAPE_ATTEMPT_ROUNDS = 2;
 

@@ -1,4 +1,4 @@
-import type { ElementInspection } from "../adaptor";
+import type { ElementInspection } from "../adaptor.js";
 
 /** The part of a Chrome DevTools Protocol session this needs, as Puppeteer and Playwright expose it. */
 export type CdpSession = {

@@ -1,5 +1,5 @@
 import type { Rect } from "@a11y-pulse/browser-adaptor";
-import type { DetectedBy, MotionKind, MovingContentFinding } from "./classify";
+import type { DetectedBy, MotionKind, MovingContentFinding } from "./classify.js";
 
 export type MovingContentAnimation = {
 	/** The `animation-name`, the animation's `id`, or null when it has neither. */

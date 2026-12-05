@@ -1,12 +1,12 @@
 import { asDispatch, asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
 import { fakeStashAdaptor } from "@a11y-pulse/integration-harness/fake-stash-adaptor";
 import { describe, expect, it } from "vitest";
-import { runPasteBlockingAudit } from "./audit";
+import { runPasteBlockingAudit } from "./audit.js";
 import {
 	type AuthFieldInspection,
 	type InspectedField,
 	inspectAuthFieldsScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 function field(overrides: Partial<InspectedField> = {}): InspectedField {
 	return {

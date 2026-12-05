@@ -1,5 +1,5 @@
-import type { AltTextSource } from "./browser-scripts";
-import type { AltTextSignal } from "./classify";
+import type { AltTextSource } from "./browser-scripts.js";
+import type { AltTextSignal } from "./classify.js";
 
 export type FilenameAltTextImage = {
 	/** Selector for the image (see getSelector). */

@@ -1,4 +1,4 @@
-import type { CollectedRegion } from "./browser-scripts";
+import type { CollectedRegion } from "./browser-scripts.js";
 
 export type MotionKind = "video" | "marquee" | "css-animation" | "web-animation" | "script";
 

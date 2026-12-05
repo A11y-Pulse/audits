@@ -1,6 +1,6 @@
 import { bufferedClip } from "@a11y-pulse/browser-adaptor";
 import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
-import type { TextSpacingAuditAdaptor } from "./adaptor";
+import type { TextSpacingAuditAdaptor } from "./adaptor.js";
 import {
 	applyOverrideScript,
 	collectBaselineScript,
@@ -12,7 +12,7 @@ import {
 	MAX_TEXT_RECTS,
 	OVERRIDE_CSS,
 	restoreAndVerifyScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 import type {
 	CandidateSnapshot,
 	TextSpacingAxis,
@@ -20,9 +20,9 @@ import type {
 	TextSpacingFindingKind,
 	TextSpacingRect,
 	TextSpacingResult,
-} from "./result";
+} from "./result.js";
 
-export type { CandidateSnapshot } from "./result";
+export type { CandidateSnapshot } from "./result.js";
 
 export const DEFAULT_CANDIDATE_LIMIT = 500;
 export const DEFAULT_CLIP_TOLERANCE_PX = 2;

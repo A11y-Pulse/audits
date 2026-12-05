@@ -1,6 +1,6 @@
 import type { Rect } from "@a11y-pulse/browser-adaptor";
 import type { BaseAuditSummary } from "@a11y-pulse/tab-orchestrator";
-import type { TransitionDirection, TransitionKind } from "./analyse";
+import type { TransitionDirection, TransitionKind } from "./analyse.js";
 
 export type FocusOrderElement = {
 	/** Selector for the element (see getSelector). */

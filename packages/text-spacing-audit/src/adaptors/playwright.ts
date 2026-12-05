@@ -4,7 +4,7 @@ import {
 	type PlaywrightAdaptorOptions,
 } from "@a11y-pulse/browser-adaptor/playwright";
 import type { Page } from "playwright-core";
-import type { Rect, TextSpacingAuditAdaptor } from "../adaptor";
+import type { Rect, TextSpacingAuditAdaptor } from "../adaptor.js";
 
 export type { PlaywrightAdaptorOptions } from "@a11y-pulse/browser-adaptor/playwright";
 

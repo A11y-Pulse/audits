@@ -33,13 +33,13 @@ import {
 } from "@a11y-pulse/tab-orchestrator";
 import { PNG } from "pngjs";
 import { describe, expect, it } from "vitest";
-import type { FocusAppearanceAuditAdaptor } from "./adaptor";
+import type { FocusAppearanceAuditAdaptor } from "./adaptor.js";
 import {
 	createFocusAppearanceAudit,
 	type FocusAppearanceOptions,
 	runFocusAppearanceAudit,
-} from "./audit";
-import type { Rect, StyleSnapshot } from "./detection";
+} from "./audit.js";
+import type { Rect, StyleSnapshot } from "./detection.js";
 
 const EMPTY_STYLES: StyleSnapshot = { element: {}, before: {}, after: {} };
 const UNFOCUSED_STYLES: StyleSnapshot = {

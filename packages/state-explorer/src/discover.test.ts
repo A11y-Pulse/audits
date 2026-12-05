@@ -7,9 +7,9 @@ import {
 	discoverDisclosures,
 	PLACE_HEADING_MAX,
 	selectDisclosures,
-} from "./discover";
-import { groupSignature, signatureHash, stableHash } from "./signature";
-import type { DisclosureCandidate, DiscoveredPage } from "./types";
+} from "./discover.js";
+import { groupSignature, signatureHash, stableHash } from "./signature.js";
+import type { DisclosureCandidate, DiscoveredPage } from "./types.js";
 
 const LONG_HTML = `<button data-x="${"a".repeat(400)}">`;
 const EXTRA_SKIPS = 5;

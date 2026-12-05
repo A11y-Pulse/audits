@@ -1,4 +1,4 @@
-import type { CollectedTabRole } from "./browser-scripts";
+import type { CollectedTabRole } from "./browser-scripts.js";
 
 /**
  * - `tab-used-as-link`: a tab that links to another document and is associated with no panel.

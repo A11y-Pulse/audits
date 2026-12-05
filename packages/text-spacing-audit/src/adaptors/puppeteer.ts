@@ -4,7 +4,7 @@ import {
 	type PuppeteerAdaptorOptions,
 } from "@a11y-pulse/browser-adaptor/puppeteer";
 import type { Page } from "puppeteer";
-import type { Rect, TextSpacingAuditAdaptor } from "../adaptor";
+import type { Rect, TextSpacingAuditAdaptor } from "../adaptor.js";
 
 export type { PuppeteerAdaptorOptions } from "@a11y-pulse/browser-adaptor/puppeteer";
 

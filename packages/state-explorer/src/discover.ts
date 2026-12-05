@@ -1,8 +1,8 @@
 import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
 import { DEFAULT_RISKY_NAME_PATTERN, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
-import { discoverScript } from "./page-scripts";
-import { GROUP_SIGNATURE_PREFIX, groupSignature, stableHash } from "./signature";
-import type { DisclosureCandidate, DiscoverOptions, Discovery, SelectOptions } from "./types";
+import { discoverScript } from "./page-scripts.js";
+import { GROUP_SIGNATURE_PREFIX, groupSignature, stableHash } from "./signature.js";
+import type { DisclosureCandidate, DiscoverOptions, Discovery, SelectOptions } from "./types.js";
 
 export const DEFAULT_DISCOVER_MAX = 5;
 export const DISCOVERY_SKIP_LIMIT = 10;

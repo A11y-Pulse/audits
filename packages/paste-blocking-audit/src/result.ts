@@ -1,5 +1,5 @@
-import type { AuthFieldKind, BlockMechanism, SuppressedAction } from "./browser-scripts";
-import type { PasteBlockingSignal } from "./classify";
+import type { AuthFieldKind, BlockMechanism, SuppressedAction } from "./browser-scripts.js";
+import type { PasteBlockingSignal } from "./classify.js";
 
 /** How a refused paste was traced: to an `onpaste` attribute, or to a listener added by script. */
 export type PasteBlockDetection = "inline-handler" | "event-listener";

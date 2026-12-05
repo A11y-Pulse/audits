@@ -2,7 +2,7 @@
 import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
 import { asDispatch, asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type PairContextPayload, pairContextScript } from "./browser-scripts";
+import { type PairContextPayload, pairContextScript } from "./browser-scripts.js";
 import {
 	endPairScript,
 	hideCaretScript,
@@ -10,9 +10,9 @@ import {
 	pairTargetHandleScript,
 	pairTargetScript,
 	transitionsSettledScript,
-} from "./pair-scripts";
-import type { StyleSnapshot } from "./types";
-import { captureUnfocusedPair } from "./unfocused-pair";
+} from "./pair-scripts.js";
+import type { StyleSnapshot } from "./types.js";
+import { captureUnfocusedPair } from "./unfocused-pair.js";
 
 type Box = { left: number; top: number; width: number; height: number };
 

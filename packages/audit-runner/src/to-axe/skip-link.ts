@@ -11,7 +11,7 @@ import {
 	emptyOutput,
 	evidenceCheck,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const SKIP_LINK_AUDIT_ID = "skip-link-activation";
 

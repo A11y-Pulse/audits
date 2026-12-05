@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { truncateHtml } from "./truncate-html";
+import { truncateHtml } from "./truncate-html.js";
 
 describe("truncateHtml", () => {
 	it("returns an empty string for empty input", () => {

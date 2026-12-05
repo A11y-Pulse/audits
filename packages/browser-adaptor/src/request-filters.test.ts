@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SAFE_METHODS, unsafeRequest } from "./request-filters";
+import { SAFE_METHODS, unsafeRequest } from "./request-filters.js";
 
 function request(method: string, navigation = false) {
 	return { method, url: "https://example.com/track", navigation };

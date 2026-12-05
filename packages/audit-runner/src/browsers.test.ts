@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { responseProblem } from "./browsers";
+import { responseProblem } from "./browsers.js";
 
 const URL = "https://shop.test/orders";
 

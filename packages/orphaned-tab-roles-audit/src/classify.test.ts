@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { CollectedTabRole } from "./browser-scripts";
-import { classifyTabRoles } from "./classify";
+import type { CollectedTabRole } from "./browser-scripts.js";
+import { classifyTabRoles } from "./classify.js";
 
 function tab(overrides: Partial<CollectedTabRole> = {}): CollectedTabRole {
 	return {

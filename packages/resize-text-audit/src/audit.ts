@@ -12,12 +12,12 @@ import {
 	remeasureScript,
 	restoreAndVerifyScript,
 } from "@a11y-pulse/text-spacing-audit/measure";
-import type { ResizeTextAuditAdaptor } from "./adaptor";
+import type { ResizeTextAuditAdaptor } from "./adaptor.js";
 import {
 	type LayoutFingerprint,
 	readLayoutFingerprintScript,
 	readViewportMetaScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 import type {
 	ResizeTextAxis,
 	ResizeTextElementResult,
@@ -26,7 +26,7 @@ import type {
 	ResizeTextResult,
 	ResizeTextViewport,
 	ViewportMeta,
-} from "./result";
+} from "./result.js";
 
 export const DEFAULT_CANDIDATE_LIMIT = 500;
 export const DEFAULT_CLIP_TOLERANCE_PX = 2;

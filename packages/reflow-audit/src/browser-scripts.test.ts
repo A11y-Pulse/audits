@@ -4,7 +4,7 @@ import {
 	measureReflowScript,
 	ROUNDING_TOLERANCE,
 	readLayoutFingerprintScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 function mockRect(
 	el: Element,

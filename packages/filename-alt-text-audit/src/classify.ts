@@ -4,8 +4,8 @@ import {
 	SCRIPT_VALUES,
 	WHOLE_TEMPLATE_TOKEN,
 	WHOLE_WEAK_TOKEN,
-} from "./script-artefacts";
-import { filenameOf } from "./sources";
+} from "./script-artefacts.js";
+import { filenameOf } from "./sources.js";
 
 /**
  * - `filename-match`: the alt text is the full filename of one of the image's own sources, or that

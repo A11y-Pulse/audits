@@ -24,7 +24,7 @@ import {
 	flatTarget,
 	inconclusiveOutput,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const STATE_EXPLORER_AUDIT_ID = "state-explorer";
 

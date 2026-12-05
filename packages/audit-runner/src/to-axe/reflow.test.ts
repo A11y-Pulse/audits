@@ -1,6 +1,6 @@
 import type { ReflowOffender, ReflowResult } from "@a11y-pulse/reflow-audit";
 import { describe, expect, it } from "vitest";
-import { REFLOW_EVIDENCE_CHECK_ID, reflowToAxe } from "./reflow";
+import { REFLOW_EVIDENCE_CHECK_ID, reflowToAxe } from "./reflow.js";
 
 function offender(overrides: Partial<ReflowOffender> = {}): ReflowOffender {
 	return {

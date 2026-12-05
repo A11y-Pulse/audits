@@ -1,12 +1,12 @@
 import { fakeStashAdaptor } from "@a11y-pulse/integration-harness/fake-stash-adaptor";
 import { describe, expect, it } from "vitest";
-import { runFilenameAltTextAudit } from "./audit";
+import { runFilenameAltTextAudit } from "./audit.js";
 import {
 	awaitImagesScript,
 	type CollectedImage,
 	collectImagesScript,
 	type ImageCollection,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const BASE_URL = "https://example.test/products/";
 

@@ -6,7 +6,7 @@ import {
 	tabPreventedScript,
 } from "@a11y-pulse/tab-orchestrator";
 import { describe, expect, it, vi } from "vitest";
-import { createKeyboardTrapAudit, type EscapeKey, type KeyboardTrapOptions } from "./audit";
+import { createKeyboardTrapAudit, type EscapeKey, type KeyboardTrapOptions } from "./audit.js";
 import {
 	clearContainerScript,
 	containerHtmlScript,
@@ -19,7 +19,7 @@ import {
 	outsideOpenedScript,
 	probeFocusScript,
 	type RingInspection,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const EMPTY_STYLES = { element: {}, before: {}, after: {} };
 

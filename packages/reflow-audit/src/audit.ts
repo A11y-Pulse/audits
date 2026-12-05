@@ -1,5 +1,5 @@
 import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
-import type { ReflowAuditAdaptor } from "./adaptor";
+import type { ReflowAuditAdaptor } from "./adaptor.js";
 import {
 	type LayoutFingerprint,
 	MIN_REFLOW_HEIGHT,
@@ -12,8 +12,8 @@ import {
 	readLayoutFingerprintScript,
 	SCROLLBAR_TOLERANCE,
 	scrollWindowToScript,
-} from "./browser-scripts";
-import type { ReflowBucket, ReflowOffender, ReflowResult } from "./result";
+} from "./browser-scripts.js";
+import type { ReflowBucket, ReflowOffender, ReflowResult } from "./result.js";
 
 export const DEFAULT_SETTLE_DELAY_MS = 50;
 export const DEFAULT_SETTLE_ATTEMPTS = 20;

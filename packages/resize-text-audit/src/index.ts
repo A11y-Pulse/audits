@@ -2,9 +2,9 @@ export type {
 	ElementRef,
 	ResizeTextAuditAdaptor as BrowserAdaptor,
 	ResizeTextAuditAdaptor,
-} from "./adaptor";
-export type { ResizeTextOptions } from "./audit";
-export { classifyResizedText, runResizeTextAudit } from "./audit";
+} from "./adaptor.js";
+export type { ResizeTextOptions } from "./audit.js";
+export { classifyResizedText, runResizeTextAudit } from "./audit.js";
 export type {
 	ResizeTextAxis,
 	ResizeTextElementResult,
@@ -13,4 +13,4 @@ export type {
 	ResizeTextResult,
 	ResizeTextViewport,
 	ViewportMeta,
-} from "./result";
+} from "./result.js";

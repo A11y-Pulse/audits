@@ -16,9 +16,9 @@ import {
 	pageDimensionsScript,
 	pairContextScript,
 	scrollToCenterScript,
-} from "./browser-scripts";
-import { composeScript } from "./compose-script";
-import type { PairClipTarget, StyleSnapshot } from "./types";
+} from "./browser-scripts.js";
+import { composeScript } from "./compose-script.js";
+import type { PairClipTarget, StyleSnapshot } from "./types.js";
 
 type PairWindow = Window & {
 	__a11yPulsePair?: {

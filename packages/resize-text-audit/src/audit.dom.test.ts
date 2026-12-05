@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ResizeTextAuditAdaptor } from "./adaptor";
-import { runResizeTextAudit } from "./audit";
+import type { ResizeTextAuditAdaptor } from "./adaptor.js";
+import { runResizeTextAudit } from "./audit.js";
 
 /**
  * These tests run the audit with the scripts it really injects, against a DOM with no layout
