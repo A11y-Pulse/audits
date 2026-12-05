@@ -6,7 +6,7 @@ import {
 	type SkipLinkInspection,
 	takeUnreachableSkipLinkScript,
 	UNREACHABLE_MARKER,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const NAV = `<nav><a href="/about">About</a><a href="/blog">Blog</a></nav>`;
 

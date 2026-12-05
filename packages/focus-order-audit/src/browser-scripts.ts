@@ -1,4 +1,4 @@
-import type { PageGeometry } from "./analyse";
+import type { PageGeometry } from "./analyse.js";
 
 // Every function here is serialised and run in the page, so none may reference anything outside its
 // own body.

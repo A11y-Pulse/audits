@@ -12,11 +12,11 @@ import {
 	collectImagesScript,
 	restoreScrollScript,
 	scrollPositionScript,
-} from "./browser-scripts";
-import { type AltTextMatch, type AltTextSignal, classifyAltText } from "./classify";
-import { placeholderWordsFor } from "./placeholder-words";
-import type { FilenameAltTextImage, FilenameAltTextResult } from "./result";
-import { parseSrcset } from "./sources";
+} from "./browser-scripts.js";
+import { type AltTextMatch, type AltTextSignal, classifyAltText } from "./classify.js";
+import { placeholderWordsFor } from "./placeholder-words.js";
+import type { FilenameAltTextImage, FilenameAltTextResult } from "./result.js";
+import { parseSrcset } from "./sources.js";
 
 export const DEFAULT_IMAGE_LIMIT = 2000;
 export const DEFAULT_REPORT_LIMIT = 10;

@@ -1,11 +1,11 @@
 import type { FocusOrderResult, FocusOrderTransition } from "@a11y-pulse/focus-order-audit";
 import { describe, expect, it } from "vitest";
-import { AUDIT_INCONCLUSIVE_TAG } from "./audit-output";
+import { AUDIT_INCONCLUSIVE_TAG } from "./audit-output.js";
 import {
 	FOCUS_ORDER_AUDIT_ID,
 	FOCUS_ORDER_EVIDENCE_CHECK_ID,
 	focusOrderToAxe,
-} from "./focus-order";
+} from "./focus-order.js";
 
 function transition(
 	from: number,

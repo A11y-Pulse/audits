@@ -9,7 +9,7 @@ import {
 	type AuditOutput,
 	inconclusiveOutput,
 	sortedResultToAxe,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const DISCLOSURE_OPERABILITY_AUDIT_ID = "disclosure-operability";
 

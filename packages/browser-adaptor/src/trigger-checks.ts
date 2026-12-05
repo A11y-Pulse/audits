@@ -1,4 +1,4 @@
-import type { PageFunction } from "./adaptor";
+import type { PageFunction } from "./adaptor.js";
 
 /** Whether activating the element would follow a link to another document. */
 export function navigatesAway(element: Element): boolean {

@@ -7,7 +7,7 @@ import {
 	evidenceCheck,
 	inconclusiveOutput,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const TEXT_SPACING_AUDIT_ID = "text-spacing";
 

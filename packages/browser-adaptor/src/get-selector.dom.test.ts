@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { getSelector, resolveSelector } from "./get-selector";
+import { getSelector, resolveSelector } from "./get-selector.js";
 
 /**
  * These tests exercise getSelector against a real DOM, where the property that matters is

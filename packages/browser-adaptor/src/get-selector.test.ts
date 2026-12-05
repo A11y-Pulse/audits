@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getSelector } from "./get-selector";
+import { getSelector } from "./get-selector.js";
 
 type FakeNode = {
 	nodeType: number;

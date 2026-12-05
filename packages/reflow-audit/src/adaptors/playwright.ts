@@ -4,7 +4,7 @@ import {
 	type PlaywrightAdaptorOptions,
 } from "@a11y-pulse/browser-adaptor/playwright";
 import type { Page } from "playwright-core";
-import type { Rect, ReflowAuditAdaptor } from "../adaptor";
+import type { Rect, ReflowAuditAdaptor } from "../adaptor.js";
 
 export type { PlaywrightAdaptorOptions } from "@a11y-pulse/browser-adaptor/playwright";
 

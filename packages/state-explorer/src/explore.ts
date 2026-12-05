@@ -15,8 +15,8 @@ import {
 	snapshotScript,
 	stateScript,
 	verifyScript,
-} from "./page-scripts";
-import { groupSignature } from "./signature";
+} from "./page-scripts.js";
+import { groupSignature } from "./signature.js";
 import {
 	type BlockedSideEffects,
 	type ControlCoverage,
@@ -35,7 +35,7 @@ import {
 	RESTORE_CHECKS,
 	type ReproductionStep,
 	type TriggerInfo,
-} from "./types";
+} from "./types.js";
 
 export const DEFAULT_TIME_LIMIT_MS = 10_000;
 export const MAX_DEFAULT_TIME_LIMIT_MS = 30_000;

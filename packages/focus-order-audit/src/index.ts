@@ -5,8 +5,8 @@ export type {
 	Transition,
 	TransitionDirection,
 	TransitionKind,
-} from "./analyse";
-export { findDisorder } from "./analyse";
-export type { FocusOrderOptions } from "./audit";
-export { createFocusOrderAudit, runFocusOrderAudit } from "./audit";
-export type { FocusOrderElement, FocusOrderResult, FocusOrderTransition } from "./result";
+} from "./analyse.js";
+export { findDisorder } from "./analyse.js";
+export type { FocusOrderOptions } from "./audit.js";
+export { createFocusOrderAudit, runFocusOrderAudit } from "./audit.js";
+export type { FocusOrderElement, FocusOrderResult, FocusOrderTransition } from "./result.js";

@@ -1,6 +1,6 @@
 import type { Page } from "puppeteer";
 import { describe, expect, it, vi } from "vitest";
-import { PuppeteerAdaptor } from "./puppeteer";
+import { PuppeteerAdaptor } from "./puppeteer.js";
 
 describe("PuppeteerAdaptor", () => {
 	it("evaluate delegates to page.evaluate()", async () => {

@@ -4,9 +4,9 @@ import {
 	stashedElementSelectors,
 } from "@a11y-pulse/browser-adaptor";
 import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
-import { type InspectedField, inspectAuthFieldsScript } from "./browser-scripts";
-import { classifyField, type FieldClassification } from "./classify";
-import type { PasteBlockingField, PasteBlockingResult } from "./result";
+import { type InspectedField, inspectAuthFieldsScript } from "./browser-scripts.js";
+import { classifyField, type FieldClassification } from "./classify.js";
+import type { PasteBlockingField, PasteBlockingResult } from "./result.js";
 
 export const DEFAULT_FIELD_LIMIT = 50;
 export const DEFAULT_REPORT_LIMIT = 10;

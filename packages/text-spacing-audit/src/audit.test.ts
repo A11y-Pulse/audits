@@ -1,19 +1,19 @@
 import { asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
 import { describe, expect, it } from "vitest";
-import type { TextSpacingAuditAdaptor } from "./adaptor";
+import type { TextSpacingAuditAdaptor } from "./adaptor.js";
 import {
 	type CandidateSnapshot,
 	classifyCandidates,
 	classifyTextSpacing,
 	DEFAULT_SCREENSHOT_LIMIT,
 	runTextSpacingAudit,
-} from "./audit";
+} from "./audit.js";
 import type {
 	BaselineConfig,
 	DescribePayload,
 	DescribeRequest,
 	ElementDescription,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const TOLERANCE = 2;
 

@@ -1,11 +1,11 @@
 import type { KeyboardTrapResult } from "@a11y-pulse/keyboard-trap-audit";
 import { describe, expect, it } from "vitest";
-import { AUDIT_INCONCLUSIVE_TAG } from "./audit-output";
+import { AUDIT_INCONCLUSIVE_TAG } from "./audit-output.js";
 import {
 	KEYBOARD_TRAP_AUDIT_ID,
 	KEYBOARD_TRAP_EVIDENCE_CHECK_ID,
 	keyboardTrapToAxe,
-} from "./keyboard-trap";
+} from "./keyboard-trap.js";
 
 function result(overrides: Partial<KeyboardTrapResult> = {}): KeyboardTrapResult {
 	return {

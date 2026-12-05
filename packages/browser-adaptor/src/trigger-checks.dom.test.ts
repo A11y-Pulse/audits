@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { navigatesAway, submitsForm, triggerName, triggerRole } from "./trigger-checks";
+import { navigatesAway, submitsForm, triggerName, triggerRole } from "./trigger-checks.js";
 
 function byId(id: string): Element {
 	return document.getElementById(id) as Element;

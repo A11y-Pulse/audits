@@ -5,7 +5,7 @@ import {
 	FAINT_CHANGE_THRESHOLD,
 	pixelIndicatorContrast,
 	styleIndicatorContrast,
-} from "./indicator-contrast";
+} from "./indicator-contrast.js";
 
 const WHITE = "rgb(255, 255, 255)";
 

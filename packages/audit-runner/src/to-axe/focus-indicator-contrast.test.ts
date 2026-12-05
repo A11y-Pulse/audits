@@ -9,7 +9,7 @@ import {
 	FOCUS_INDICATOR_CONTRAST_AUDIT_ID,
 	FOCUS_INDICATOR_CONTRAST_EVIDENCE_CHECK_ID,
 	focusIndicatorContrastToAxe,
-} from "./focus-indicator-contrast";
+} from "./focus-indicator-contrast.js";
 
 const SUMMARY: FocusAppearanceResult["summary"] = {
 	checked: 1,

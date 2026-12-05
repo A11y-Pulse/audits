@@ -1,7 +1,7 @@
 import { styleText } from "node:util";
 import type { AxeResults, ImpactValue, NodeResult, Result } from "axe-core";
-import { flatTarget } from "./to-axe/audit-output";
-import type { ReproducibleNode } from "./to-axe/state-explorer";
+import { flatTarget } from "./to-axe/audit-output.js";
+import type { ReproducibleNode } from "./to-axe/state-explorer.js";
 
 type Style = Parameters<typeof styleText>[0];
 

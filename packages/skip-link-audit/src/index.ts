@@ -1,6 +1,6 @@
-export type { SkipLinkAuditAdaptor } from "./adaptor";
-export type { SkipLinkOptions } from "./audit";
-export { runSkipLinkAudit } from "./audit";
+export type { SkipLinkAuditAdaptor } from "./adaptor.js";
+export type { SkipLinkOptions } from "./audit.js";
+export { runSkipLinkAudit } from "./audit.js";
 export type {
 	SkipLinkElementResult,
 	SkipLinkFailureReason,
@@ -10,4 +10,4 @@ export type {
 	SkipLinkTarget,
 	SkipLinkUnreachableReason,
 	SkipLinkUnreachableResult,
-} from "./result";
+} from "./result.js";

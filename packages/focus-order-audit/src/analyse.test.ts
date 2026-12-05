@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findDisorder, type PageGeometry, type SequenceStop } from "./analyse";
+import { findDisorder, type PageGeometry, type SequenceStop } from "./analyse.js";
 
 const PAGE: PageGeometry = {
 	viewportWidth: 1000,

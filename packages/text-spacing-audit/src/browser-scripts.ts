@@ -5,7 +5,7 @@
  * call. Anything those helpers need from this module (the stylesheets) is passed in as an argument.
  */
 
-import type { CandidateSnapshot, TextSpacingRect } from "./result";
+import type { CandidateSnapshot, TextSpacingRect } from "./result.js";
 
 export const FREEZE_STYLE_VALUE = "ts-freeze";
 export const OVERRIDE_STYLE_VALUE = "ts-override";

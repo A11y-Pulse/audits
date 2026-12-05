@@ -4,7 +4,7 @@ import {
 	type PuppeteerAdaptorOptions,
 } from "@a11y-pulse/browser-adaptor/puppeteer";
 import type { Page, Viewport } from "puppeteer";
-import type { Rect, ResizeTextAuditAdaptor } from "../adaptor";
+import type { Rect, ResizeTextAuditAdaptor } from "../adaptor.js";
 
 export type { PuppeteerAdaptorOptions } from "@a11y-pulse/browser-adaptor/puppeteer";
 

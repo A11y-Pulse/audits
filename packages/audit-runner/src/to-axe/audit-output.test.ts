@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type AuditMetadata, emptyOutput, mergeOutputs, toNode, toResult } from "./audit-output";
+import { type AuditMetadata, emptyOutput, mergeOutputs, toNode, toResult } from "./audit-output.js";
 
 const METADATA: AuditMetadata = {
 	id: "example",

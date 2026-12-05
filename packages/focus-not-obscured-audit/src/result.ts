@@ -1,6 +1,6 @@
 import type { BaseAuditSummary, ObscuredMeasurement } from "@a11y-pulse/tab-orchestrator";
 
-import type { ObscuringBucket } from "./classify";
+import type { ObscuringBucket } from "./classify.js";
 
 export type FocusNotObscuredElementResult = {
 	/** Selector for the focused element (see getSelector). */

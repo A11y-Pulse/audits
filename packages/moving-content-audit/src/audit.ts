@@ -14,9 +14,14 @@ import {
 	scrollPositionScript,
 	startObservationScript,
 	stopObservationScript,
-} from "./browser-scripts";
-import { type Classification, classifyRegion, QUIET_GAP_FRACTION, type Verdict } from "./classify";
-import type { MovingContentRegion, MovingContentResult } from "./result";
+} from "./browser-scripts.js";
+import {
+	type Classification,
+	classifyRegion,
+	QUIET_GAP_FRACTION,
+	type Verdict,
+} from "./classify.js";
+import type { MovingContentRegion, MovingContentResult } from "./result.js";
 
 /** WCAG 2.2.2 allows movement that stops within five seconds. */
 export const DURATION_LIMIT_MS = 5000;

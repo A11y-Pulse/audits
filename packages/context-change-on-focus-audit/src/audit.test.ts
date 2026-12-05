@@ -7,7 +7,7 @@ import type {
 	UnattributedContextChange,
 } from "@a11y-pulse/tab-orchestrator";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createContextChangeOnFocusAudit } from "./audit";
+import { createContextChangeOnFocusAudit } from "./audit.js";
 
 const PNG = new Uint8Array([1]);
 

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { ElementRef } from "./adaptor";
+import type { ElementRef } from "./adaptor.js";
 import {
 	type FocusReading,
 	runSkipLinkLoop,
 	type SkipLinkCandidate,
 	type SkipLinkProbe,
 	type TabStopProbe,
-} from "./audit";
-import type { SkipLinkFocusPosition } from "./browser-scripts";
-import type { SkipLinkUnreachableResult } from "./result";
+} from "./audit.js";
+import type { SkipLinkFocusPosition } from "./browser-scripts.js";
+import type { SkipLinkUnreachableResult } from "./result.js";
 
 const OPTIONS = { candidateLimit: 3, activationPollMs: 0 };
 const TARGET = { selector: "#main", html: '<main id="main">', rendered: true };

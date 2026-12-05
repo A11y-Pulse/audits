@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
 import { afterEach, describe, expect, it } from "vitest";
-import type { TextSpacingAuditAdaptor } from "./adaptor";
-import { runTextSpacingAudit } from "./audit";
+import type { TextSpacingAuditAdaptor } from "./adaptor.js";
+import { runTextSpacingAudit } from "./audit.js";
 
 function giveLayoutRect(el: Element, width = 200, height = 20): void {
 	el.getBoundingClientRect = () =>

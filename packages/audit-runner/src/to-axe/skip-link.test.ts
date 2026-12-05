@@ -1,6 +1,6 @@
 import type { SkipLinkElementResult, SkipLinkUnreachableResult } from "@a11y-pulse/skip-link-audit";
 import { describe, expect, it } from "vitest";
-import { SKIP_LINK_AUDIT_ID, SKIP_LINK_EVIDENCE_CHECK_ID, skipLinkToAxe } from "./skip-link";
+import { SKIP_LINK_AUDIT_ID, SKIP_LINK_EVIDENCE_CHECK_ID, skipLinkToAxe } from "./skip-link.js";
 
 function element(overrides: Partial<SkipLinkElementResult> = {}): SkipLinkElementResult {
 	return {

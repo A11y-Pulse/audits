@@ -5,13 +5,13 @@ import type {
 	TabSessionHandle,
 } from "@a11y-pulse/tab-orchestrator";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ElementInspection, UnreachableControlsAdaptor } from "./adaptor";
-import { createUnreachableControlsAudit, type UnreachableControlsOptions } from "./audit";
+import type { ElementInspection, UnreachableControlsAdaptor } from "./adaptor.js";
+import { createUnreachableControlsAudit, type UnreachableControlsOptions } from "./audit.js";
 import {
 	type CollectedCandidates,
 	collectCandidatesScript,
 	type RawCandidate,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const PAGE_URL = "https://example.test/";
 

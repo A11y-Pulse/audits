@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contrastRatio, parseOpaqueRgb, relativeLuminance } from "./contrast";
+import { contrastRatio, parseOpaqueRgb, relativeLuminance } from "./contrast.js";
 
 describe("parseOpaqueRgb", () => {
 	it("parses a computed rgb() value", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ElementInspection } from "./adaptor";
-import type { RawCandidate } from "./browser-scripts";
-import { classifyCandidates } from "./classify";
+import type { ElementInspection } from "./adaptor.js";
+import type { RawCandidate } from "./browser-scripts.js";
+import { classifyCandidates } from "./classify.js";
 
 function candidate(overrides: Partial<RawCandidate> = {}): RawCandidate {
 	return {

@@ -12,7 +12,7 @@ import {
 	emptyOutput,
 	evidenceCheck,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const FOCUS_INDICATOR_CONTRAST_AUDIT_ID = "focus-indicator-contrast";
 

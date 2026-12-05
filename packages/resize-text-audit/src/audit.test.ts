@@ -6,10 +6,10 @@ import type {
 	ElementDescription,
 } from "@a11y-pulse/text-spacing-audit/measure";
 import { describe, expect, it } from "vitest";
-import type { Rect, ResizeTextAuditAdaptor } from "./adaptor";
-import { classifyResizedText, runResizeTextAudit } from "./audit";
-import type { LayoutFingerprint } from "./browser-scripts";
-import type { ViewportMeta } from "./result";
+import type { Rect, ResizeTextAuditAdaptor } from "./adaptor.js";
+import { classifyResizedText, runResizeTextAudit } from "./audit.js";
+import type { LayoutFingerprint } from "./browser-scripts.js";
+import type { ViewportMeta } from "./result.js";
 
 function rect(x: number, y: number, width: number, height: number): Rect {
 	return { x, y, width, height };

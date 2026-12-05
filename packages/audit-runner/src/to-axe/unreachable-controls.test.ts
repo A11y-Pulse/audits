@@ -9,7 +9,7 @@ import {
 	KEYBOARD_REACHABILITY_AUDIT_ID,
 	UNREACHABLE_CONTROLS_EVIDENCE_CHECK_ID,
 	unreachableControlsToAxe,
-} from "./unreachable-controls";
+} from "./unreachable-controls.js";
 
 function unreachable(overrides: Partial<UnreachableControl> = {}): UnreachableControl {
 	return {

@@ -14,11 +14,11 @@ import {
 	landedHrefScript,
 	probeActiveElementScript,
 	TABBABLE_SELECTOR,
-} from "./browser-scripts";
-import { captureContextScreenshot, captureScreenshot } from "./capture-screenshot";
-import { ComposedTimeoutError, runComposed } from "./compose-script";
-import { FOCUS_STYLE_PROPERTIES } from "./focus-style";
-import { toObscuredMeasurement } from "./obscuring";
+} from "./browser-scripts.js";
+import { captureContextScreenshot, captureScreenshot } from "./capture-screenshot.js";
+import { ComposedTimeoutError, runComposed } from "./compose-script.js";
+import { FOCUS_STYLE_PROPERTIES } from "./focus-style.js";
+import { toObscuredMeasurement } from "./obscuring.js";
 import {
 	COMPOSED_SENTINEL,
 	finalContextScript,
@@ -30,8 +30,8 @@ import {
 	type TabStopHost,
 	type TabStopResult,
 	tabStopScript,
-} from "./session-scripts";
-import { forgetStopElementScript, stopElementHandleScript } from "./stop-element";
+} from "./session-scripts.js";
+import { forgetStopElementScript, stopElementHandleScript } from "./stop-element.js";
 import type {
 	ActiveElementInfo,
 	Capability,
@@ -47,8 +47,8 @@ import type {
 	TabSessionStats,
 	TabStopSnapshot,
 	UnfocusedPair,
-} from "./types";
-import { captureUnfocusedPair } from "./unfocused-pair";
+} from "./types.js";
+import { captureUnfocusedPair } from "./unfocused-pair.js";
 
 export function isContextDestroyedError(error: unknown): boolean {
 	const message = error instanceof Error ? error.message : String(error);

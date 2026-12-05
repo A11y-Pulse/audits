@@ -24,9 +24,9 @@ import {
 	restoreScrollScript,
 	scrolledElementScript,
 	scrollToTopEdgeScript,
-} from "./browser-scripts";
-import { classifyObscuring } from "./classify";
-import type { FocusNotObscuredElementResult, FocusNotObscuredResult } from "./result";
+} from "./browser-scripts.js";
+import { classifyObscuring } from "./classify.js";
+import type { FocusNotObscuredElementResult, FocusNotObscuredResult } from "./result.js";
 
 export const DEFAULT_SCREENSHOT_LIMIT = 10;
 

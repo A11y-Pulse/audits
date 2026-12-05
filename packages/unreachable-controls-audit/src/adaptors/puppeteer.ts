@@ -3,8 +3,8 @@ import {
 	type PuppeteerAdaptorOptions,
 } from "@a11y-pulse/browser-adaptor/puppeteer";
 import type { Page } from "puppeteer";
-import type { ElementInspection, UnreachableControlsAdaptor } from "../adaptor";
-import { inspectStashedElements } from "./cdp";
+import type { ElementInspection, UnreachableControlsAdaptor } from "../adaptor.js";
+import { inspectStashedElements } from "./cdp.js";
 
 export type { PuppeteerAdaptorOptions } from "@a11y-pulse/browser-adaptor/puppeteer";
 

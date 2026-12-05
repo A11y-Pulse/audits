@@ -9,7 +9,7 @@ import {
 	type AuditNode,
 	type AuditOutput,
 	sortedResultToAxe,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const MOVING_CONTENT_AUDIT_ID = "moving-content";
 

@@ -3,14 +3,14 @@ export type {
 	ElementInspection,
 	ElementRef,
 	UnreachableControlsAdaptor,
-} from "./adaptor";
-export type { UnreachableControlsOptions } from "./audit";
+} from "./adaptor.js";
+export type { UnreachableControlsOptions } from "./audit.js";
 export {
 	createUnreachableControlsAudit,
 	DEFAULT_CANDIDATE_LIMIT,
 	DEFAULT_FINDING_LIMIT,
 	runUnreachableControlsAudit,
-} from "./audit";
+} from "./audit.js";
 export type {
 	ControlSignals,
 	MissingRoleControl,
@@ -18,4 +18,4 @@ export type {
 	UnreachableControl,
 	UnreachableControlsResult,
 	UnreachableReason,
-} from "./result";
+} from "./result.js";

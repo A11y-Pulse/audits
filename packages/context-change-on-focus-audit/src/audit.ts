@@ -11,8 +11,8 @@ import {
 	type TabConsumer,
 	type UnattributedContextChange,
 } from "@a11y-pulse/tab-orchestrator";
-import { type ContextChangeFinding, classifyContextSignals } from "./classify";
-import type { ContextChangeOnFocusElementResult, ContextChangeOnFocusResult } from "./result";
+import { type ContextChangeFinding, classifyContextSignals } from "./classify.js";
+import type { ContextChangeOnFocusElementResult, ContextChangeOnFocusResult } from "./result.js";
 
 export const DEFAULT_SCREENSHOT_LIMIT = 10;
 

@@ -8,7 +8,7 @@ import type {
 	PageState,
 	Place,
 	RestoreMismatch,
-} from "./types";
+} from "./types.js";
 
 // Use local names so the test runner preserves helper references in the serialized script.
 const {

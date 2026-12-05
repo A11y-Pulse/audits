@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { InspectedField } from "./browser-scripts";
-import { classifyField } from "./classify";
+import type { InspectedField } from "./browser-scripts.js";
+import { classifyField } from "./classify.js";
 
 function field(overrides: Partial<InspectedField> = {}): InspectedField {
 	return {

@@ -11,14 +11,14 @@ import {
 	DocumentReplacedError,
 	runDisclosureLoop,
 	runDisclosureOperabilityAudit,
-} from "./audit";
+} from "./audit.js";
 import {
 	type CollectedTrigger,
 	callDisclosureScript,
 	type DisclosureCollection,
 	type DisclosureReading,
 	installDisclosureScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const TIMEOUT = 100;
 

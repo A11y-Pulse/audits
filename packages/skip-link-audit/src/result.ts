@@ -1,4 +1,4 @@
-import type { SkipLinkFocusPosition, SkipLinkUnreachableReason } from "./browser-scripts";
+import type { SkipLinkFocusPosition, SkipLinkUnreachableReason } from "./browser-scripts.js";
 
 export type { SkipLinkFocusPosition, SkipLinkUnreachableReason };
 

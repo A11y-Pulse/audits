@@ -1,4 +1,4 @@
-import { roleWordsFor } from "./role-words";
+import { roleWordsFor } from "./role-words.js";
 
 export const DEFAULT_ARTEFACTS: readonly string[] = [
 	"undefined",

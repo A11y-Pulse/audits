@@ -1,5 +1,5 @@
 import type { Result } from "axe-core";
-import { type AuditOutput, emptyOutput } from "./to-axe/audit-output";
+import { type AuditOutput, emptyOutput } from "./to-axe/audit-output.js";
 
 /** The id axe-core itself is reported under when it could not run at all. */
 export const AXE_CORE_AUDIT_ID = "axe-core";

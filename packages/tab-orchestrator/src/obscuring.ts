@@ -1,6 +1,6 @@
 import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
-import type { MeasureObscuringResult } from "./browser-scripts";
-import type { ObscuredMeasurement } from "./types";
+import type { MeasureObscuringResult } from "./browser-scripts.js";
+import type { ObscuredMeasurement } from "./types.js";
 
 /**
  * Turn what `measureObscuringScript` reports, and the selector resolved for the cover it marked,

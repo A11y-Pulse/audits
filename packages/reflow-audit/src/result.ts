@@ -1,5 +1,5 @@
 import type { Rect } from "@a11y-pulse/browser-adaptor";
-import type { ReflowOffenderReason, ReflowOverflowingContent } from "./browser-scripts";
+import type { ReflowOffenderReason, ReflowOverflowingContent } from "./browser-scripts.js";
 
 export type ReflowBucket = "pass" | "violation" | "incomplete";
 

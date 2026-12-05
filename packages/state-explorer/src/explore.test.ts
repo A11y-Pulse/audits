@@ -16,8 +16,8 @@ import {
 	MAX_DEFAULT_TIME_LIMIT_MS,
 	POLL_INTERVAL_MS,
 	QUIET_AFTER_CLOSE_MS,
-} from "./explore";
-import { groupSignature } from "./signature";
+} from "./explore.js";
+import { groupSignature } from "./signature.js";
 import type {
 	ExplorationResult,
 	ExploreControl,
@@ -25,7 +25,7 @@ import type {
 	Located,
 	PageState,
 	RestoreMismatch,
-} from "./types";
+} from "./types.js";
 
 const SELECTOR = "#ship-toggle";
 const GROUP_KEY = "button||||body||ship";

@@ -1,7 +1,7 @@
 import type { BrowserAdaptor, ElementRef } from "@a11y-pulse/browser-adaptor";
 import { bufferedClip } from "@a11y-pulse/browser-adaptor";
-import { runComposed } from "./compose-script";
-import { clipTargetScript } from "./session-scripts";
+import { runComposed } from "./compose-script.js";
+import { clipTargetScript } from "./session-scripts.js";
 
 export type CaptureScreenshotOptions = {
 	screenshotClipBuffer: number;

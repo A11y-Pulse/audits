@@ -19,16 +19,16 @@ import {
 	type Rect,
 	RequestBlockingUnavailableError,
 	type RequestFilter,
-} from "../adaptor";
-import { nextPaintScript } from "../paint";
+} from "../adaptor.js";
+import { nextPaintScript } from "../paint.js";
 import {
 	abortBlocked,
 	alreadyHandled,
 	interceptedOf,
 	type RequestInterception,
-} from "./puppeteer-interception";
+} from "./puppeteer-interception.js";
 
-export { type RequestHandler, RequestInterception } from "./puppeteer-interception";
+export { type RequestHandler, RequestInterception } from "./puppeteer-interception.js";
 
 // Keep track of the CDP session for each page so that we can reuse it. The session is kept
 // attached for the page's lifetime: Chrome clears focus emulation when the CDP client disconnects.

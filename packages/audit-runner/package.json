@@ -42,7 +42,7 @@
 	],
 	"scripts": {
 		"build": "tsup && tsc -p tsconfig.build.json",
-		"typecheck": "tsc --noEmit",
+		"typecheck": "tsc --noEmit && tsc -p tests/declarations/tsconfig.json",
 		"lint": "biome check",
 		"lint:fix": "biome check --fix",
 		"test:unit": "vitest run",

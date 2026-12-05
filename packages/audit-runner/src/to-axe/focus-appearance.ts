@@ -6,7 +6,7 @@ import {
 	emptyOutput,
 	evidenceCheck,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const FOCUS_APPEARANCE_AUDIT_ID = "focus-appearance";
 

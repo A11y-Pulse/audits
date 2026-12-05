@@ -1,11 +1,11 @@
 import type { MovingContentRegion, MovingContentResult } from "@a11y-pulse/moving-content-audit";
 import { describe, expect, it } from "vitest";
-import { toJson } from "../serialise";
+import { toJson } from "../serialise.js";
 import {
 	MOVING_CONTENT_AUDIT_ID,
 	MOVING_CONTENT_EVIDENCE_CHECK_ID,
 	movingContentToAxe,
-} from "./moving-content";
+} from "./moving-content.js";
 
 function region(overrides: Partial<MovingContentRegion> = {}): MovingContentRegion {
 	return {

@@ -1,14 +1,14 @@
 import { fakeStashAdaptor } from "@a11y-pulse/integration-harness/fake-stash-adaptor";
 import { describe, expect, it } from "vitest";
-import { runSuspiciousNameAudit } from "./audit";
+import { runSuspiciousNameAudit } from "./audit.js";
 import {
 	type CollectedElement,
 	collectNamedElementsScript,
 	type NamedElementCollection,
-} from "./browser-scripts";
-import { classifyName, type NameToClassify } from "./classify";
-import { ROLE_WORDS } from "./role-words";
-import { DEFAULT_VOCABULARY, resolveVocabulary, type VocabularyOverride } from "./vocabulary";
+} from "./browser-scripts.js";
+import { classifyName, type NameToClassify } from "./classify.js";
+import { ROLE_WORDS } from "./role-words.js";
+import { DEFAULT_VOCABULARY, resolveVocabulary, type VocabularyOverride } from "./vocabulary.js";
 
 function nameOf(name: string, overrides: Partial<NameToClassify> = {}) {
 	return { name, source: "aria-label", role: "button", identifiers: [], ...overrides } as const;

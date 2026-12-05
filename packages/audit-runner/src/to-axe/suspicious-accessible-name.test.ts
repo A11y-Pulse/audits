@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
 	SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID,
 	suspiciousAccessibleNameToAxe,
-} from "./suspicious-accessible-name";
+} from "./suspicious-accessible-name.js";
 
 function element(overrides: Partial<SuspiciousNameElement> = {}): SuspiciousNameElement {
 	return {

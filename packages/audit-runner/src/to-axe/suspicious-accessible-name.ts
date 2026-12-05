@@ -12,7 +12,7 @@ import {
 	emptyOutput,
 	evidenceCheck,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID = "suspicious-accessible-name";
 

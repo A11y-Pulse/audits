@@ -4,7 +4,7 @@ export {
 	discoverDisclosures,
 	PLACE_HEADING_MAX,
 	selectDisclosures,
-} from "./discover";
+} from "./discover.js";
 export {
 	controlFromCandidate,
 	DEFAULT_TIME_LIMIT_MS,
@@ -14,8 +14,8 @@ export {
 	MAX_BLOCKED_REQUESTS,
 	MAX_DEFAULT_TIME_LIMIT_MS,
 	QUIET_AFTER_CLOSE_MS,
-} from "./explore";
-export { GROUP_SIGNATURE_PREFIX, groupSignature, signatureHash, stableHash } from "./signature";
+} from "./explore.js";
+export { GROUP_SIGNATURE_PREFIX, groupSignature, signatureHash, stableHash } from "./signature.js";
 export type {
 	BlockedSideEffects,
 	ControlCoverage,
@@ -38,4 +38,4 @@ export type {
 	RestoreMismatch,
 	SelectOptions,
 	TriggerInfo,
-} from "./types";
+} from "./types.js";

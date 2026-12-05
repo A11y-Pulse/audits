@@ -1,18 +1,18 @@
 export type { BrowserAdaptor, ElementRef, Rect } from "@a11y-pulse/browser-adaptor";
-export type { ContextChangeOnFocusOptions } from "./audit";
+export type { ContextChangeOnFocusOptions } from "./audit.js";
 export {
 	createContextChangeOnFocusAudit,
 	runContextChangeOnFocusAudit,
-} from "./audit";
+} from "./audit.js";
 export type {
 	ContextChangeBucket,
 	ContextChangeDetails,
 	ContextChangeFinding,
 	ContextChangeKind,
 	ContextChangeSignals,
-} from "./classify";
-export { classifyContextSignals } from "./classify";
+} from "./classify.js";
+export { classifyContextSignals } from "./classify.js";
 export type {
 	ContextChangeOnFocusElementResult,
 	ContextChangeOnFocusResult,
-} from "./result";
+} from "./result.js";

@@ -1,6 +1,6 @@
 import type { ContextChangeSignals } from "@a11y-pulse/tab-orchestrator";
 import { describe, expect, it } from "vitest";
-import { classifyContextSignals } from "./classify";
+import { classifyContextSignals } from "./classify.js";
 
 function signals(partial: Partial<ContextChangeSignals> = {}): ContextChangeSignals {
 	return {

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { readLayoutFingerprintScript, readViewportMetaScript } from "./browser-scripts";
+import { readLayoutFingerprintScript, readViewportMetaScript } from "./browser-scripts.js";
 
 afterEach(() => {
 	document.head.innerHTML = "";

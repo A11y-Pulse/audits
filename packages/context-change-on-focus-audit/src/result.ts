@@ -1,6 +1,6 @@
 import type { BaseAuditSummary } from "@a11y-pulse/tab-orchestrator";
 
-import type { ContextChangeFinding } from "./classify";
+import type { ContextChangeFinding } from "./classify.js";
 
 export type ContextChangeOnFocusElementResult = {
 	/**

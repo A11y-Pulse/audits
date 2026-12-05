@@ -14,7 +14,7 @@ import {
 	probeFocusScript,
 	type RingInspection,
 	watchEscapeScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 type Resolved = Extract<RingInspection, { resolved: true }>;
 

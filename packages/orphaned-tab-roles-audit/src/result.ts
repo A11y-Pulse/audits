@@ -1,5 +1,5 @@
-import type { ControlsTarget, TabRole } from "./browser-scripts";
-import type { TabRoleFinding } from "./classify";
+import type { ControlsTarget, TabRole } from "./browser-scripts.js";
+import type { TabRoleFinding } from "./classify.js";
 
 export type OrphanedTabRolesElement = {
 	/** Selector for the element (see getSelector). */

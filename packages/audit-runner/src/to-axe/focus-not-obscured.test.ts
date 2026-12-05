@@ -3,7 +3,10 @@ import type {
 	FocusNotObscuredResult,
 } from "@a11y-pulse/focus-not-obscured-audit";
 import { describe, expect, it } from "vitest";
-import { FOCUS_NOT_OBSCURED_EVIDENCE_CHECK_ID, focusNotObscuredToAxe } from "./focus-not-obscured";
+import {
+	FOCUS_NOT_OBSCURED_EVIDENCE_CHECK_ID,
+	focusNotObscuredToAxe,
+} from "./focus-not-obscured.js";
 
 const SUMMARY: FocusNotObscuredResult["summary"] = {
 	checked: 3,

@@ -1,11 +1,11 @@
 import type { TextSpacingElementResult, TextSpacingResult } from "@a11y-pulse/text-spacing-audit";
 import { describe, expect, it } from "vitest";
-import { AUDIT_INCONCLUSIVE_TAG } from "./audit-output";
+import { AUDIT_INCONCLUSIVE_TAG } from "./audit-output.js";
 import {
 	TEXT_SPACING_AUDIT_ID,
 	TEXT_SPACING_EVIDENCE_CHECK_ID,
 	textSpacingToAxe,
-} from "./text-spacing";
+} from "./text-spacing.js";
 
 function finding(overrides: Partial<TextSpacingElementResult> = {}): TextSpacingElementResult {
 	return {

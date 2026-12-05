@@ -1,4 +1,4 @@
-import type { InspectedField } from "./browser-scripts";
+import type { InspectedField } from "./browser-scripts.js";
 
 /**
  * What stands between the field and a password manager or a paste.
