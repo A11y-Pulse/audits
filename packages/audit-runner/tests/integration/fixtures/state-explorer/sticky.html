@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout that stays open</title></head><body>
+<main>
+<h1>Checkout</h1>
+<input id="coupon" name="coupon">
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><input id="postcode" name="postcode"></div>
+</main>
+<script>
+	const toggle = document.getElementById("ship-toggle");
+	const panel = document.getElementById("ship");
+	toggle.addEventListener("click", () => {
+		toggle.setAttribute("aria-expanded", "true");
+		panel.hidden = false;
+	});
+</script>
+</body></html>

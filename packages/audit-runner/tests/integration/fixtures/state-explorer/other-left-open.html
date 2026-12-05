@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout with a banner that stays open</title></head><body>
+<main>
+<h1>Checkout</h1>
+<button id="gift-toggle" type="button" aria-expanded="false" aria-controls="gift">Gift options</button>
+<div id="gift" hidden><input id="gift-message" name="gift-message"></div>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><input id="postcode" name="postcode"></div>
+</main>
+<script>
+	const gift = document.getElementById("gift-toggle");
+	gift.addEventListener("click", () => {
+		gift.setAttribute("aria-expanded", "true");
+		document.getElementById("gift").hidden = false;
+	});
+</script>
+<script src="toggle-shipping.js"></script>
+</body></html>

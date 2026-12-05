@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Discovery</title><script src="disclosures.js"></script></head><body>
+<header>
+	<div class="nav-bar">
+		<button class="menu-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu">Menu</button>
+		<ul id="menu" role="menu" hidden><li role="none"><a role="menuitem" href="#">Home</a></li></ul>
+	</div>
+</header>
+<main>
+	<h2>FAQ</h2>
+	<ul class="faq">
+		<li class="faq-item"><button class="faq-q css-1q2w3e" type="button" aria-expanded="false" aria-controls="faq-1">How do I return an item?</button><div id="faq-1" hidden><input name="order-1"></div></li>
+		<li class="faq-item"><button class="faq-q css-1q2w3e" type="button" aria-expanded="false" aria-controls="faq-2">When will my order arrive?</button><div id="faq-2" hidden><input name="order-2"></div></li>
+		<li class="faq-item"><button class="faq-q css-1q2w3e" type="button" aria-expanded="false" aria-controls="faq-3">Can I change my address?</button><div id="faq-3" hidden><input name="order-3"></div></li>
+		<li class="faq-item"><button class="faq-q css-1q2w3e" type="button" aria-expanded="false" aria-controls="faq-4">Do you ship abroad?</button><div id="faq-4" hidden><input name="order-4"></div></li>
+	</ul>
+	<div class="accordion">
+		<button id="ship-toggle" class="accordion-trigger" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+		<div id="ship" hidden><input name="postcode"></div>
+	</div>
+	<div class="account">
+		<button id="delete" type="button" aria-expanded="false" aria-controls="delete-panel">Delete account</button>
+		<div id="delete-panel" hidden></div>
+		<button id="open" type="button" aria-expanded="true" aria-controls="open-panel">Open already</button>
+		<div id="open-panel"></div>
+		<form action="/save" method="post"><button id="submit" aria-expanded="false">Details</button></form>
+		<a id="link" href="/other" aria-expanded="false">Other page</a>
+		<button id="disabled" type="button" disabled aria-expanded="false">Locked</button>
+		<button id="dialog" type="button" aria-haspopup="dialog" aria-expanded="false">Help</button>
+		<div id="host"></div>
+	</div>
+</main>
+<script>
+	document.getElementById("host").attachShadow({ mode: "open" }).innerHTML =
+		'<button type="button" aria-expanded="false">Shadow</button>';
+</script>
+</body></html>

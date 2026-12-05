@@ -114,6 +114,21 @@ export const WEBKIT_NO_LINK_FOCUS = "WebKit does not move focus to links when Ta
 
 export const WEBKIT_PARTIAL_TAB_LOOP = `${WEBKIT_NO_LINK_FOCUS}, so the audit only reaches a subset of the page`;
 
+/** `adaptor` as it is, with its methods bound, less `blockRequests`: an adaptor that cannot block requests. */
+export function withoutRequestBlocking<A extends object>(adaptor: A): A {
+	return new Proxy(adaptor, {
+		get(target, key) {
+			if (key === "blockRequests") {
+				return undefined;
+			}
+
+			const value = Reflect.get(target, key) as unknown;
+
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+}
+
 const DEFAULT_VIEWPORT = { width: 800, height: 600 };
 
 const PLAYWRIGHT_TYPES = {

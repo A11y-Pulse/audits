@@ -7,6 +7,7 @@ import {
 	type AuditMetadata,
 	type AuditNode,
 	type AuditOutput,
+	inconclusiveOutput,
 	sortedResultToAxe,
 } from "./audit-output";
 
@@ -65,7 +66,16 @@ const MESSAGES: Record<DisclosureSignal, (trigger: DisclosureTrigger) => string>
 		"This control works from the keyboard but has a negative tabindex and is not inside a menu, toolbar or similar widget. Check that keyboard users can reach it.",
 	navigated: () =>
 		"Activating this control loaded another page, so it and the controls after it were not checked. A control with aria-expanded should expand content in place.",
+	"request-blocked": () =>
+		"Activating this control tried to send a request, which was stopped, and nothing else changed. Check whether it opens once that request completes.",
+	"popup-escaped": () =>
+		"Activating this control opened a window that the browser adaptor could see but could not stop, so a request the window made may have been sent. A control with aria-expanded should expand content in place.",
 };
+
+/** `count` disclosure triggers found, and the verb that agrees with it. */
+function triggersFound(count: number): string {
+	return count === 1 ? "1 disclosure trigger found was" : `${count} disclosure triggers found were`;
+}
 
 function toAuditNode(trigger: DisclosureTrigger): AuditNode {
 	const node: AuditNode = {
@@ -84,6 +94,7 @@ function toAuditNode(trigger: DisclosureTrigger): AuditNode {
 				pointer: trigger.pointer,
 				openedOnFocus: trigger.openedOnFocus,
 				restored: trigger.restored,
+				blockedRequest: trigger.blockedRequest,
 			},
 		},
 	};
@@ -96,5 +107,21 @@ function toAuditNode(trigger: DisclosureTrigger): AuditNode {
 }
 
 export function disclosureOperabilityToAxe(result: DisclosureOperabilityResult): AuditOutput {
+	const { unchecked } = result.summary;
+
+	if (result.stopped === "requests-unblockable" && unchecked > 0) {
+		return inconclusiveOutput(
+			METADATA,
+			`requests could not be blocked on this page and requireRequestBlocking was set, so the ${triggersFound(unchecked)} not operated`,
+		);
+	}
+
+	if (result.stopped === "popup-escaped") {
+		return inconclusiveOutput(
+			METADATA,
+			`a disclosure opened a window the browser adaptor could see but not stop, so a request may have been sent, and requireRequestBlocking was set, so the audit stopped there and the other ${triggersFound(unchecked)} not operated`,
+		);
+	}
+
 	return sortedResultToAxe(METADATA, result, toAuditNode);
 }

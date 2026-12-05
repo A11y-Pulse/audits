@@ -199,6 +199,87 @@ describe("parseArgs", () => {
 		expect(parseArgs(["https://example.com", "--skip", ","], ["reflow"]).kind).toBe("error");
 	});
 
+	it("accepts one --explore selector", () => {
+		expect(parseArgs(["https://example.com", "--explore", "#ship-toggle"])).toMatchObject({
+			kind: "run",
+			explore: "#ship-toggle",
+		});
+		expect(parseArgs(["https://example.com"])).not.toHaveProperty("explore");
+	});
+
+	it("rejects a second --explore selector", () => {
+		expect(parseArgs(["https://example.com", "--explore", "#a", "--explore=#b"])).toEqual({
+			kind: "error",
+			message: "Only one --explore selector may be given.",
+		});
+	});
+
+	it("rejects --explore when axe-core is skipped, whichever comes first", () => {
+		const error = { kind: "error", message: "--explore needs axe-core. Remove it from --skip." };
+
+		expect(
+			parseArgs(["https://example.com", "--explore", "#a", "--skip", "reflow,axe-core"]),
+		).toEqual(error);
+		expect(parseArgs(["https://example.com", "--skip", "axe-core", "--explore", "#a"])).toEqual(
+			error,
+		);
+	});
+
+	it("rejects --explore when state-explorer is skipped, whichever comes first", () => {
+		const error = {
+			kind: "error",
+			message: "--explore cannot be combined with skipping state-explorer. Remove one of them.",
+		};
+
+		expect(
+			parseArgs(["https://example.com", "--explore", "#a", "--skip", "reflow,state-explorer"]),
+		).toEqual(error);
+		expect(
+			parseArgs(["https://example.com", "--skip", "state-explorer", "--explore", "#a"]),
+		).toEqual(error);
+	});
+
+	it("accepts --explore-auto with a number of controls", () => {
+		expect(parseArgs(["https://example.com", "--explore-auto", "3"])).toMatchObject({
+			kind: "run",
+			exploreAuto: 3,
+		});
+		expect(parseArgs(["https://example.com"])).not.toHaveProperty("exploreAuto");
+	});
+
+	it.each(["0", "-1", "2.5", "abc"])("rejects --explore-auto %s", (value) => {
+		expect(parseArgs(["https://example.com", "--explore-auto", value])).toEqual({
+			kind: "error",
+			message: "--explore-auto needs a whole number of controls, 1 or more.",
+		});
+	});
+
+	it("rejects a second --explore-auto", () => {
+		expect(parseArgs(["https://example.com", "--explore-auto", "2", "--explore-auto=3"])).toEqual({
+			kind: "error",
+			message: "Only one --explore-auto may be given.",
+		});
+	});
+
+	it("rejects --explore-auto when axe-core or state-explorer is skipped", () => {
+		expect(parseArgs(["https://example.com", "--explore-auto", "2", "--skip", "axe-core"])).toEqual(
+			{ kind: "error", message: "--explore-auto needs axe-core. Remove it from --skip." },
+		);
+		expect(
+			parseArgs(["https://example.com", "--skip", "state-explorer", "--explore-auto", "2"]),
+		).toEqual({
+			kind: "error",
+			message:
+				"--explore-auto cannot be combined with skipping state-explorer. Remove one of them.",
+		});
+	});
+
+	it("accepts --explore with --explore-auto", () => {
+		expect(
+			parseArgs(["https://example.com", "--explore", "#ship-toggle", "--explore-auto", "2"]),
+		).toMatchObject({ explore: "#ship-toggle", exploreAuto: 2 });
+	});
+
 	it("reports --list-audits without needing a url", () => {
 		expect(parseArgs(["--list-audits"])).toEqual({ kind: "list-audits" });
 	});

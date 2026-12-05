@@ -1,13 +1,34 @@
-import type { CDPSession, Dialog, JSHandle, KeyInput, Page } from "puppeteer";
-import type {
-	BrowserAdaptor,
-	ElementRef,
-	EvaluateArgs,
-	KeyName,
-	PageFunction,
-	Rect,
+import {
+	type CDPSession,
+	DEFAULT_INTERCEPT_RESOLUTION_PRIORITY,
+	type Dialog,
+	type HTTPRequest,
+	type JSHandle,
+	type KeyInput,
+	type Page,
+	type Target,
+} from "puppeteer";
+import {
+	type BrowserAdaptor,
+	type ElementRef,
+	type EvaluateArgs,
+	FROM_DETECTED_POPUP,
+	type InterceptedRequest,
+	type KeyName,
+	type PageFunction,
+	type Rect,
+	RequestBlockingUnavailableError,
+	type RequestFilter,
 } from "../adaptor";
 import { nextPaintScript } from "../paint";
+import {
+	abortBlocked,
+	alreadyHandled,
+	interceptedOf,
+	type RequestInterception,
+} from "./puppeteer-interception";
+
+export { type RequestHandler, RequestInterception } from "./puppeteer-interception";
 
 // Keep track of the CDP session for each page so that we can reuse it. The session is kept
 // attached for the page's lifetime: Chrome clears focus emulation when the CDP client disconnects.
@@ -64,6 +85,9 @@ function watchDialogsOn(page: Page): void {
 
 const dialogStates = new WeakMap<Page, DialogState>();
 
+/** How many `request` listeners Puppeteer itself keeps on every page. Any more are the caller's. */
+export const PUPPETEER_OWN_REQUEST_LISTENERS = 1;
+
 const DEFAULT_SCREENSHOT_CLIP_SCALE = 2;
 
 function cdpSession(page: Page): Promise<CDPSession | null> {
@@ -113,6 +137,12 @@ export type PuppeteerAdaptorOptions = {
 	 * - `false`: never. The caller handles `dialog` events itself.
 	 */
 	dismissDialogs?: boolean | "always";
+
+	/**
+	 * The page's coordinator, when the caller intercepts requests itself. `blockRequests` then works
+	 * alongside its handler.
+	 */
+	interception?: RequestInterception;
 };
 
 /**
@@ -181,10 +211,17 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 
 	private readonly dismissDialogs: boolean | "always";
 
+	private readonly interception: RequestInterception | null;
+
 	constructor(
 		private readonly page: Page,
 		options: PuppeteerAdaptorOptions = {},
 	) {
+		if (options.interception !== undefined && options.interception.page !== page) {
+			throw new TypeError("The request interception coordinator belongs to another page.");
+		}
+
+		this.interception = options.interception ?? null;
 		this.screenshotClipScale = options.screenshotClipScale ?? DEFAULT_SCREENSHOT_CLIP_SCALE;
 		this.optimizeForSpeed = options.optimizeForSpeed ?? true;
 		this.captureBeyondViewport = options.captureBeyondViewport ?? false;
@@ -210,6 +247,103 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 		}
 
 		return count;
+	}
+
+	async blockRequests(
+		shouldBlock: RequestFilter,
+		onBlocked: (request: InterceptedRequest) => void,
+	): Promise<() => Promise<void>> {
+		const page = this.page;
+		const interception = this.interception;
+		const coordinatorListeners = interception?.hasListener ? 1 : 0;
+
+		if (page.listenerCount("request") > PUPPETEER_OWN_REQUEST_LISTENERS + coordinatorListeners) {
+			throw new RequestBlockingUnavailableError();
+		}
+
+		if (interception !== null) {
+			const unblock = await interception.holdBlock(shouldBlock, onBlocked);
+			const unwatch = this.watchPopups(onBlocked);
+			let released: Promise<void> | null = null;
+
+			return () => {
+				released ??= (async () => {
+					unwatch();
+					await unblock();
+				})();
+
+				return released;
+			};
+		}
+
+		const listener = async (request: HTTPRequest): Promise<void> => {
+			try {
+				if (alreadyHandled(request)) {
+					return;
+				}
+
+				const intercepted = interceptedOf(request, page);
+
+				if (shouldBlock(intercepted)) {
+					await abortBlocked(request, intercepted, onBlocked);
+
+					return;
+				}
+
+				await request.continue(
+					request.continueRequestOverrides(),
+					DEFAULT_INTERCEPT_RESOLUTION_PRIORITY,
+				);
+			} catch {}
+		};
+
+		const unwatch = this.watchPopups(onBlocked);
+		let released: Promise<void> | null = null;
+
+		const release = (): Promise<void> => {
+			released ??= (async () => {
+				unwatch();
+
+				try {
+					await page.setRequestInterception(false);
+				} finally {
+					page.off("request", listener);
+				}
+			})();
+
+			return released;
+		};
+
+		page.on("request", listener);
+
+		try {
+			await page.setRequestInterception(true);
+		} catch (error) {
+			await release().catch(() => {});
+			throw error;
+		}
+
+		return release;
+	}
+
+	/** Report each window the page's context opens as detected, until the returned function is called. */
+	private watchPopups(onBlocked: (request: InterceptedRequest) => void): () => void {
+		// Puppeteer reports a new window after its first request.
+		const context = this.page.browserContext();
+
+		const onTarget = (target: Target): void => {
+			if (target.type() !== "page") {
+				return;
+			}
+
+			try {
+				onBlocked({ method: "GET", url: target.url(), ...FROM_DETECTED_POPUP });
+			} catch {}
+		};
+
+		context.on("targetcreated", onTarget);
+
+		return () => context.off("targetcreated", onTarget);
 	}
 
 	evaluate<F extends PageFunction>(

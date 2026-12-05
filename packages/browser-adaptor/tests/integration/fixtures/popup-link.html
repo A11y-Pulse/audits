@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Link to a new window</title></head><body>
+<a id="offers" href="/elsewhere.html" target="_blank">Offers</a>
+<button id="go" type="button">Offers</button>
+<script>
+	document.getElementById("go").addEventListener("click", () => {
+		document.getElementById("offers").click();
+	});
+</script>
+</body></html>

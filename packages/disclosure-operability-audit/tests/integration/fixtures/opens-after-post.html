@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panel loaded on demand</title>
+<style>
+	body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 40rem; }
+	button { font: inherit; }
+	[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+	<h1>Delivery</h1>
+	<!-- Asks the server for the panel's content, as a GraphQL query sent as POST does, and only opens once it has answered. -->
+	<button id="options" type="button" aria-expanded="false" aria-controls="options-panel">Delivery options</button>
+	<div id="options-panel" hidden><p>Standard or next day.</p></div>
+</main>
+<script>
+	const button = document.getElementById("options");
+	const panel = document.getElementById("options-panel");
+
+	button.addEventListener("click", () => {
+		if (button.getAttribute("aria-expanded") === "true") {
+			button.setAttribute("aria-expanded", "false");
+			panel.hidden = true;
+			return;
+		}
+
+		fetch("/graphql", { method: "POST", body: "{ deliveryOptions }" })
+			.then(() => {
+				button.setAttribute("aria-expanded", "true");
+				panel.hidden = false;
+			})
+			.catch(() => {});
+	});
+</script>
+</body>
+</html>

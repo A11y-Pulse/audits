@@ -101,6 +101,13 @@ async function main(argv: readonly string[]): Promise<number> {
 				maxDuration: parsed.maxDuration ?? DEFAULT_MAX_DURATION,
 				skip: parsed.skip,
 				url: parsed.url,
+				...(parsed.explore !== undefined && { stateExplorer: { allow: parsed.explore } }),
+				...(parsed.exploreAuto !== undefined && {
+					stateExplorer: {
+						...(parsed.explore !== undefined && { allow: parsed.explore }),
+						discover: { max: parsed.exploreAuto },
+					},
+				}),
 			});
 			const color = parsed.output === undefined && process.stdout.hasColors?.() === true;
 

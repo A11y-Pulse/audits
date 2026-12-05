@@ -12,6 +12,8 @@ export type DisclosureAttempt = {
 	contentChanged: boolean;
 	/** What undid the change, or null when nothing changed or nothing undid it. */
 	restoredBy: DisclosureRestore | null;
+	/** Whether the network layer stopped a request between the key press and its outcome. */
+	requestBlocked: boolean;
 };
 
 export type DisclosureSignal =
@@ -47,7 +49,17 @@ export type DisclosureSignal =
 	/** Review: it has a negative `tabindex` and is not part of a widget that manages focus. */
 	| "not-in-tab-order"
 	/** Review: operating it replaced the document, and the audit stopped. */
-	| "navigated";
+	| "navigated"
+	/**
+	 * Review: operating it opened a window the adaptor saw but could not stop, so a request the
+	 * window made may have been sent.
+	 */
+	| "popup-escaped"
+	/**
+	 * Review: operating it sent a request the audit stopped, and nothing else changed, or the keys
+	 * that did nothing sent one while a pointer opened it.
+	 */
+	| "request-blocked";
 
 export type Verdict = "failed" | "review" | null;
 
@@ -62,8 +74,12 @@ export type DisclosureObservation = {
 	attempts: readonly DisclosureAttempt[];
 	/** Whether a click or a hover changed anything. Null when not tried. */
 	pointer: { click: boolean | null; hover: boolean | null };
-	/** Whether operating it tried to submit a form or leave the page, and was stopped. */
-	blocked: { submit: boolean; navigation: boolean };
+	/**
+	 * Whether operating it tried to submit a form, leave the page or send any other request that
+	 * could change something, and was stopped. `escaped`: it opened a window the adaptor saw but
+	 * could not stop.
+	 */
+	blocked: { submit: boolean; navigation: boolean; request: boolean; escaped: boolean };
 	removed: boolean;
 	navigated: boolean;
 	/** False when the trigger could not be put back as it was found. */
@@ -92,8 +108,12 @@ export function classifyTrigger(observation: DisclosureObservation): DisclosureC
 	const respondsToPointer =
 		observation.pointer.click === true || observation.pointer.hover === true;
 	const working = observation.attempts.filter(changed);
-	// A control that tried to send a form or leave the page did respond, just not as a disclosure.
-	const blocked = observation.blocked.submit || observation.blocked.navigation;
+	// A control that tried to send a form, leave the page or open a window did respond, just not as
+	// a disclosure.
+	const blocked =
+		observation.blocked.submit || observation.blocked.navigation || observation.blocked.escaped;
+	// A panel may only open, or only fill, once the request it sent returns.
+	const quiet: DisclosureSignal = observation.blocked.request ? "request-blocked" : "unresponsive";
 
 	if (observation.navigated) {
 		signals.push("navigated");
@@ -103,7 +123,7 @@ export function classifyTrigger(observation: DisclosureObservation): DisclosureC
 		if (respondsToPointer) {
 			signals.push("not-focusable");
 		} else if (!blocked) {
-			signals.push("unresponsive");
+			signals.push(quiet);
 		}
 	} else if (observation.openedOnFocus) {
 		if (!observation.openedOnFocus.expandedChanged) {
@@ -111,9 +131,14 @@ export function classifyTrigger(observation: DisclosureObservation): DisclosureC
 		}
 	} else if (working.length === 0) {
 		if (respondsToPointer) {
-			signals.push("keyboard-inoperable");
+			// A key may only open it once the request it sent returns, even where a click does not.
+			signals.push(
+				observation.attempts.some((attempt) => attempt.requestBlocked)
+					? "request-blocked"
+					: "keyboard-inoperable",
+			);
 		} else if (!blocked) {
-			signals.push("unresponsive");
+			signals.push(quiet);
 		}
 	} else {
 		if (working.some((attempt) => attempt.contentChanged && !expandedChanged(attempt))) {
@@ -121,7 +146,7 @@ export function classifyTrigger(observation: DisclosureObservation): DisclosureC
 		}
 
 		if (working.every((attempt) => !attempt.contentChanged)) {
-			signals.push("state-without-content");
+			signals.push(observation.blocked.request ? "request-blocked" : "state-without-content");
 		}
 
 		const works = (key: DisclosureAttempt["key"]) => working.some((attempt) => attempt.key === key);
@@ -151,6 +176,10 @@ export function classifyTrigger(observation: DisclosureObservation): DisclosureC
 
 	if (observation.blocked.navigation && !observation.navigated) {
 		signals.push("navigation-blocked");
+	}
+
+	if (observation.blocked.escaped) {
+		signals.push("popup-escaped");
 	}
 
 	if (

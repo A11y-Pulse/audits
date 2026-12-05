@@ -8,6 +8,7 @@ function attempt(overrides: Partial<DisclosureAttempt> = {}): DisclosureAttempt 
 		expandedAfter: "true",
 		contentChanged: true,
 		restoredBy: overrides.key ?? "Enter",
+		requestBlocked: false,
 		...overrides,
 	};
 }
@@ -26,7 +27,7 @@ function observation(overrides: Partial<DisclosureObservation> = {}): Disclosure
 		openedOnFocus: null,
 		attempts: [attempt(), attempt({ key: "Space" })],
 		pointer: { click: null, hover: null },
-		blocked: { submit: false, navigation: false },
+		blocked: { submit: false, navigation: false, request: false, escaped: false },
 		removed: false,
 		navigated: false,
 		restored: true,
@@ -205,12 +206,18 @@ describe("classifyTrigger", () => {
 		// It did respond, so it is not called unresponsive.
 		expect(
 			classifyTrigger(
-				observation({ attempts: [dead("Enter")], blocked: { submit: true, navigation: false } }),
+				observation({
+					attempts: [dead("Enter")],
+					blocked: { submit: true, navigation: false, request: false, escaped: false },
+				}),
 			),
 		).toEqual({ verdict: "review", signals: ["submit-blocked"] });
 		expect(
 			classifyTrigger(
-				observation({ attempts: [dead("Enter")], blocked: { submit: false, navigation: true } }),
+				observation({
+					attempts: [dead("Enter")],
+					blocked: { submit: false, navigation: true, request: false, escaped: false },
+				}),
 			),
 		).toEqual({ verdict: "review", signals: ["navigation-blocked"] });
 	});
@@ -220,9 +227,103 @@ describe("classifyTrigger", () => {
 			classifyTrigger(
 				observation({
 					attempts: [attempt({ expandedAfter: "false" })],
-					blocked: { submit: true, navigation: false },
+					blocked: { submit: true, navigation: false, request: false, escaped: false },
 				}),
 			),
 		).toEqual({ verdict: "failed", signals: ["state-not-exposed", "submit-blocked"] });
+	});
+
+	it("request-blocked replaces unresponsive", () => {
+		const request = { submit: false, navigation: false, request: true, escaped: false };
+
+		expect(
+			classifyTrigger(
+				observation({
+					attempts: [dead("Enter"), dead("Space")],
+					pointer: { click: false, hover: false },
+					blocked: request,
+				}),
+			),
+		).toEqual({ verdict: "review", signals: ["request-blocked"] });
+		expect(
+			classifyTrigger(
+				observation({
+					focusable: false,
+					inTabOrder: false,
+					attempts: [],
+					pointer: { click: false, hover: false },
+					blocked: request,
+				}),
+			),
+		).toEqual({ verdict: "review", signals: ["request-blocked"] });
+	});
+
+	it("request-blocked replaces state-without-content", () => {
+		expect(
+			classifyTrigger(
+				observation({
+					attempts: [
+						attempt({ contentChanged: false }),
+						attempt({ key: "Space", contentChanged: false }),
+					],
+					blocked: { submit: false, navigation: false, request: true, escaped: false },
+				}),
+			),
+		).toEqual({ verdict: "review", signals: ["request-blocked"] });
+	});
+
+	it("a working trigger with a blocked request keeps its verdict", () => {
+		expect(
+			classifyTrigger(
+				observation({
+					blocked: { submit: false, navigation: false, request: true, escaped: false },
+				}),
+			),
+		).toEqual({ verdict: null, signals: [] });
+	});
+
+	it("a request blocked by a key press that did nothing gives request-blocked, not keyboard-inoperable", () => {
+		expect(
+			classifyTrigger(
+				observation({
+					attempts: [
+						{ ...dead("Enter"), requestBlocked: true },
+						{ ...dead("Space"), requestBlocked: true },
+					],
+					pointer: { click: true, hover: null },
+					blocked: { submit: false, navigation: false, request: true, escaped: false },
+				}),
+			),
+		).toEqual({ verdict: "review", signals: ["request-blocked"] });
+	});
+
+	it("a request blocked only by the click does not hide keyboard-inoperable", () => {
+		expect(
+			classifyTrigger(
+				observation({
+					attempts: [dead("Enter"), dead("Space")],
+					pointer: { click: true, hover: null },
+					blocked: { submit: false, navigation: false, request: true, escaped: false },
+				}),
+			),
+		).toEqual({ verdict: "failed", signals: ["keyboard-inoperable"] });
+	});
+
+	it("sends a trigger that opened a window the adaptor could not stop for review, whatever else it did", () => {
+		const escaped = { submit: false, navigation: false, request: false, escaped: true };
+
+		expect(classifyTrigger(observation({ blocked: escaped }))).toEqual({
+			verdict: "review",
+			signals: ["popup-escaped"],
+		});
+		expect(
+			classifyTrigger(
+				observation({
+					attempts: [dead("Enter")],
+					pointer: { click: false, hover: false },
+					blocked: escaped,
+				}),
+			),
+		).toEqual({ verdict: "review", signals: ["popup-escaped"] });
 	});
 });

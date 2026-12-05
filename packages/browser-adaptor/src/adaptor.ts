@@ -18,6 +18,55 @@ export type KeyName =
  */
 export type ElementRef = unknown;
 
+const NAVIGATION_ABORT_ERROR = "aborted";
+const REQUEST_ABORT_ERROR = "blockedbyclient";
+
+/**
+ * The error a blocked request is aborted with. A navigation needs `aborted`, as any other code makes
+ * Chromium replace the document with its own error page.
+ */
+export function abortErrorFor(
+	isNavigation: boolean,
+): typeof NAVIGATION_ABORT_ERROR | typeof REQUEST_ABORT_ERROR {
+	return isNavigation ? NAVIGATION_ABORT_ERROR : REQUEST_ABORT_ERROR;
+}
+
+export type InterceptedRequest = {
+	method: string;
+	url: string;
+	navigation: boolean;
+	/** Set when the request belongs to a window the page opened, or reports that one was opened. */
+	popup?: true;
+	/**
+	 * Set on every window's report: true when the adaptor stopped the window's requests, false when
+	 * it only saw the window open, so a request the window made may have been sent.
+	 */
+	prevented?: boolean;
+};
+
+/** What every report of a window the page opened carries when the adaptor stopped its requests. */
+export const FROM_POPUP = { navigation: false, popup: true, prevented: true } as const;
+
+/** What a report of a window carries when the adaptor only saw it open, too late to stop its first request. */
+export const FROM_DETECTED_POPUP = { ...FROM_POPUP, prevented: false } as const;
+
+/** Whether `request` reports a window whose requests the adaptor could not stop. */
+export function popupEscaped(request: InterceptedRequest): boolean {
+	return request.popup === true && request.prevented === false;
+}
+
+export type RequestFilter = (request: InterceptedRequest) => boolean;
+
+/** Raised by `blockRequests` when the adaptor cannot guarantee that blocked requests are stopped. */
+export class RequestBlockingUnavailableError extends Error {
+	constructor(
+		message = "The page already has request handling that could let a blocked request through",
+	) {
+		super(message);
+		this.name = "RequestBlockingUnavailableError";
+	}
+}
+
 export type PageFunction = (...args: never[]) => unknown;
 
 /** What the host passes for a page function's parameters: an `ElementRef` wherever it takes a node. */
@@ -99,4 +148,30 @@ export interface BrowserAdaptor {
 	 * to deal with dialogs by itself.
 	 */
 	startDismissingDialogs?(): () => void;
+
+	/**
+	 * Report each request matching `shouldBlock` to `onBlocked`, then abort it. Other requests
+	 * continue to the caller's handlers. Only main-frame navigations have `navigation: true`.
+	 *
+	 * Both adaptors report popups regardless of the filter, with `popup: true` and
+	 * `navigation: false`. Playwright aborts and reports every popup request, including the first,
+	 * with `prevented: true`. Puppeteer detects the window after its first request and reports
+	 * `prevented: false`. Use `popupEscaped` to identify these reports. Existing tabs are unaffected.
+	 *
+	 * Call the returned function to remove the hooks. It resolves after removal and can run twice.
+	 * The adaptor ignores errors when aborting or forwarding individual requests.
+	 *
+	 * Puppeteer rejects with `RequestBlockingUnavailableError` before installing hooks if the
+	 * caller has a `request` listener that could resolve requests first, or a block is already
+	 * held. A caller that intercepts requests itself installs its handler through
+	 * `RequestInterception` and passes it as the adaptor's `interception` option: blocked requests
+	 * then never reach the handler, and everything else does. On release Puppeteer disables
+	 * interception unless that handler still needs it. Callers must not enable interception without
+	 * a listener or during blocking. Playwright routes take precedence over previously registered
+	 * routes, so register yours before blocking starts and add none while it is held.
+	 */
+	blockRequests?(
+		shouldBlock: RequestFilter,
+		onBlocked: (request: InterceptedRequest) => void,
+	): Promise<() => Promise<void>>;
 }

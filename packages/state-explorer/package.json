@@ -1,0 +1,52 @@
+{
+	"name": "@a11y-pulse/state-explorer",
+	"version": "0.12.1",
+	"description": "Finds and opens collapsed disclosures, scans the content they reveal and puts the page back, for A11y Pulse audits.",
+	"type": "module",
+	"license": "MIT",
+	"author": "A11y Pulse",
+	"homepage": "https://github.com/A11y-Pulse/audits/tree/main/packages/state-explorer#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/A11y-Pulse/audits.git",
+		"directory": "packages/state-explorer"
+	},
+	"bugs": {
+		"url": "https://github.com/A11y-Pulse/audits/issues"
+	},
+	"engines": {
+		"node": ">=22"
+	},
+	"exports": {
+		".": {
+			"source": "./src/index.ts",
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist",
+		"README.md",
+		"LICENSE.md"
+	],
+	"scripts": {
+		"build": "tsup && tsc -p tsconfig.build.json",
+		"typecheck": "tsc --noEmit",
+		"test:unit": "vitest run",
+		"test:integration": "vitest run --config vitest.integration.config.ts",
+		"test": "npm run typecheck && npm run test:unit",
+		"prepublishOnly": "npm run build"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"dependencies": {
+		"@a11y-pulse/browser-adaptor": "0.12.1"
+	},
+	"devDependencies": {
+		"@a11y-pulse/integration-harness": "*",
+		"happy-dom": "^21.0.4",
+		"playwright-core": "^1.65.0",
+		"puppeteer": "^25.17.0"
+	}
+}

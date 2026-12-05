@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout that waits for its tracking</title></head><body>
+<main>
+<h1>Checkout</h1>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><input id="postcode" name="postcode"></div>
+</main>
+<script>
+	const trigger = document.getElementById("ship-toggle");
+	const panel = document.getElementById("ship");
+
+	trigger.addEventListener("click", () => {
+		fetch("/track", { method: "POST", body: "opened" })
+			.then(() => {
+				const open = trigger.getAttribute("aria-expanded") !== "true";
+
+				trigger.setAttribute("aria-expanded", String(open));
+				panel.hidden = !open;
+			})
+			.catch(() => {});
+	});
+</script>
+</body></html>

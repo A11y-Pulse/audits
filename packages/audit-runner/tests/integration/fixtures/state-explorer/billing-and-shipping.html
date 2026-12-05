@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout with billing and shipping</title></head><body>
+<main>
+<h1>Checkout</h1>
+<button id="billing-toggle" type="button" aria-expanded="false" aria-controls="billing">Billing</button>
+<div id="billing" hidden><input id="card" name="card"></div>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><input id="postcode" name="postcode"></div>
+</main>
+<script>
+	// Every interaction each trigger receives, by trigger id.
+	window.__interactions = { "billing-toggle": [], "ship-toggle": [] };
+
+	for (const id of Object.keys(window.__interactions)) {
+		const trigger = document.getElementById(id);
+
+		for (const type of ["focus", "keydown", "keyup", "pointerdown", "pointerover", "mouseover", "click"]) {
+			trigger.addEventListener(type, () => window.__interactions[id].push(type));
+		}
+	}
+
+	const billing = document.getElementById("billing-toggle");
+	billing.addEventListener("click", () => {
+		const open = billing.getAttribute("aria-expanded") !== "true";
+
+		billing.setAttribute("aria-expanded", String(open));
+		document.getElementById("billing").hidden = !open;
+	});
+</script>
+<script src="toggle-shipping.js"></script>
+</body></html>

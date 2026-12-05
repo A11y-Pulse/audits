@@ -1,11 +1,15 @@
-import type { CDPSession, Dialog, JSHandle, Page } from "playwright-core";
-import type {
-	BrowserAdaptor,
-	ElementRef,
-	EvaluateArgs,
-	KeyName,
-	PageFunction,
-	Rect,
+import type { CDPSession, Dialog, JSHandle, Page, Request, Route } from "playwright-core";
+import {
+	abortErrorFor,
+	type BrowserAdaptor,
+	type ElementRef,
+	type EvaluateArgs,
+	FROM_POPUP,
+	type InterceptedRequest,
+	type KeyName,
+	type PageFunction,
+	type Rect,
+	type RequestFilter,
 } from "../adaptor";
 import { nextPaintScript } from "../paint";
 
@@ -48,6 +52,28 @@ function cdpSession(page: Page): Promise<CDPSession | null> {
 	cdpSessions.set(page, session);
 
 	return session;
+}
+
+const EVERY_URL = "**/*";
+
+/**
+ * Whether `request` navigates `page`'s main frame. A service worker's requests have no frame.
+ */
+function navigatesMainFrame(page: Page, request: Request): boolean {
+	try {
+		return request.isNavigationRequest() && request.frame() === page.mainFrame();
+	} catch {
+		return false;
+	}
+}
+
+/** The page `request` was made for, or null when Playwright has none for it. */
+function pageOf(request: Request): Page | null {
+	try {
+		return request.frame().page();
+	} catch {
+		return null;
+	}
 }
 
 function isChromium(page: Page): boolean {
@@ -178,6 +204,102 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 		}
 
 		return count;
+	}
+
+	async blockRequests(
+		shouldBlock: RequestFilter,
+		onBlocked: (request: InterceptedRequest) => void,
+	): Promise<() => Promise<void>> {
+		const page = this.page;
+		const context = page.context();
+
+		const block = async (route: Route, intercepted: InterceptedRequest): Promise<void> => {
+			try {
+				onBlocked(intercepted);
+			} finally {
+				await route.abort(abortErrorFor(route.request().isNavigationRequest()));
+			}
+		};
+
+		const handler = async (route: Route): Promise<void> => {
+			try {
+				const request = route.request();
+				const intercepted = {
+					method: request.method(),
+					url: request.url(),
+					navigation: navigatesMainFrame(page, request),
+				};
+
+				if (shouldBlock(intercepted)) {
+					await block(route, intercepted);
+
+					return;
+				}
+
+				await route.fallback();
+			} catch {}
+		};
+
+		// Only context routes see a popup's first request. Playwright may not have a page for it
+		// yet. Exclude service workers and tabs that were already open.
+		const siblings = new Set(context.pages().filter((open) => open !== page));
+
+		const contextHandler = async (route: Route): Promise<void> => {
+			try {
+				const request = route.request();
+				const owner = pageOf(request);
+
+				if (owner !== null && siblings.has(owner)) {
+					await route.fallback();
+
+					return;
+				}
+
+				if (owner === page || request.serviceWorker() !== null) {
+					await handler(route);
+
+					return;
+				}
+
+				await block(route, { method: request.method(), url: request.url(), ...FROM_POPUP });
+			} catch {}
+		};
+
+		const onPage = (opened: Page): void => {
+			if (opened === page) {
+				return;
+			}
+
+			try {
+				onBlocked({ method: "GET", url: opened.url(), ...FROM_POPUP });
+			} catch {}
+		};
+
+		let released: Promise<void> | null = null;
+
+		const release = (): Promise<void> => {
+			released ??= (async () => {
+				context.off("page", onPage);
+				await Promise.all([
+					page.unroute(EVERY_URL, handler),
+					context.unroute(EVERY_URL, contextHandler),
+				]);
+			})();
+
+			return released;
+		};
+
+		context.on("page", onPage);
+
+		try {
+			await context.route(EVERY_URL, contextHandler);
+			await page.route(EVERY_URL, handler);
+		} catch (error) {
+			await release().catch(() => {});
+			throw error;
+		}
+
+		return release;
 	}
 
 	async evaluate<F extends PageFunction>(

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkout | Trailhead Outfitters</title>
+<link rel="stylesheet" href="../assets/storefront.css">
+</head>
+<body>
+<main id="main" tabindex="-1">
+	<h1>Checkout</h1>
+
+	<p><img id="basket-photo" src="../assets/IMG_4032.svg" alt="IMG_4032.svg" width="160" height="100"></p>
+	<p><button id="apply_coupon_btn" type="button" aria-label="apply_coupon_btn">%</button></p>
+	<div id="offers" role="tabpanel">Free returns on every order.</div>
+
+	<section>
+		<h2><button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button></h2>
+		<div id="ship" hidden></div>
+		<template id="ship-content">
+			<p><img id="parcel-photo" src="../assets/IMG_4032.svg" alt="IMG_4032.svg" width="160" height="100"></p>
+			<p><button id="calc_shipping_btn" type="button" aria-label="calc_shipping_btn">£</button></p>
+			<div id="rates" role="tabpanel">Standard delivery takes three days.</div>
+		</template>
+	</section>
+</main>
+
+<script src="../assets/toggle-shipping.js"></script>
+<script src="../assets/mount-shipping.js"></script>
+</body>
+</html>

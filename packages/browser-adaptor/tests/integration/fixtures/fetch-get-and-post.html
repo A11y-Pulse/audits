@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Fetch a GET and a POST</title></head><body>
+<button id="go" type="button">Load and save</button>
+<script>
+	document.getElementById("go").addEventListener("click", () => {
+		fetch("/data").catch(() => {});
+		fetch("/save", { method: "POST", body: "item=1" }).catch(() => {});
+	});
+</script>
+</body></html>

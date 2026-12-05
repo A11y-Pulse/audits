@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AUDIT_IDS } from "../run-audits";
 import { AUDIT_METADATA } from "./audit-metadata";
+import { STATE_EXPLORER_AUDIT_ID } from "./state-explorer";
 
 describe("AUDIT_METADATA", () => {
 	it("describes every audit the runner converts, and nothing else", () => {
@@ -10,9 +11,13 @@ describe("AUDIT_METADATA", () => {
 	});
 
 	it("links every audit to its page in the A11y Pulse docs", () => {
-		for (const { helpUrl } of Object.values(AUDIT_METADATA)) {
+		const { [STATE_EXPLORER_AUDIT_ID]: stateExplorer, ...audits } = AUDIT_METADATA;
+
+		for (const { helpUrl } of Object.values(audits)) {
 			expect(helpUrl).toMatch(/^https:\/\/www\.a11ypulse\.com\/docs\/[a-z-]+-audit$/);
 		}
+
+		expect(stateExplorer?.helpUrl).toBe("https://www.a11ypulse.com/docs/state-explorer");
 
 		expect(AUDIT_METADATA["skip-link-activation"]?.helpUrl).toBe(
 			"https://www.a11ypulse.com/docs/skip-link-audit",

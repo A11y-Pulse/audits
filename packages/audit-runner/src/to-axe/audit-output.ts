@@ -76,6 +76,14 @@ export function emptyOutput(): AuditOutput {
 	return { violations: [], incomplete: [], passes: [], inapplicable: [] };
 }
 
+/**
+ * A node's target as one string. Selectors inside iframes and shadow roots are nested arrays,
+ * outermost first, and are joined in that order.
+ */
+export function flatTarget(node: NodeResult): string {
+	return node.target.flat().join(" ▸ ");
+}
+
 export function toNode(node: AuditNode): NodeResult {
 	const result: NodeResult = {
 		target: [node.selector],

@@ -50,12 +50,12 @@ describe("formatSimple", () => {
 				"",
 				"html-has-lang · serious",
 				"  Needs a lang",
-				"  › selector  html",
+				"  › selector   html",
 				"",
 				"region · moderate",
 				"  All page content should be contained by landmarks",
-				"  › selector  h1",
-				"  › selector  p",
+				"  › selector   h1",
+				"  › selector   p",
 				"  https://dequeuniversity.com/rules/axe/4.11/region",
 			].join("\n"),
 		);
@@ -67,8 +67,8 @@ describe("formatSimple", () => {
 			false,
 		);
 
-		expect(output).toContain("  › selector  e\n    … and 2 more\n");
-		expect(output).not.toContain("selector  f");
+		expect(output).toContain("  › selector   e\n    … and 2 more\n");
+		expect(output).not.toContain("selector   f");
 	});
 
 	it("joins selectors that cross iframes and shadow roots", () => {
@@ -80,7 +80,7 @@ describe("formatSimple", () => {
 			false,
 		);
 
-		expect(output).toContain("  › selector  iframe ▸ my-app ▸ button\n");
+		expect(output).toContain("  › selector   iframe ▸ my-app ▸ button\n");
 	});
 
 	it("shows each node's html beneath its selector, collapsed and shortened", () => {
@@ -90,8 +90,8 @@ describe("formatSimple", () => {
 		];
 		const output = formatSimple(results([violation({ nodes })]), false);
 
-		expect(output).toContain("  › selector  h1\n    html      <h1> Who Likes Dogs?</h1>\n");
-		expect(output).toContain(`  › selector  p\n    html      <p>${"x".repeat(96)}…\n`);
+		expect(output).toContain("  › selector   h1\n    html       <h1> Who Likes Dogs?</h1>\n");
+		expect(output).toContain(`  › selector   p\n    html       <p>${"x".repeat(96)}…\n`);
 	});
 
 	it("reports a clean page", () => {
@@ -122,9 +122,9 @@ describe("formatSimple", () => {
 		expect(failed).toContain("✔ No failed audits on https://a.test/");
 		expect(review).toContain("1 audit needs review");
 		expect(review).toContain("keyboard-trap · serious");
-		expect(review).toContain("  › selector  #toolbar\n");
+		expect(review).toContain("  › selector   #toolbar\n");
 		expect(review).toContain(
-			"    why       Focus cycled within 2 element(s) and did not leave via",
+			"    why        Focus cycled within 2 element(s) and did not leave via",
 		);
 		expect(review).not.toContain("Second line.");
 	});
@@ -176,7 +176,7 @@ describe("formatSimple", () => {
 		);
 
 		expect(output).toContain(
-			"    why       Fix any of the following: Element does not have an alt attribute\n",
+			"    why        Fix any of the following: Element does not have an alt attribute\n",
 		);
 		expect(output).not.toContain("aria-label attribute does not exist");
 	});
@@ -187,8 +187,8 @@ describe("formatSimple", () => {
 			false,
 		);
 
-		expect(output).toContain("selector  c\n    … and 2 more");
-		expect(output).not.toContain("selector  d");
+		expect(output).toContain("selector   c\n    … and 2 more");
+		expect(output).not.toContain("selector   d");
 	});
 
 	it("prints control characters from the page as visible escapes", () => {
@@ -209,6 +209,79 @@ describe("formatSimple", () => {
 		expect(output).toContain("#a\\x1b]8;;https://evil.test\\x07");
 		expect(output).toContain("<p>\\x1b[2J</p>");
 		expect(output).toContain("Fix this: \\x1b[31mred");
+	});
+
+	it("shows how to reach a node found in an opened state, beneath its selector", () => {
+		const nodes = [
+			{
+				target: ["#postcode"],
+				html: "<input>",
+				any: [],
+				all: [],
+				none: [],
+				reproduce: [
+					{ action: "open", selector: "#ship-toggle", name: "Shipping", text: "Open Shipping." },
+					{ action: "open", selector: "#more", name: "More", text: "Open More." },
+				],
+			},
+		];
+		const output = formatSimple(
+			results([violation({ nodes } as unknown as Partial<Result>)]),
+			false,
+		);
+
+		expect(output).toContain(
+			"  › selector   #postcode\n    reproduce  Open Shipping. → Open More.\n    html       <input>\n",
+		);
+	});
+
+	it("gives a state explorer run that stopped its reason on the why line", () => {
+		const stopped = violation({
+			id: "state-explorer",
+			impact: "moderate",
+			nodes: [
+				{
+					target: ["#ship-toggle"],
+					html: "<button>",
+					any: [],
+					all: [],
+					none: [],
+					failureSummary: "Opening this control tried to send a POST request to /track.",
+				},
+			],
+		} as unknown as Partial<Result>);
+		const output = formatSimple(results([], [stopped]), false);
+
+		expect(output).toContain(
+			"  › selector   #ship-toggle\n    html       <button>\n    why        Opening this control tried to send a POST request to /track.\n",
+		);
+	});
+
+	it("gives each state explorer control that needs review its own why line", () => {
+		const control = (selector: string, failureSummary: string) => ({
+			target: [selector],
+			html: "<button>",
+			any: [],
+			all: [],
+			none: [],
+			failureSummary,
+		});
+		const review = violation({
+			id: "state-explorer",
+			impact: "moderate",
+			nodes: [
+				control("#sticky", "After restoration, these values still differed: aria-expanded."),
+				control("#faq-q", "#sticky was not put back, so this control was not opened."),
+			],
+		} as unknown as Partial<Result>);
+		const output = formatSimple(results([], [review]), false);
+
+		expect(output).toContain(
+			"  › selector   #sticky\n    html       <button>\n    why        After restoration, these values still differed: aria-expanded.\n",
+		);
+		expect(output).toContain(
+			"  › selector   #faq-q\n    html       <button>\n    why        #sticky was not put back, so this control was not opened.\n",
+		);
 	});
 
 	it("colours output only when asked", () => {

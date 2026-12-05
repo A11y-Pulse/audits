@@ -17,6 +17,8 @@ export type RecordedRequest = {
 	path: string;
 	/** Path of the page that made the request, from its `Referer`, when it sent one. */
 	referrer: string | undefined;
+	/** The request's headers, with lower-case names, as Node received them. */
+	headers: http.IncomingHttpHeaders;
 };
 
 /** Extra response headers, either the same for every file or chosen per request path. */
@@ -53,6 +55,7 @@ export async function startFixtureServer(
 			method: req.method ?? "GET",
 			path: pathname,
 			referrer: referer ? new URL(referer).pathname : undefined,
+			headers: req.headers,
 		});
 
 		let name: string;

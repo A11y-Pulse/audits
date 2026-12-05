@@ -1,6 +1,12 @@
+import {
+	type BrowserAdaptor,
+	type InterceptedRequest,
+	RequestBlockingUnavailableError,
+} from "@a11y-pulse/browser-adaptor";
 import { fakeStashAdaptor } from "@a11y-pulse/integration-harness/fake-stash-adaptor";
 import { describe, expect, it } from "vitest";
 import {
+	type DisclosureOperabilityOptions,
 	type DisclosureProbe,
 	DocumentReplacedError,
 	runDisclosureLoop,
@@ -8,6 +14,7 @@ import {
 } from "./audit";
 import {
 	type CollectedTrigger,
+	callDisclosureScript,
 	type DisclosureCollection,
 	type DisclosureReading,
 	installDisclosureScript,
@@ -54,7 +61,7 @@ type FakeTrigger = {
 	clicks: number;
 	/** Whether a transition is still playing. */
 	settling: boolean;
-	blocked: { submits: number; navigations: number };
+	blocked: DisclosureReading["blocked"];
 	onKey?: (key: string, self: FakeTrigger) => void;
 	onClick?: (self: FakeTrigger) => void;
 	onHover?: (on: boolean, self: FakeTrigger) => void;
@@ -78,7 +85,7 @@ function fake(overrides: Partial<FakeTrigger> = {}): FakeTrigger {
 		behindModal: false,
 		clicks: 0,
 		settling: false,
-		blocked: { submits: 0, navigations: 0 },
+		blocked: { submits: 0, navigations: 0, requests: 0 },
 		...overrides,
 	};
 }
@@ -140,7 +147,7 @@ function fakeProbe(triggers: FakeTrigger[]) {
 			current = index;
 			reads = 0;
 			triggers[index]!.clicks = 0;
-			triggers[index]!.blocked = { submits: 0, navigations: 0 };
+			triggers[index]!.blocked = { submits: 0, navigations: 0, requests: 0 };
 			log.push(`begin ${index}`);
 
 			return read(index);
@@ -237,6 +244,7 @@ describe("runDisclosureLoop", () => {
 				expandedAfter: "true",
 				contentChanged: true,
 				restoredBy: "Enter",
+				requestBlocked: false,
 			},
 			{
 				key: "Space",
@@ -244,6 +252,7 @@ describe("runDisclosureLoop", () => {
 				expandedAfter: "true",
 				contentChanged: true,
 				restoredBy: "Space",
+				requestBlocked: false,
 			},
 		]);
 		expect(observation).toMatchObject({
@@ -473,7 +482,12 @@ describe("runDisclosureLoop", () => {
 
 		expect(keysTried).toEqual(["Enter"]);
 		expect(log).toEqual(["begin 0", "Enter", "end 0"]);
-		expect(observation.blocked).toEqual({ submit: true, navigation: false });
+		expect(observation.blocked).toEqual({
+			submit: true,
+			navigation: false,
+			request: false,
+			escaped: false,
+		});
 		expect(observation.pointer).toEqual({ click: null, hover: null });
 	});
 
@@ -487,7 +501,12 @@ describe("runDisclosureLoop", () => {
 
 		expect(keysTried).toEqual(["Enter"]);
 		expect(log).toEqual(["begin 0", "Enter", "end 0"]);
-		expect(observation.blocked).toEqual({ submit: false, navigation: true });
+		expect(observation.blocked).toEqual({
+			submit: false,
+			navigation: true,
+			request: false,
+			escaped: false,
+		});
 	});
 
 	it("puts back a change that arrives after the audit stopped waiting for it", async () => {
@@ -653,6 +672,7 @@ describe("runDisclosureOperabilityAudit", () => {
 			passed: [],
 			skipped: [],
 			stopped: null,
+			requestBlocking: "unavailable",
 			summary: { checked: 0, failed: 0, needsReview: 0, passed: 0, skipped: 0, unchecked: 0 },
 		});
 		expect(page.released()).toBe(true);
@@ -679,5 +699,347 @@ describe("runDisclosureOperabilityAudit", () => {
 			{ selector: "#trigger-1", html: '<button aria-expanded="false">', reason: "submits-form" },
 		]);
 		expect(result.summary).toMatchObject({ checked: 0, skipped: 14 });
+	});
+});
+
+describe("runDisclosureOperabilityAudit with request blocking", () => {
+	const ACTIVATION_TIMEOUT_MS = 25;
+	const POST: InterceptedRequest = {
+		method: "POST",
+		url: "https://shop.test/track",
+		navigation: false,
+	};
+	const ESCAPED: InterceptedRequest = {
+		method: "GET",
+		url: "about:blank",
+		navigation: false,
+		popup: true,
+		prevented: false,
+	};
+	const NAVIGATION: InterceptedRequest = {
+		method: "GET",
+		url: "https://shop.test/other.html",
+		navigation: true,
+	};
+
+	type Blocking = "held" | "missing" | "declined" | "broken";
+
+	/**
+	 * A page whose triggers are `models`, driven through the adaptor as the real audit drives it.
+	 * `report` stands for the network layer stopping a request.
+	 */
+	function blockingPage(models: FakeTrigger[], blocking: Blocking = "held") {
+		const page = fakeProbe(models);
+		const collection: DisclosureCollection = {
+			triggers: models.map(() => trigger()),
+			skipped: [],
+			skippedTotal: 0,
+			eligible: models.length,
+		};
+		const stash = fakeStashAdaptor(installDisclosureScript, collection, "trigger");
+		const calls: string[] = [];
+		let onBlocked: ((request: InterceptedRequest) => void) | null = null;
+
+		const api = { ...page.probe } as unknown as Record<string, (...args: unknown[]) => unknown>;
+
+		const evaluate = (async (fn: unknown, ...args: unknown[]) => {
+			if (fn === installDisclosureScript) {
+				calls.push("install");
+			}
+
+			if (fn !== callDisclosureScript) {
+				return (stash.adaptor.evaluate as (...all: unknown[]) => Promise<unknown>)(fn, ...args);
+			}
+
+			const [, method, ...rest] = args as [string, string, ...unknown[]];
+
+			if (method === "finish") {
+				calls.push("finish");
+
+				return null;
+			}
+
+			return (await api[method]!(...rest)) ?? null;
+		}) as BrowserAdaptor["evaluate"];
+
+		const blockRequests: BrowserAdaptor["blockRequests"] = async (_filter, report) => {
+			calls.push("block");
+
+			if (blocking === "declined") {
+				throw new RequestBlockingUnavailableError();
+			}
+
+			if (blocking === "broken") {
+				throw new Error("interception failed");
+			}
+
+			onBlocked = report;
+
+			return async () => {
+				calls.push("release");
+				onBlocked = null;
+			};
+		};
+
+		const adaptor: BrowserAdaptor = {
+			...stash.adaptor,
+			evaluate,
+			pressKey: (key) => page.probe.pressKey(key as "Enter"),
+			...(blocking === "missing" ? {} : { blockRequests }),
+		};
+
+		return {
+			adaptor,
+			calls,
+			fake: page,
+			log: page.log,
+			report: (request: InterceptedRequest) => onBlocked?.(request),
+			run: (options: DisclosureOperabilityOptions = {}) =>
+				runDisclosureOperabilityAudit(adaptor, {
+					activationTimeout: ACTIVATION_TIMEOUT_MS,
+					...options,
+				}),
+		};
+	}
+
+	it("blocks before installing", async () => {
+		const page = blockingPage([button()]);
+		const result = await page.run();
+
+		expect(page.calls.slice(0, 2)).toEqual(["block", "install"]);
+		expect(result.requestBlocking).toBe("held");
+	});
+
+	it("releases once on every path, a thrown error included", async () => {
+		const page = blockingPage([button()]);
+
+		await page.run();
+
+		expect(page.calls.filter((call) => call === "release")).toHaveLength(1);
+		expect(page.calls.slice(-2)).toEqual(["finish", "release"]);
+
+		const broken = blockingPage([button()]);
+
+		broken.adaptor.pressKey = async () => {
+			throw new Error("keyboard unplugged");
+		};
+
+		await expect(broken.run()).rejects.toThrow("keyboard unplugged");
+		expect(broken.calls.filter((call) => call === "release")).toHaveLength(1);
+		expect(broken.calls.slice(-2)).toEqual(["finish", "release"]);
+	});
+
+	it("keeps blocking until focus and scrolling are put back, and releases even if that fails", async () => {
+		const page = blockingPage([button()]);
+		const evaluate = page.adaptor.evaluate;
+
+		page.adaptor.evaluate = (async (fn: unknown, ...args: unknown[]) => {
+			if (fn === callDisclosureScript && args[1] === "finish") {
+				page.calls.push("finish");
+				throw new Error("page crashed");
+			}
+
+			return (evaluate as (...all: unknown[]) => Promise<unknown>)(fn, ...args);
+		}) as BrowserAdaptor["evaluate"];
+
+		await page.run();
+
+		expect(page.calls.slice(-2)).toEqual(["finish", "release"]);
+	});
+
+	it("releases once when a trigger replaced the document, without finishing", async () => {
+		const page = blockingPage([button({ onClick: () => fakePage.replace() }), button()]);
+		const fakePage = page.fake;
+		const result = await page.run();
+
+		expect(result.stopped).toBe("navigated");
+		expect(page.calls.filter((call) => call === "release")).toHaveLength(1);
+		expect(page.calls).not.toContain("finish");
+	});
+
+	it("attributes a blocked request to the trigger being operated", async () => {
+		let page: ReturnType<typeof blockingPage> | null = null;
+		const posting = button({
+			onClick: (self) => {
+				toggle(self);
+				page?.report(POST);
+			},
+		});
+
+		page = blockingPage([button(), posting]);
+		const result = await page.run();
+
+		expect(result.passed.map(({ blockedRequest }) => blockedRequest)).toEqual([null, POST]);
+		expect(result.passed[1]?.signals).toEqual([]);
+	});
+
+	it("treats a navigation the network stopped as a blocked navigation", async () => {
+		let page: ReturnType<typeof blockingPage> | null = null;
+		const navigating = button({
+			onClick: () => {
+				page?.report(NAVIGATION);
+			},
+		});
+
+		page = blockingPage([navigating]);
+		const result = await page.run();
+
+		expect(page.log).toEqual(["begin 0", "Enter", "end 0"]);
+		expect(result.stopped).toBeNull();
+		expect(result.needsReview).toHaveLength(1);
+		expect(result.needsReview[0]).toMatchObject({
+			signals: ["navigation-blocked"],
+			keysTried: ["Enter"],
+			pointer: { click: null, hover: null },
+			blockedRequest: NAVIGATION,
+		});
+	});
+
+	it("keeps trying keys after a blocked POST", async () => {
+		let page: ReturnType<typeof blockingPage> | null = null;
+		const posting = button({
+			onClick: (self) => {
+				toggle(self);
+				page?.report(POST);
+			},
+		});
+
+		page = blockingPage([posting]);
+		const result = await page.run();
+
+		expect(result.passed).toHaveLength(1);
+		expect(result.passed[0]).toMatchObject({ keysTried: ["Enter", "Space"], blockedRequest: POST });
+	});
+
+	it("records which key press had a request blocked, and sends a keyboard that needs it for review", async () => {
+		let page: ReturnType<typeof blockingPage> | null = null;
+		const keysPost = fake({
+			onKey: (key, self) => {
+				if (self.focused && (key === "Enter" || key === "Space")) {
+					page?.report(POST);
+				}
+			},
+			onClick: toggle,
+		});
+
+		page = blockingPage([keysPost]);
+		const result = await page.run();
+
+		expect(result.failed).toEqual([]);
+		expect(result.needsReview[0]).toMatchObject({
+			signals: ["request-blocked"],
+			pointer: { click: true },
+			blockedRequest: POST,
+		});
+		expect(result.needsReview[0]?.attempts.map(({ requestBlocked }) => requestBlocked)).toEqual([
+			true,
+			true,
+		]);
+	});
+
+	it("sends a trigger whose window the adaptor could not stop for review, pressing no more keys", async () => {
+		let page: ReturnType<typeof blockingPage> | null = null;
+		const opening = button({
+			onClick: (self) => {
+				toggle(self);
+
+				if (self.open) {
+					page?.report(ESCAPED);
+				}
+			},
+		});
+
+		page = blockingPage([opening, button()]);
+		const result = await page.run();
+
+		expect(result.stopped).toBeNull();
+		expect(result.passed).toHaveLength(1);
+		expect(result.needsReview).toHaveLength(1);
+		expect(result.needsReview[0]).toMatchObject({
+			signals: ["popup-escaped"],
+			keysTried: ["Enter"],
+			restored: true,
+			blockedRequest: ESCAPED,
+		});
+	});
+
+	it("keeps counting a window the adaptor stopped as a blocked request", async () => {
+		let page: ReturnType<typeof blockingPage> | null = null;
+		const opening = button({
+			onClick: (self) => {
+				toggle(self);
+				page?.report({ ...ESCAPED, prevented: true });
+			},
+		});
+
+		page = blockingPage([opening]);
+		const result = await page.run();
+
+		expect(result.passed).toHaveLength(1);
+		expect(result.passed[0]?.keysTried).toEqual(["Enter", "Space"]);
+	});
+
+	it("stops operating triggers once a window escaped, when blocking is required", async () => {
+		let page: ReturnType<typeof blockingPage> | null = null;
+		const opening = button({
+			onClick: (self) => {
+				toggle(self);
+
+				if (self.open) {
+					page?.report(ESCAPED);
+				}
+			},
+		});
+
+		page = blockingPage([opening, button()], "held");
+		const result = await page.run({ requireRequestBlocking: true });
+
+		expect(page.log).not.toContain("begin 1");
+		expect(result).toMatchObject({
+			passed: [],
+			stopped: "popup-escaped",
+			requestBlocking: "held",
+			summary: { checked: 1, needsReview: 1, unchecked: 1 },
+		});
+		expect(result.needsReview[0]?.signals).toEqual(["popup-escaped"]);
+		expect(page.calls.slice(-2)).toEqual(["finish", "release"]);
+	});
+
+	it("runs as before when blocking is unavailable", async () => {
+		for (const blocking of ["declined", "missing"] as const) {
+			const page = blockingPage([button(), button()], blocking);
+			const result = await page.run();
+
+			expect(result.requestBlocking).toBe("unavailable");
+			expect(result.stopped).toBeNull();
+			expect(result.passed.map(({ blockedRequest }) => blockedRequest)).toEqual([null, null]);
+			expect(page.log.filter((entry) => entry.startsWith("begin"))).toEqual(["begin 0", "begin 1"]);
+			expect(page.calls).not.toContain("release");
+			expect(page.calls.at(-1)).toBe("finish");
+		}
+	});
+
+	it("operates nothing when blocking is required and unavailable", async () => {
+		const page = blockingPage([button(), button()], "declined");
+		const result = await page.run({ requireRequestBlocking: true });
+
+		expect(page.log).toEqual([]);
+		expect(result).toMatchObject({
+			failed: [],
+			needsReview: [],
+			passed: [],
+			stopped: "requests-unblockable",
+			requestBlocking: "unavailable",
+			summary: { checked: 0, unchecked: 2 },
+		});
+		expect(page.calls.at(-1)).toBe("finish");
+	});
+
+	it("throws any other error from blockRequests before touching the page", async () => {
+		const page = blockingPage([button()], "broken");
+
+		await expect(page.run()).rejects.toThrow("interception failed");
+		expect(page.calls).toEqual(["block"]);
+		expect(page.log).toEqual([]);
 	});
 });

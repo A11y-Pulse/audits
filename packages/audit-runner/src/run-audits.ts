@@ -5,6 +5,7 @@ import {
 } from "@a11y-pulse/context-change-on-focus-audit";
 import {
 	type DisclosureOperabilityOptions,
+	type DisclosureOperabilityResult,
 	runDisclosureOperabilityAudit,
 } from "@a11y-pulse/disclosure-operability-audit";
 import {
@@ -39,6 +40,17 @@ import {
 } from "@a11y-pulse/resize-text-audit";
 import { runSkipLinkAudit, type SkipLinkOptions } from "@a11y-pulse/skip-link-audit";
 import {
+	controlFromCandidate,
+	DEFAULT_DISCOVER_MAX,
+	type DisclosureCandidate,
+	defaultTimeLimit,
+	discoverDisclosures,
+	type ExploreControl,
+	exploreDisclosures,
+	type ReproductionStep,
+	selectDisclosures,
+} from "@a11y-pulse/state-explorer";
+import {
 	runSuspiciousNameAudit,
 	type SuspiciousNameOptions,
 } from "@a11y-pulse/suspicious-accessible-name-audit";
@@ -69,7 +81,12 @@ import {
 	StepTimeoutError,
 } from "./audit-failure";
 import { runAxeCore } from "./axe-core";
-import { type AuditOutput, emptyOutput, mergeOutputs } from "./to-axe/audit-output";
+import {
+	type AuditOutput,
+	emptyOutput,
+	inconclusiveOutput,
+	mergeOutputs,
+} from "./to-axe/audit-output";
 import {
 	CONTEXT_CHANGE_ON_FOCUS_AUDIT_ID,
 	contextChangeOnFocusToAxe,
@@ -98,6 +115,15 @@ import {
 	resizeTextToAxe,
 } from "./to-axe/resize-text";
 import { SKIP_LINK_AUDIT_ID, skipLinkToAxe } from "./to-axe/skip-link";
+import {
+	type DiscoveryEvidence,
+	type FailedOpenStateAudit,
+	STATE_EXPLORER_AUDIT_ID,
+	METADATA as STATE_EXPLORER_METADATA,
+	type StateFindings,
+	stateExplorerToAxe,
+	withStateFindings,
+} from "./to-axe/state-explorer";
 import {
 	SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID,
 	suspiciousAccessibleNameToAxe,
@@ -158,6 +184,33 @@ const AFTER_PASS_CHECK_MIN_MS = 1_500;
 // How long the page is given to describe itself for a report axe-core contributed nothing to.
 const ENVIRONMENT_TIMEOUT_MS = 5_000;
 
+// Allow an active scan to finish before closing the disclosure. A large axe-core scan can take
+// 20 seconds. The grace period also covers read-only audits and restoration.
+const EXPLORATION_GRACE_MS = 30_000;
+
+/** How the runner finds and chooses the page's collapsed disclosures to explore. */
+export type StateExplorerDiscoverOptions = {
+	/** Groups to explore, `DEFAULT_DISCOVER_MAX` when left out. */
+	max?: number;
+	/** Replaces the default risky-name pattern for discovered controls. */
+	riskyNamePattern?: string;
+	/** Group signatures never to explore, passed to `selectDisclosures`. */
+	skip?: readonly string[];
+	/** Group signatures always explored, at most `max`, passed to `selectDisclosures`. */
+	keep?: readonly string[];
+	/** Group signature to last run's representative name, passed to `discoverDisclosures`. */
+	previousRepresentatives?: Readonly<Record<string, string>>;
+};
+
+/**
+ * The collapsed disclosure to open, by a selector that matches exactly one element, the page's own
+ * disclosures to find and choose, or both, and how long exploring may take in milliseconds.
+ */
+export type StateExplorerOptions = (
+	| { allow: string; discover?: StateExplorerDiscoverOptions }
+	| { allow?: undefined; discover: StateExplorerDiscoverOptions }
+) & { timeLimit?: number };
+
 export type AuditRunnerOptions = {
 	axe?: AxeRunOptions;
 	filenameAltText?: FilenameAltTextOptions;
@@ -176,6 +229,15 @@ export type AuditRunnerOptions = {
 	movingContent?: MovingContentOptions;
 	resizeText?: ResizeTextOptions;
 	disclosureOperability?: DisclosureOperabilityOptions;
+	/**
+	 * Open the one collapsed disclosure the `allow` selector matches, then, with `discover`, one
+	 * control from each group `selectDisclosures` chooses. Run axe-core and the audits that only read
+	 * the page while each is open, and report what each revealed beside what was found at load, each
+	 * new node with the step that reproduces it. Without it nothing is opened. `timeLimit` defaults
+	 * to `defaultTimeLimit` from `@a11y-pulse/state-explorer` for the number of controls, and never
+	 * runs past the run's own.
+	 */
+	stateExplorer?: StateExplorerOptions;
 	/**
 	 * Ids of audits to leave out, from `AUDIT_IDS`. A skipped audit is not run where it has a step
 	 * of its own, and is never reported. An id that is not in `AUDIT_IDS` is rejected.
@@ -260,6 +322,7 @@ const DISCLOSURE_OPERABILITY: AuditLabel = {
 	id: DISCLOSURE_OPERABILITY_AUDIT_ID,
 	name: "Disclosure operability",
 };
+const STATE_EXPLORER: AuditLabel = { id: STATE_EXPLORER_AUDIT_ID, name: "State explorer" };
 
 /**
  * Every id the runner reports under, in the order the audits run. axe-core's own rules are
@@ -286,6 +349,7 @@ export const AUDIT_IDS: readonly string[] = [
 	RESIZE_TEXT,
 	REFLOW,
 	DISCLOSURE_OPERABILITY,
+	STATE_EXPLORER,
 ].map((label) => label.id);
 
 /**
@@ -690,6 +754,55 @@ async function restoreOriginalPage(
 
 const NO_OUTPUT: AuditOutput[] = [];
 
+/**
+ * An audit that only reads the page, so it can run again while the explored control is open.
+ * `opened` is set for that second run.
+ */
+type ReadingAudit = {
+	label: AuditLabel;
+	progress: string;
+	run: (opened: boolean) => Promise<AuditOutput>;
+};
+
+/** What a reading audit reported, and its output when it completed at load. */
+type Reading = { audit: ReadingAudit; outputs: AuditOutput[]; loaded?: AuditOutput };
+
+/** What the explorer found while the control was open, by axe-core and by each reading audit. */
+type OpenStateScan = {
+	axe: AxeResults;
+	audits: ReadonlyMap<string, AuditOutput>;
+	/** The reading audits that threw while the control was open, so are missing from `audits`. */
+	failed: FailedOpenStateAudit[];
+};
+
+/**
+ * Why the disclosure audit left the page unfit to explore, if it did: a trigger it could not put
+ * back would be open while the explorer scans, and what it shows would be taken for what the
+ * explored control revealed. A page it navigated away from has been loaded afresh since.
+ */
+function disclosuresLeftChanged(result: DisclosureOperabilityResult): string | undefined {
+	if (result.stopped === "navigated") {
+		return undefined;
+	}
+
+	const leftChanged = [...result.failed, ...result.needsReview, ...result.passed]
+		.filter((trigger) => !trigger.restored)
+		.map((trigger) => trigger.selector);
+
+	return leftChanged.length === 0
+		? undefined
+		: `disclosure-operability could not put back ${leftChanged.join(", ")}, so the page was left changed and what opening the control revealed could not be told apart from that`;
+}
+
+/** The selectors in an `exclude` option, which may be one or a list. */
+function toList(exclude: string | readonly string[] | undefined): readonly string[] {
+	if (exclude === undefined) {
+		return [];
+	}
+
+	return typeof exclude === "string" ? [exclude] : exclude;
+}
+
 type Environment = Omit<AxeResults, "passes" | "violations" | "incomplete" | "inapplicable">;
 
 function environmentScript(): Environment["testEnvironment"] {
@@ -723,6 +836,12 @@ function fallbackEnvironment(
 	};
 }
 
+/**
+ * For a step that must not be abandoned the moment the run's time limit passes, because it would
+ * leave the page changed: how much longer it is waited for, and what to do when it outlives that.
+ */
+type StepOverrun = { graceMs: number; onAbandoned: () => void };
+
 type StepRunner = {
 	/**
 	 * Run one step, converting a throw or a timeout into an `incomplete` entry for each audit it
@@ -733,6 +852,7 @@ type StepRunner = {
 		labels: readonly AuditLabel[],
 		progress: string,
 		step: () => Promise<AuditOutput | AuditOutput[]>,
+		overrun?: StepOverrun,
 	): Promise<AuditOutput[]>;
 	/**
 	 * Do something in the page that is not an audit, within what is left of the run and of `capMs`.
@@ -825,7 +945,7 @@ function createStepRunner(
 				throw error;
 			}
 		},
-		async run(labels, progress, step) {
+		async run(labels, progress, step, overrun) {
 			if (skipReason === undefined && isClosed()) {
 				throw new BrowserClosedError();
 			}
@@ -846,8 +966,11 @@ function createStepRunner(
 
 			let outputs: AuditOutput[];
 
+			const limit =
+				remaining === undefined || overrun === undefined ? remaining : remaining + overrun.graceMs;
+
 			try {
-				outputs = [await raceAgainst(step(), remaining)].flat();
+				outputs = [await raceAgainst(step(), limit)].flat();
 			} catch (error) {
 				if (isClosed(error)) {
 					throw new BrowserClosedError();
@@ -855,6 +978,17 @@ function createStepRunner(
 
 				if (error instanceof StepTimeoutError) {
 					skipReason = outOfTime;
+
+					if (overrun) {
+						overrun.onAbandoned();
+
+						return labels.map((label) =>
+							failed(
+								label,
+								`the run reached its ${maxDuration}ms time limit and it was still running ${overrun.graceMs}ms later`,
+							),
+						);
+					}
 
 					return labels.map((label) =>
 						failed(label, `the run reached its ${maxDuration}ms time limit while it was running`),
@@ -895,6 +1029,17 @@ export async function runAllAudits(
 		throw new TypeError(
 			`Cannot skip unknown audit${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}. Expected any of: ${AUDIT_IDS.join(", ")}.`,
 		);
+	}
+
+	const discover = options.stateExplorer?.discover;
+
+	// A bad selection costs nothing: it throws here, as `selectDisclosures` would later.
+	if (discover && !skipped.has(STATE_EXPLORER_AUDIT_ID)) {
+		selectDisclosures([], {
+			max: discover.max ?? DEFAULT_DISCOVER_MAX,
+			keep: discover.keep,
+			skip: discover.skip,
+		});
 	}
 
 	const wanted: Wanted = (label) => !skipped.has(label.id);
@@ -946,25 +1091,45 @@ export async function runAllAudits(
 		return emptyOutput();
 	});
 
-	const filenameAltText = await runAudit(FILENAME_ALT_TEXT, "Checking image alt text", async () =>
-		filenameAltTextToAxe(await runFilenameAltTextAudit(browser, options.filenameAltText)),
-	);
+	const readingAudits: readonly ReadingAudit[] = [
+		{
+			label: FILENAME_ALT_TEXT,
+			progress: "Checking image alt text",
+			// Screenshots scroll the page, which could close what the explorer opened.
+			run: async (opened) =>
+				filenameAltTextToAxe(
+					await runFilenameAltTextAudit(
+						browser,
+						opened ? { ...options.filenameAltText, screenshotLimit: 0 } : options.filenameAltText,
+					),
+				),
+		},
+		{
+			label: ORPHANED_TAB_ROLES,
+			progress: "Checking tabs and tab panels",
+			run: async () =>
+				orphanedTabRolesToAxe(await runOrphanedTabRolesAudit(browser, options.orphanedTabRoles)),
+		},
+		{
+			label: SUSPICIOUS_NAME,
+			progress: "Checking accessible names",
+			run: async () =>
+				suspiciousAccessibleNameToAxe(
+					await runSuspiciousNameAudit(browser, options.suspiciousAccessibleName),
+				),
+		},
+	];
+	const readings: Reading[] = [];
 
-	const orphanedTabRoles = await runAudit(
-		ORPHANED_TAB_ROLES,
-		"Checking tabs and tab panels",
-		async () =>
-			orphanedTabRolesToAxe(await runOrphanedTabRolesAudit(browser, options.orphanedTabRoles)),
-	);
+	for (const audit of readingAudits) {
+		const reading: Reading = { audit, outputs: NO_OUTPUT };
+		reading.outputs = await runAudit(audit.label, audit.progress, async () => {
+			reading.loaded = await audit.run(false);
 
-	const suspiciousAccessibleName = await runAudit(
-		SUSPICIOUS_NAME,
-		"Checking accessible names",
-		async () =>
-			suspiciousAccessibleNameToAxe(
-				await runSuspiciousNameAudit(browser, options.suspiciousAccessibleName),
-			),
-	);
+			return reading.loaded;
+		});
+		readings.push(reading);
+	}
 
 	// Watched before anything presses a key or moves focus: content that pauses on focus, or that
 	// an audit has scrolled or resized, would no longer be moving the way a visitor finds it. The
@@ -1050,6 +1215,11 @@ export async function runAllAudits(
 			? NO_OUTPUT
 			: await steps.run([KEYBOARD_TRAP], "Trying keyboard exits from a focus cycle", verify);
 
+	// Reserve the selected trigger for the explorer's request and popup guards.
+	const explore = wanted(STATE_EXPLORER) ? options.stateExplorer : undefined;
+	const reserved = explore?.allow;
+	let pageLeftChanged: string | undefined;
+
 	// Last, because it presses Enter and Space on the page's own controls: every other audit has
 	// already seen the page before anything was opened.
 	await onOriginalPage();
@@ -1057,11 +1227,27 @@ export async function runAllAudits(
 		DISCLOSURE_OPERABILITY,
 		"Operating disclosures from the keyboard",
 		async () => {
+			pageLeftChanged =
+				"disclosure-operability did not finish, so it may have left a disclosure open";
 			await browser.evaluate(blurAndScrollToTopScript);
-
-			return disclosureOperabilityToAxe(
-				await runDisclosureOperabilityAudit(browser, options.disclosureOperability),
+			const result = await runDisclosureOperabilityAudit(
+				browser,
+				reserved === undefined
+					? options.disclosureOperability
+					: {
+							...options.disclosureOperability,
+							exclude: [...toList(options.disclosureOperability?.exclude), reserved],
+						},
 			);
+			pageLeftChanged = disclosuresLeftChanged(result);
+
+			if (result.requestBlocking === "unavailable" && result.summary.checked > 0) {
+				onWarning(
+					"disclosure-operability operated the page's disclosures without request blocking, because the browser adaptor could not block requests on this page. Requests those controls sent were not stopped.",
+				);
+			}
+
+			return disclosureOperabilityToAxe(result);
 		},
 	);
 
@@ -1069,12 +1255,157 @@ export async function runAllAudits(
 	// handed over.
 	await onOriginalPage();
 
+	// Explore last because restoration can fail and leave a disclosure open.
+	let openStates: { results: OpenStateScan; step: ReproductionStep }[] = [];
+	let exploring = explore?.allow ?? "the disclosures being explored";
+	let abandoned = false;
+	const overrun: StepOverrun = {
+		graceMs: EXPLORATION_GRACE_MS,
+		onAbandoned: () => {
+			abandoned = true;
+			onWarning(
+				`Exploring ${exploring} was still running ${EXPLORATION_GRACE_MS}ms after the run's time limit, so the runner stopped waiting for it. The page may have been left with it open and its requests blocked.`,
+			);
+		},
+	};
+	const stateExplorer =
+		explore === undefined
+			? NO_OUTPUT
+			: await steps.run(
+					[STATE_EXPLORER],
+					explore.discover ? "Opening disclosures to explore" : "Opening the disclosure to explore",
+					async () => {
+						if (axeResults === undefined) {
+							return inconclusiveOutput(
+								STATE_EXPLORER_METADATA,
+								"axe-core did not complete at page load, so nothing could be compared against it",
+							);
+						}
+
+						if (pageLeftChanged !== undefined) {
+							return inconclusiveOutput(STATE_EXPLORER_METADATA, pageLeftChanged);
+						}
+
+						const named: ExploreControl[] = explore.allow ? [{ selector: explore.allow }] : [];
+						let selected: DisclosureCandidate[] = [];
+						let discovery: DiscoveryEvidence | null = null;
+
+						if (explore.discover) {
+							const { max, riskyNamePattern, skip, keep, previousRepresentatives } =
+								explore.discover;
+							const found = await discoverDisclosures(browser, {
+								exclude: [
+									...toList(options.disclosureOperability?.exclude),
+									...named.map(({ selector }) => selector),
+								],
+								riskyNamePattern,
+								previousRepresentatives,
+							});
+							selected = selectDisclosures(found.candidates, {
+								max: max ?? DEFAULT_DISCOVER_MAX,
+								skip,
+								keep,
+							});
+							discovery = {
+								found: found.found,
+								eligible: found.eligible,
+								candidates: found.candidates.length,
+								selected: selected.length,
+								skipped: found.skippedCounts,
+								skippedList: found.skipped,
+							};
+						}
+
+						const controls = [...named, ...selected.map(controlFromCandidate)];
+						const candidates = new Map(
+							selected.map((candidate) => [candidate.groupSignature, candidate]),
+						);
+
+						if (controls.length === 1) {
+							exploring = controls[0]!.selector;
+						}
+
+						const requested = explore.timeLimit ?? defaultTimeLimit(controls.length);
+						const remaining = steps.remainingMs();
+						const explored = await exploreDisclosures(browser, {
+							controls,
+							scan: async (): Promise<OpenStateScan> => {
+								const axe = await runAxeCore(browser, options.axe);
+								const audits = new Map<string, AuditOutput>();
+								const failed: FailedOpenStateAudit[] = [];
+
+								for (const { audit } of readings.filter(({ loaded }) => loaded)) {
+									try {
+										audits.set(audit.label.id, await audit.run(true));
+									} catch (error) {
+										if (isClosed(error)) {
+											throw error;
+										}
+
+										failed.push({ id: audit.label.id, message: errorMessage(error) });
+									}
+								}
+
+								return { axe, audits, failed };
+							},
+							timeLimit: remaining === undefined ? requested : Math.min(requested, remaining),
+						});
+
+						if (abandoned) {
+							return emptyOutput();
+						}
+
+						for (const { control, result } of explored.controls) {
+							const { restoration, scan, step } = result;
+
+							for (const { id, message } of scan?.failed ?? []) {
+								onWarning(`${id} failed while ${control.selector} was open: ${message}`);
+							}
+
+							if (!restoration.restored) {
+								onWarning(
+									`After closing ${control.selector}, these values still differed: ${restoration.mismatches.join(", ")}. The report includes findings from a partial run.`,
+								);
+							}
+
+							if (scan && step) {
+								openStates.push({ results: scan, step });
+							}
+						}
+
+						return stateExplorerToAxe(explored, discovery, candidates);
+					},
+					overrun,
+				);
+
+	if (abandoned) {
+		openStates = [];
+	}
+
+	if (explore !== undefined) {
+		await onOriginalPage();
+	}
+
+	// Each open state is folded in turn, so a finding is credited to the first control that revealed it.
+	const withOpenStates = (
+		load: AuditOutput,
+		found: (scan: OpenStateScan) => StateFindings | undefined,
+	): AuditOutput =>
+		openStates.reduce((merged, { results, step }) => {
+			const state = found(results);
+
+			return state ? withStateFindings(merged, state, step) : merged;
+		}, load);
 	const merged = mergeOutputs([
-		axeResults ?? emptyOutput(),
+		withOpenStates(axeResults ?? emptyOutput(), (scan) => scan.axe),
 		...axeOutput,
-		...filenameAltText,
-		...orphanedTabRoles,
-		...suspiciousAccessibleName,
+		...readings.flatMap(({ audit, outputs, loaded }) =>
+			outputs.map((output) =>
+				output === loaded
+					? withOpenStates(output, (scan) => scan.audits.get(audit.label.id))
+					: output,
+			),
+		),
 		...movingContent,
 		...accessibleAuthentication,
 		...tabAudits,
@@ -1084,6 +1415,7 @@ export async function runAllAudits(
 		...resizeText,
 		...reflow,
 		...disclosureOperability,
+		...stateExplorer,
 	]);
 
 	// One consumer's mapping can report under an id that was skipped beside one that was not.

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Focus and scroll</title><script src="toggle.js"></script></head><body>
+<input id="search" aria-label="Search">
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div style="height: 1500px"></div>
+<div id="ship" hidden><input name="postcode"></div>
+<div style="height: 1500px"></div>
+<script>
+	onShippingClick(() => {
+		setShipping(!shippingOpen());
+
+		if (shippingOpen()) {
+			document.querySelector("#ship input").focus();
+		}
+	});
+</script>
+</body></html>

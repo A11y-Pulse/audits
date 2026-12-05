@@ -1,5 +1,7 @@
 import { styleText } from "node:util";
 import type { AxeResults, ImpactValue, NodeResult, Result } from "axe-core";
+import { flatTarget } from "./to-axe/audit-output";
+import type { ReproducibleNode } from "./to-axe/state-explorer";
 
 type Style = Parameters<typeof styleText>[0];
 
@@ -12,7 +14,9 @@ const MAX_HTML_LENGTH = 100;
 
 const MAX_SUMMARY_LENGTH = 300;
 
-const NODE_LABEL_WIDTH = "selector".length;
+const NODE_LABEL_WIDTH = "reproduce".length;
+
+const STEP_SEPARATOR = " → ";
 
 const IMPACT_STYLES: Record<NonNullable<ImpactValue>, Style> = {
 	critical: ["bold", "red"],
@@ -36,8 +40,7 @@ function escapeControls(text: string): string {
 }
 
 function formatTarget(node: NodeResult): string {
-	// Selectors inside iframes and shadow roots are nested arrays, outermost first.
-	return escapeControls(node.target.flat().join(" ▸ "));
+	return escapeControls(flatTarget(node));
 }
 
 function truncate(text: string, length: number): string {
@@ -65,6 +68,13 @@ function summaryLine(node: NodeResult): string {
 		first.endsWith(":") && second !== undefined ? `${first} ${second}` : first,
 		MAX_SUMMARY_LENGTH,
 	);
+}
+
+/** The steps that reach the state a node was found in, or "" for a node found as the page loaded. */
+function reproduceLine(node: NodeResult): string {
+	const steps = (node as Partial<ReproducibleNode>).reproduce ?? [];
+
+	return truncate(steps.map((step) => step.text).join(STEP_SEPARATOR), MAX_SUMMARY_LENGTH);
 }
 
 function pluralise(count: number, singular: string): string {
@@ -98,7 +108,12 @@ export function formatSimple(results: AxeResults, color: boolean): string {
 			...result.nodes.slice(0, targetsShown).flatMap((node) => {
 				const html = truncate(node.html, MAX_HTML_LENGTH);
 				const summary = summaryLine(node);
+				const reproduce = reproduceLine(node);
 				const nodeLines = [`  › ${label("selector")}  ${paint("cyan", formatTarget(node))}`];
+
+				if (reproduce) {
+					nodeLines.push(`    ${label("reproduce")}  ${reproduce}`);
+				}
 
 				if (html) {
 					nodeLines.push(`    ${label("html")}  ${html}`);

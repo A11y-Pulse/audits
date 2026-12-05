@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Shipping</title><script src="toggle.js"></script></head><body>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><input name="postcode"></div>
+<script>
+	onShippingClick(() => setShipping(!shippingOpen()));
+</script>
+</body></html>

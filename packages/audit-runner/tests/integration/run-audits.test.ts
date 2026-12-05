@@ -3,6 +3,7 @@ import {
 	type FixtureServer,
 	startFixtureServer,
 	WEBKIT_PARTIAL_TAB_LOOP,
+	withoutRequestBlocking,
 } from "@a11y-pulse/integration-harness";
 import type { Result } from "axe-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -540,6 +541,7 @@ describeEachEngine<AuditAdaptors>(
 			const result = await runAllAudits(page.adaptor, {
 				maxDuration: 3000,
 				url: `${hostile.url}/blocked.html`,
+				stateExplorer: { allow: "#anything" },
 			});
 			const took = Date.now() - startedAt;
 
@@ -602,6 +604,43 @@ describeEachEngine<AuditAdaptors>(
 			expect(find(result.passes, REFLOW_AUDIT_ID)).toBeUndefined();
 
 			await page.close();
+		});
+	},
+);
+
+const DISCLOSURES_ONLY = {
+	skip: AUDIT_IDS.filter((id) => id !== DISCLOSURE_OPERABILITY_AUDIT_ID),
+};
+
+const UNBLOCKED_WARNING =
+	/^disclosure-operability operated the page's disclosures without request blocking/;
+
+describeEachEngine<AuditAdaptors>(
+	"runAllAudits request blocking (integration)",
+	{ adaptor: adaptors },
+	(engine) => {
+		it("warns when disclosure-operability could not block requests, and not otherwise", async () => {
+			const page = await engine.newPage();
+
+			try {
+				for (const blocking of [true, false]) {
+					const warnings: string[] = [];
+
+					await page.goto(`${server.url}/state-explorer/posts-on-open.html`);
+					await runAllAudits(
+						blocking
+							? page.adaptor
+							: { ...page.adaptor, browser: withoutRequestBlocking(page.adaptor.browser) },
+						{ ...DISCLOSURES_ONLY, onWarning: (message) => warnings.push(message) },
+					);
+
+					expect(warnings.filter((message) => UNBLOCKED_WARNING.test(message))).toHaveLength(
+						blocking ? 0 : 1,
+					);
+				}
+			} finally {
+				await page.close();
+			}
 		});
 	},
 );

@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Beacon</title></head><body>
+<button id="go" type="button">Track</button>
+<script>
+	document.getElementById("go").addEventListener("click", () => {
+		navigator.sendBeacon("/beacon", "opened");
+	});
+</script>
+</body></html>

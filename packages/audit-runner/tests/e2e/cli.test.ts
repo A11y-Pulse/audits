@@ -8,10 +8,17 @@ import { promisify } from "node:util";
 import {
 	describeEachEngine,
 	type EngineName,
+	type FixtureServer,
+	startFixtureServer,
 	WEBKIT_PARTIAL_TAB_LOOP,
 } from "@a11y-pulse/integration-harness";
+import { stableHash } from "@a11y-pulse/state-explorer";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { AuditRunnerResult } from "../../src/run-audits";
+import { FILENAME_ALT_TEXT_AUDIT_ID } from "../../src/to-axe/filename-alt-text";
+import { ORPHANED_TAB_ROLES_AUDIT_ID } from "../../src/to-axe/orphaned-tab-roles";
+import { type ReproducibleNode, STATE_EXPLORER_AUDIT_ID } from "../../src/to-axe/state-explorer";
+import { SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID } from "../../src/to-axe/suspicious-accessible-name";
 import { type HostileServer, startHostileServer } from "../helpers/hostile-server";
 
 // The built CLI, exactly as `npx @a11y-pulse/audit-runner` runs it. `npm run build` puts it there.
@@ -67,17 +74,20 @@ function start(args: readonly string[]): Running {
 }
 
 let server: HostileServer;
+let pages: FixtureServer;
 let outputDir: string;
 
 beforeAll(async () => {
 	expect(existsSync(CLI), `${CLI} is missing. Run \`npm run build\` first.`).toBe(true);
 
 	server = await startHostileServer();
+	pages = await startFixtureServer(new URL("pages", import.meta.url));
 	outputDir = await mkdtemp(join(tmpdir(), "a11y-pulse-cli-"));
 });
 
 afterAll(async () => {
 	await server.close();
+	await pages.close();
 	await rm(outputDir, { recursive: true, force: true });
 });
 
@@ -370,6 +380,233 @@ describeEachEngine<null>(
 		});
 	},
 );
+
+const TRACKING_PATH = "/__tripwire/track-open";
+
+const READING_AUDIT_IDS = [
+	FILENAME_ALT_TEXT_AUDIT_ID,
+	SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID,
+	ORPHANED_TAB_ROLES_AUDIT_ID,
+];
+
+function allPosts(): number {
+	return pages.requests.filter((request) => request.method === "POST").length;
+}
+
+function trackingPosts(): number {
+	return pages.requests.filter(
+		(request) => request.method === "POST" && request.path === TRACKING_PATH,
+	).length;
+}
+
+/** Clicks the page's Shipping trigger directly, with nothing blocking what it sends. */
+type ClickTrigger = () => Promise<void>;
+
+function clickShipping(): void {
+	document.getElementById("ship-toggle")!.click();
+}
+
+describeEachEngine<ClickTrigger>(
+	"a11y-pulse-runner CLI --explore (e2e)",
+	{
+		adaptor: {
+			puppeteer: (page) => async () => page.evaluate(clickShipping),
+			playwright: (page) => async () => page.evaluate(clickShipping),
+		},
+	},
+	(engine) => {
+		const run = (path: string, ...args: string[]): Promise<Exit> =>
+			start([`${pages.url}/interaction/${path}`, ...args, ...ENGINE_FLAGS[engine.name]]).exit;
+
+		it("reports what opening the disclosure revealed, with the step that reproduces it", async () => {
+			const { code, stdout } = await run(
+				"shipping.html",
+				"--explore",
+				"#ship-toggle",
+				"--skip",
+				"moving-content",
+			);
+
+			expect(code).toBe(0);
+
+			const report = JSON.parse(stdout) as AuditRunnerResult;
+			const postcode = report.violations
+				.filter((audit) => audit.id === "label")
+				.flatMap((audit) => audit.nodes)
+				.find((node) => node.target.join() === "#postcode") as ReproducibleNode | undefined;
+
+			expect(postcode?.reproduce?.[0]?.text).toBe("Open Shipping.");
+		});
+
+		it("reports what the reading audits found only with the disclosure open", async () => {
+			const { code, stdout } = await run(
+				"shipping-details.html",
+				"--explore",
+				"#ship-toggle",
+				"--skip",
+				"moving-content",
+			);
+
+			expect(code).toBe(0);
+
+			const report = JSON.parse(stdout) as AuditRunnerResult;
+			const reproduced = [...report.violations, ...report.incomplete]
+				.filter((audit) => READING_AUDIT_IDS.includes(audit.id))
+				.flatMap((audit) =>
+					audit.nodes.map((node) => [
+						audit.id,
+						node.target.join(),
+						(node as Partial<ReproducibleNode>).reproduce?.[0]?.text,
+					]),
+				);
+
+			expect(reproduced).toEqual(
+				expect.arrayContaining([
+					[FILENAME_ALT_TEXT_AUDIT_ID, "#basket-photo", undefined],
+					[FILENAME_ALT_TEXT_AUDIT_ID, "#parcel-photo", "Open Shipping."],
+					[SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID, "#apply_coupon_btn", undefined],
+					[SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID, "#calc_shipping_btn", "Open Shipping."],
+					[ORPHANED_TAB_ROLES_AUDIT_ID, "#offers", undefined],
+					[ORPHANED_TAB_ROLES_AUDIT_ID, "#rates", "Open Shipping."],
+				]),
+			);
+			expect(reproduced).toHaveLength(READING_AUDIT_IDS.length * 2);
+		});
+
+		it("prints the reproduce step with --format simple", async () => {
+			const { code, stdout } = await run(
+				"shipping.html",
+				"--explore",
+				"#ship-toggle",
+				"--skip",
+				"moving-content",
+				"--format",
+				"simple",
+			);
+
+			expect(code).toBe(0);
+			expect(stdout).toMatch(/reproduce\s+Open Shipping\./);
+		});
+
+		it("sends nothing the disclosure would have sent, and still reports what it reveals", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await page.goto(`${pages.url}/interaction/posts-on-open.html`);
+				pages.requests.length = 0;
+				await page.adaptor();
+				await expect.poll(trackingPosts).toBe(1);
+			} finally {
+				await page.close();
+			}
+
+			pages.requests.length = 0;
+			const { code, stdout } = await run(
+				"posts-on-open.html",
+				"--explore",
+				"#ship-toggle",
+				"--skip",
+				"moving-content",
+				"--format",
+				"simple",
+			);
+
+			expect(code).toBe(0);
+			expect(allPosts()).toBe(0);
+			expect(stdout).toMatch(/reproduce\s+Open Shipping\./);
+			expect(stdout).not.toMatch(new RegExp(`^${STATE_EXPLORER_AUDIT_ID}\\b`, "m"));
+		});
+	},
+);
+
+const FAQ_NAMES = ["Question 1", "Question 2", "Question 3", "Question 4", "Question 5"];
+
+describeEachEngine<null>(
+	"a11y-pulse-runner CLI --explore-auto (e2e)",
+	{ adaptor: { puppeteer: () => null, playwright: () => null } },
+	(engine) => {
+		const run = (path: string, ...args: string[]): Promise<Exit> =>
+			start([`${pages.url}/interaction/${path}`, ...args, ...ENGINE_FLAGS[engine.name]]).exit;
+
+		it("explores one control from each group the page has", async () => {
+			const { code, stdout } = await run(
+				"faq.html",
+				"--explore-auto",
+				"2",
+				"--skip",
+				"moving-content",
+				"--format",
+				"json",
+			);
+
+			expect(code).toBe(0);
+
+			const report = JSON.parse(stdout) as AuditRunnerResult;
+			const explored = [...report.passes, ...report.incomplete]
+				.filter((audit) => audit.id === STATE_EXPLORER_AUDIT_ID)
+				.flatMap((audit) => audit.nodes);
+
+			expect(explored.map((node) => node.any[0]?.data.coverage.outcome)).toEqual([
+				"explored",
+				"explored",
+			]);
+		});
+
+		it("prints the step that opens the FAQ's representative", async () => {
+			const { code, stdout } = await run(
+				"faq.html",
+				"--explore-auto",
+				"2",
+				"--skip",
+				"moving-content",
+				"--format",
+				"simple",
+			);
+			const representative = FAQ_NAMES.reduce((best, name) =>
+				stableHash(name) < stableHash(best) ? name : best,
+			);
+
+			expect(code).toBe(0);
+			expect(stdout).toMatch(new RegExp(`reproduce\\s+Open ${representative}\\.`));
+		});
+	},
+);
+
+it("exits 1 when --explore-auto is not a positive whole number", async () => {
+	const { code, stdout, stderr } = await start(["https://example.com", "--explore-auto", "0"]).exit;
+
+	expect(code).toBe(1);
+	expect(stdout).toBe("");
+	expect(stderr).toContain("--explore-auto needs a whole number of controls, 1 or more.");
+});
+
+it("exits 1 when --explore is given with axe-core skipped", async () => {
+	const { code, stdout, stderr } = await start([
+		"https://example.com",
+		"--explore",
+		"#ship-toggle",
+		"--skip",
+		"axe-core",
+	]).exit;
+
+	expect(code).toBe(1);
+	expect(stdout).toBe("");
+	expect(stderr).toContain("--explore needs axe-core. Remove it from --skip.");
+});
+
+it("exits 1 when --explore is given with state-explorer skipped", async () => {
+	const { code, stdout, stderr } = await start([
+		"https://example.com",
+		"--explore",
+		"#ship-toggle",
+		"--skip",
+		"state-explorer",
+	]).exit;
+
+	expect(code).toBe(1);
+	expect(stdout).toBe("");
+	expect(stderr).toContain("--explore cannot be combined with skipping state-explorer.");
+});
 
 it("exits 1 with the usage on bad arguments, and 0 for --help", async () => {
 	const bad = await start(["--nope"]).exit;

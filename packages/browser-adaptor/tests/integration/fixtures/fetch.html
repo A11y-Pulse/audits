@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Fetch</title></head><body>
+<button id="go" type="button">Add to cart</button>
+<script>
+	document.getElementById("go").addEventListener("click", () => {
+		fetch("/cart", { method: "POST", body: "item=1" }).catch(() => {});
+	});
+</script>
+</body></html>

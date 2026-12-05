@@ -1,3 +1,6 @@
+import { AXE_CORE_AUDIT_ID } from "./audit-failure";
+import { STATE_EXPLORER_AUDIT_ID } from "./to-axe/state-explorer";
+
 export const USAGE = `Usage: npx @a11y-pulse/audit-runner <url> [options]
 
 Runs every A11y Pulse accessibility audit against <url> and writes the
@@ -22,6 +25,18 @@ Options:
   --skip <ids>         Comma-separated ids of audits to leave out, such as
                        moving-content,disclosure-operability. May be given
                        more than once. --list-audits prints the ids
+  --explore <selector> Open the one collapsed disclosure <selector> matches,
+                       such as '#shipping-toggle', run axe-core while it is
+                       open and report what it revealed, with the step that
+                       reproduces it. Requests that could change anything are
+                       blocked while it is open. Needs axe-core
+  --explore-auto <n>   Find the page's collapsed disclosures, choose up to <n>
+                       groups of similar controls the same way on every run,
+                       open one of each and report what each revealed, as
+                       --explore does. Controls whose names suggest an
+                       action, such as delete, send or pay, and ones that
+                       submit, leave the page or open a dialog, are never
+                       opened. Needs axe-core
   --list-audits        Print the id of every audit and exit
   -h, --help           Show this message
 
@@ -63,6 +78,10 @@ export type ParsedArgs =
 			ignoreHttpErrors?: true;
 			/** Ids of audits to leave out, when any were given. */
 			skip?: string[];
+			/** Selector of the one disclosure to open and scan, when given. */
+			explore?: string;
+			/** How many groups of the page's own disclosures to find and explore, when given. */
+			exploreAuto?: number;
 	  }
 	| { kind: "help" }
 	| { kind: "list-audits" }
@@ -79,6 +98,8 @@ const VALUE_FLAGS = new Set([
 	"--timeout",
 	"--max-duration",
 	"--skip",
+	"--explore",
+	"--explore-auto",
 	...OUTPUT_FLAGS,
 ]);
 
@@ -113,6 +134,8 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 	let maxDuration: number | undefined;
 	let ignoreHttpErrors: true | undefined;
 	const skip: string[] = [];
+	let explore: string | undefined;
+	let exploreAuto: number | undefined;
 
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i]!;
@@ -147,6 +170,25 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 
 		if (OUTPUT_FLAGS.has(flag)) {
 			output = value;
+		} else if (flag === "--explore") {
+			if (explore !== undefined) {
+				return { kind: "error", message: "Only one --explore selector may be given." };
+			}
+
+			explore = value;
+		} else if (flag === "--explore-auto") {
+			if (exploreAuto !== undefined) {
+				return { kind: "error", message: `Only one ${flag} may be given.` };
+			}
+
+			exploreAuto = WHOLE_NUMBER.test(value) ? Number(value) : 0;
+
+			if (!Number.isSafeInteger(exploreAuto) || exploreAuto < 1) {
+				return {
+					kind: "error",
+					message: `${flag} needs a whole number of controls, 1 or more.`,
+				};
+			}
 		} else if (flag === "--skip") {
 			const ids = value
 				.split(",")
@@ -209,6 +251,22 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 		}
 	}
 
+	for (const [flag, given] of [
+		["--explore", explore !== undefined],
+		["--explore-auto", exploreAuto !== undefined],
+	] as const) {
+		if (given && skip.includes(AXE_CORE_AUDIT_ID)) {
+			return { kind: "error", message: `${flag} needs axe-core. Remove it from --skip.` };
+		}
+
+		if (given && skip.includes(STATE_EXPLORER_AUDIT_ID)) {
+			return {
+				kind: "error",
+				message: `${flag} cannot be combined with skipping state-explorer. Remove one of them.`,
+			};
+		}
+	}
+
 	if (browserGiven && engine !== "playwright") {
 		return { kind: "error", message: "--browser requires --engine playwright." };
 	}
@@ -246,5 +304,7 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 		...(maxDuration !== undefined && { maxDuration }),
 		...(ignoreHttpErrors && { ignoreHttpErrors }),
 		...(skip.length > 0 && { skip }),
+		...(explore !== undefined && { explore }),
+		...(exploreAuto !== undefined && { exploreAuto }),
 	};
 }

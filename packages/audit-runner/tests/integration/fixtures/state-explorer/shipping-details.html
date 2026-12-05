@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout</title></head><body>
+<main>
+<h1>Checkout</h1>
+<img id="basket-photo" src="IMG_2041.svg" alt="IMG_2041.svg" width="32" height="20">
+<button id="apply_coupon_btn" type="button" aria-label="apply_coupon_btn"></button>
+<div id="offers" role="tabpanel">Offers</div>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden></div>
+<template id="ship-content">
+<img id="parcel-photo" src="IMG_2041.svg" alt="IMG_2041.svg" width="32" height="20">
+<button id="calc_shipping_btn" type="button" aria-label="calc_shipping_btn"></button>
+<div id="rates" role="tabpanel">Rates</div>
+</template>
+</main>
+<script src="toggle-shipping.js"></script>
+<script src="mount-shipping.js"></script>
+</body></html>
