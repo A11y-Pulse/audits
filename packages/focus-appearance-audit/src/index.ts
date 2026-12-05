@@ -1,14 +1,14 @@
 export type { BrowserAdaptor, ElementRef, Rect } from "@a11y-pulse/browser-adaptor";
-export type { FocusAppearanceOptions } from "./audit";
+export type { FocusAppearanceOptions } from "./audit.js";
 export {
 	createFocusAppearanceAudit,
 	DEFAULT_SCREENSHOT_LIMIT,
 	hasLowContrastIndicator,
 	runFocusAppearanceAudit,
-} from "./audit";
-export type { StyleSnapshot } from "./detection";
-export { MIN_LIGHTNESS_CONTRAST, omitIdleStyleSnapshot } from "./detection";
-export { MIN_INDICATOR_CONTRAST } from "./indicator-contrast";
+} from "./audit.js";
+export type { StyleSnapshot } from "./detection.js";
+export { MIN_LIGHTNESS_CONTRAST, omitIdleStyleSnapshot } from "./detection.js";
+export { MIN_INDICATOR_CONTRAST } from "./indicator-contrast.js";
 export type {
 	ColorOnlyChange,
 	DetectionMethod,
@@ -19,4 +19,4 @@ export type {
 	IndicatorContrast,
 	IndicatorDetection,
 	NeedsReviewReason,
-} from "./result";
+} from "./result.js";

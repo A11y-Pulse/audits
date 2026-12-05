@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { withHelpers } from "./compose";
-import * as triggers from "./trigger-checks";
+import { withHelpers } from "./compose.js";
+import * as triggers from "./trigger-checks.js";
 
 // Use local names so the test runner preserves helper references in the serialized script.
 const { DEFAULT_RISKY_NAME_PATTERN, DISCLOSURE_TRIGGER_HELPERS, findDisclosureTriggers } = triggers;

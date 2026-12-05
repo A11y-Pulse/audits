@@ -8,7 +8,7 @@ import type {
 } from "@a11y-pulse/state-explorer";
 import type { AxeResults, NodeResult, Result } from "axe-core";
 import { describe, expect, it } from "vitest";
-import { AUDIT_INCONCLUSIVE_TAG, type AuditOutput, emptyOutput } from "./audit-output";
+import { AUDIT_INCONCLUSIVE_TAG, type AuditOutput, emptyOutput } from "./audit-output.js";
 import {
 	type DiscoveryEvidence,
 	type FailedOpenStateAudit,
@@ -17,7 +17,7 @@ import {
 	STATE_EXPLORER_EVIDENCE_CHECK_ID,
 	stateExplorerToAxe,
 	withStateFindings,
-} from "./state-explorer";
+} from "./state-explorer.js";
 
 const STEP: ReproductionStep = {
 	action: "open",

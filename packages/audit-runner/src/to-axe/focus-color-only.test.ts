@@ -4,7 +4,7 @@ import {
 	FOCUS_COLOR_ONLY_AUDIT_ID,
 	FOCUS_COLOR_ONLY_EVIDENCE_CHECK_ID,
 	focusColorOnlyToAxe,
-} from "./focus-color-only";
+} from "./focus-color-only.js";
 
 const SUMMARY: FocusAppearanceResult["summary"] = {
 	checked: 1,

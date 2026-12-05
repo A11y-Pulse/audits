@@ -11,8 +11,8 @@ import { inspectElements as inspectWithPlaywright } from "@a11y-pulse/unreachabl
 import { inspectElements as inspectWithPuppeteer } from "@a11y-pulse/unreachable-controls-audit/puppeteer";
 import type { Page as PlaywrightPage } from "playwright-core";
 import type { Page as PuppeteerPage } from "puppeteer";
-import type { Browser, Engine } from "./cli-args";
-import type { AuditAdaptors, ProgressCallback, WarningCallback } from "./run-audits";
+import type { Browser, Engine } from "./cli-args.js";
+import type { AuditAdaptors, ProgressCallback, WarningCallback } from "./run-audits.js";
 
 const DEFAULT_VIEWPORT = { width: 1280, height: 800 };
 

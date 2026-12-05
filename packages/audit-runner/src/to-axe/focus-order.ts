@@ -11,7 +11,7 @@ import {
 	evidenceCheck,
 	inconclusiveOutput,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const FOCUS_ORDER_AUDIT_ID = "focus-order";
 

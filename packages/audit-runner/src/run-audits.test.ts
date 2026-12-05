@@ -5,12 +5,17 @@ import type { ExplorationResult } from "@a11y-pulse/state-explorer";
 import type { SuspiciousNameResult } from "@a11y-pulse/suspicious-accessible-name-audit";
 import type { AxeResults, NodeResult, Result } from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUDIT_FAILED_TAG, AXE_CORE_AUDIT_ID } from "./audit-failure";
-import { AUDIT_IDS, type AuditAdaptors, type AuditRunnerResult, runAllAudits } from "./run-audits";
-import { FILENAME_ALT_TEXT_AUDIT_ID } from "./to-axe/filename-alt-text";
-import { ORPHANED_TAB_ROLES_AUDIT_ID } from "./to-axe/orphaned-tab-roles";
-import { STATE_EXPLORER_AUDIT_ID } from "./to-axe/state-explorer";
-import { SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID } from "./to-axe/suspicious-accessible-name";
+import { AUDIT_FAILED_TAG, AXE_CORE_AUDIT_ID } from "./audit-failure.js";
+import {
+	AUDIT_IDS,
+	type AuditAdaptors,
+	type AuditRunnerResult,
+	runAllAudits,
+} from "./run-audits.js";
+import { FILENAME_ALT_TEXT_AUDIT_ID } from "./to-axe/filename-alt-text.js";
+import { ORPHANED_TAB_ROLES_AUDIT_ID } from "./to-axe/orphaned-tab-roles.js";
+import { STATE_EXPLORER_AUDIT_ID } from "./to-axe/state-explorer.js";
+import { SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID } from "./to-axe/suspicious-accessible-name.js";
 
 const explore = vi.hoisted(() => vi.fn());
 const filenameAltText = vi.hoisted(() => vi.fn());

@@ -1,6 +1,6 @@
 import type { FocusAppearanceResult, FocusElementResult } from "@a11y-pulse/focus-appearance-audit";
 import { describe, expect, it } from "vitest";
-import { FOCUS_APPEARANCE_EVIDENCE_CHECK_ID, focusAppearanceToAxe } from "./focus-appearance";
+import { FOCUS_APPEARANCE_EVIDENCE_CHECK_ID, focusAppearanceToAxe } from "./focus-appearance.js";
 
 const SUMMARY: FocusAppearanceResult["summary"] = {
 	checked: 2,

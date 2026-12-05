@@ -1,5 +1,5 @@
 export type { BrowserAdaptor, ElementRef, Rect } from "@a11y-pulse/browser-adaptor";
-export type { MovingContentOptions } from "./audit";
+export type { MovingContentOptions } from "./audit.js";
 export {
 	DEFAULT_CONTROL_NAME_PATTERN,
 	DEFAULT_LARGE_REGION_AREA,
@@ -10,11 +10,11 @@ export {
 	DEFAULT_SCREENSHOT_LIMIT,
 	DURATION_LIMIT_MS,
 	runMovingContentAudit,
-} from "./audit";
-export type { DetectedBy, MotionKind, MovingContentFinding } from "./classify";
+} from "./audit.js";
+export type { DetectedBy, MotionKind, MovingContentFinding } from "./classify.js";
 export type {
 	MovingContentAnimation,
 	MovingContentPauseControl,
 	MovingContentRegion,
 	MovingContentResult,
-} from "./result";
+} from "./result.js";

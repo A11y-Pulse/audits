@@ -13,7 +13,7 @@ import {
 	inconclusiveOutput,
 	mergeOutputs,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const KEYBOARD_REACHABILITY_AUDIT_ID = "keyboard-reachability";
 

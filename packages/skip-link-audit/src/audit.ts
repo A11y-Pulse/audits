@@ -1,6 +1,6 @@
 import { captureElementScreenshot } from "@a11y-pulse/browser-adaptor";
 import { getSelector, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
-import type { ElementRef, SkipLinkAuditAdaptor } from "./adaptor";
+import type { ElementRef, SkipLinkAuditAdaptor } from "./adaptor.js";
 import {
 	activeElementHandleScript,
 	focusScript,
@@ -11,7 +11,7 @@ import {
 	type SkipLinkFocusPosition,
 	type SkipLinkPageState,
 	takeUnreachableSkipLinkScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 import type {
 	SkipLinkElementResult,
 	SkipLinkFailureReason,
@@ -19,7 +19,7 @@ import type {
 	SkipLinkResult,
 	SkipLinkTarget,
 	SkipLinkUnreachableResult,
-} from "./result";
+} from "./result.js";
 
 export const DEFAULT_CANDIDATE_LIMIT = 3;
 export const DEFAULT_ACTIVATION_POLL_MS = 250;

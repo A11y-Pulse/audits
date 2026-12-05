@@ -1,6 +1,6 @@
-import type { ElementInspection } from "./adaptor";
-import type { RawCandidate } from "./browser-scripts";
-import type { ControlSignals, MissingRoleReason, UnreachableReason } from "./result";
+import type { ElementInspection } from "./adaptor.js";
+import type { RawCandidate } from "./browser-scripts.js";
+import type { ControlSignals, MissingRoleReason, UnreachableReason } from "./result.js";
 
 /** Events that activate a control. */
 const ACTIVATION_EVENTS = new Set(["click", "dblclick"]);

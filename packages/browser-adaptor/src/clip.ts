@@ -1,4 +1,4 @@
-import type { Rect } from "./adaptor";
+import type { Rect } from "./adaptor.js";
 
 /**
  * A screenshot clip framing `rect` with up to `buffer` pixels of padding on each side, shrunk where

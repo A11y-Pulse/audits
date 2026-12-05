@@ -12,8 +12,8 @@ import {
 	OVERRIDE_CSS,
 	remeasureScript,
 	restoreAndVerifyScript,
-} from "./browser-scripts";
-import type { CandidateSnapshot } from "./result";
+} from "./browser-scripts.js";
+import type { CandidateSnapshot } from "./result.js";
 
 /**
  * These tests run the scripts that are injected into the page, in a DOM with no layout engine.

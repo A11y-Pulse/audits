@@ -3,8 +3,8 @@
  * so they must not reference any symbols outside their own scope.
  */
 
-import type { BrowserAdaptor, ElementRef, Rect } from "./adaptor";
-import { bufferedClip } from "./clip";
+import type { BrowserAdaptor, ElementRef, Rect } from "./adaptor.js";
+import { bufferedClip } from "./clip.js";
 
 export function pageDimensionsScript(): { width: number; height: number } {
 	return {

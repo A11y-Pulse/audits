@@ -4,11 +4,11 @@ import {
 	stashedElementSelectors,
 } from "@a11y-pulse/browser-adaptor";
 import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
-import { type CollectedElement, collectNamedElementsScript } from "./browser-scripts";
-import { classifyName, type NameMatch } from "./classify";
-import { wcagCriterion } from "./criterion";
-import type { SuspiciousNameElement, SuspiciousNameResult } from "./result";
-import { resolveVocabulary, type VocabularyOverride } from "./vocabulary";
+import { type CollectedElement, collectNamedElementsScript } from "./browser-scripts.js";
+import { classifyName, type NameMatch } from "./classify.js";
+import { wcagCriterion } from "./criterion.js";
+import type { SuspiciousNameElement, SuspiciousNameResult } from "./result.js";
+import { resolveVocabulary, type VocabularyOverride } from "./vocabulary.js";
 
 export const DEFAULT_ELEMENT_LIMIT = 2000;
 export const DEFAULT_REPORT_LIMIT = 10;

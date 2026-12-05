@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { classifyName } from "./classify";
-import { SCRIPT_VALUES } from "./script-artefacts";
+import { classifyName } from "./classify.js";
+import { SCRIPT_VALUES } from "./script-artefacts.js";
 import {
 	DEFAULT_ARTEFACTS,
 	DEFAULT_REVIEW_WORDS,
 	resolveVocabulary,
 	type VocabularyOverride,
-} from "./vocabulary";
+} from "./vocabulary.js";
 
 function verdictOf(name: string, override: VocabularyOverride = {}) {
 	const vocabulary = resolveVocabulary(override);

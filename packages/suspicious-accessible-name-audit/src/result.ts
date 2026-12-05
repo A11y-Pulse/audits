@@ -1,6 +1,6 @@
-import type { NameSource } from "./browser-scripts";
-import type { NameSignal } from "./classify";
-import type { WcagCriterion } from "./criterion";
+import type { NameSource } from "./browser-scripts.js";
+import type { NameSignal } from "./classify.js";
+import type { WcagCriterion } from "./criterion.js";
 
 export type SuspiciousNameElement = {
 	/** Selector for the element (see getSelector). */

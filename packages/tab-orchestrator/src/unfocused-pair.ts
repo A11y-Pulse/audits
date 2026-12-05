@@ -1,14 +1,14 @@
 import type { BrowserAdaptor, ElementRef } from "@a11y-pulse/browser-adaptor";
 import { bufferedClip } from "@a11y-pulse/browser-adaptor";
 import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
-import { runComposed } from "./compose-script";
+import { runComposed } from "./compose-script.js";
 import {
 	PAIR_TRANSITION_WAIT_MS,
 	pairBlurredScript,
 	pairFocusedScript,
 	pairRestoreScript,
-} from "./pair-scripts";
-import type { PairContext, UnfocusedPair } from "./types";
+} from "./pair-scripts.js";
+import type { PairContext, UnfocusedPair } from "./types.js";
 
 /** How many ancestors of the focused element have their styles compared with and without focus. */
 const CONTEXT_ANCESTOR_LIMIT = 3;

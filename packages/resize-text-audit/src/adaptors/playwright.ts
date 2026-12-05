@@ -4,7 +4,7 @@ import {
 	type PlaywrightAdaptorOptions,
 } from "@a11y-pulse/browser-adaptor/playwright";
 import type { Page } from "playwright-core";
-import type { Rect, ResizeTextAuditAdaptor } from "../adaptor";
+import type { Rect, ResizeTextAuditAdaptor } from "../adaptor.js";
 
 export type { PlaywrightAdaptorOptions } from "@a11y-pulse/browser-adaptor/playwright";
 

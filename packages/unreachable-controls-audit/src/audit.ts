@@ -9,10 +9,10 @@ import {
 	DEFAULT_TIMEOUT,
 	type TabConsumer,
 } from "@a11y-pulse/tab-orchestrator";
-import type { ElementInspection, UnreachableControlsAdaptor } from "./adaptor";
-import { type CollectedCandidates, collectCandidatesScript } from "./browser-scripts";
-import { type Classified, classifyCandidates } from "./classify";
-import type { UnreachableControlsResult } from "./result";
+import type { ElementInspection, UnreachableControlsAdaptor } from "./adaptor.js";
+import { type CollectedCandidates, collectCandidatesScript } from "./browser-scripts.js";
+import { type Classified, classifyCandidates } from "./classify.js";
+import type { UnreachableControlsResult } from "./result.js";
 
 export const DEFAULT_CANDIDATE_LIMIT = 500;
 export const DEFAULT_FINDING_LIMIT = 50;

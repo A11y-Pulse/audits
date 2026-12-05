@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { CollectedRegion } from "./browser-scripts";
-import { type ClassifyOptions, classifyRegion } from "./classify";
+import type { CollectedRegion } from "./browser-scripts.js";
+import { type ClassifyOptions, classifyRegion } from "./classify.js";
 
 const OPTIONS: ClassifyOptions = {
 	observedMs: 5000,

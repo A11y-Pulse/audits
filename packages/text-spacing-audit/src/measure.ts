@@ -13,7 +13,7 @@ export type {
 	OverlapPair,
 	RemeasurePayload,
 	RestorePayload,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 export {
 	collectBaselineScript,
 	describeFindingsScript,
@@ -22,5 +22,5 @@ export {
 	MAX_TEXT_RECTS,
 	remeasureScript,
 	restoreAndVerifyScript,
-} from "./browser-scripts";
-export type { CandidateSnapshot, TextSpacingRect } from "./result";
+} from "./browser-scripts.js";
+export type { CandidateSnapshot, TextSpacingRect } from "./result.js";

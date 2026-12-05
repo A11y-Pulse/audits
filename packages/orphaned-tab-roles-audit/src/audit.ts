@@ -4,9 +4,9 @@ import {
 	stashedElementSelectors,
 } from "@a11y-pulse/browser-adaptor";
 import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
-import { type CollectedTabRole, collectTabRolesScript } from "./browser-scripts";
-import { classifyTabRoles, type TabRoleClassification, type TabRoleVerdict } from "./classify";
-import type { OrphanedTabRolesElement, OrphanedTabRolesResult } from "./result";
+import { type CollectedTabRole, collectTabRolesScript } from "./browser-scripts.js";
+import { classifyTabRoles, type TabRoleClassification, type TabRoleVerdict } from "./classify.js";
+import type { OrphanedTabRolesElement, OrphanedTabRolesResult } from "./result.js";
 
 export const DEFAULT_REPORT_LIMIT = 10;
 

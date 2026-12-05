@@ -3,8 +3,8 @@ import {
 	type PlaywrightAdaptorOptions,
 } from "@a11y-pulse/browser-adaptor/playwright";
 import type { Page } from "playwright-core";
-import type { ElementInspection, UnreachableControlsAdaptor } from "../adaptor";
-import { type CdpSession, inspectStashedElements } from "./cdp";
+import type { ElementInspection, UnreachableControlsAdaptor } from "../adaptor.js";
+import { type CdpSession, inspectStashedElements } from "./cdp.js";
 
 export type { PlaywrightAdaptorOptions } from "@a11y-pulse/browser-adaptor/playwright";
 

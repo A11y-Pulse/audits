@@ -6,7 +6,7 @@ import {
 	emptyOutput,
 	evidenceCheck,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const REFLOW_AUDIT_ID = "reflow";
 

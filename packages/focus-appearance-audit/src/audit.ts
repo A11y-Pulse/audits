@@ -16,15 +16,15 @@ import {
 	isUnpainted,
 	MIN_LIGHTNESS_CONTRAST,
 	omitIdleStyleSnapshot,
-} from "./detection";
+} from "./detection.js";
 import {
 	FAINT_CHANGE_THRESHOLD,
 	hasDefaultRing,
 	MIN_INDICATOR_CONTRAST,
 	pixelIndicatorContrast,
 	styleIndicatorContrast,
-} from "./indicator-contrast";
-import type { ColorOnlyChange, FocusAppearanceResult, FocusElementResult } from "./result";
+} from "./indicator-contrast.js";
+import type { ColorOnlyChange, FocusAppearanceResult, FocusElementResult } from "./result.js";
 
 /**
  * Whether an element's indicator counts as low contrast: measured at under 3:1 against the colours

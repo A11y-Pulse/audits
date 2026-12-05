@@ -8,7 +8,7 @@ import {
 	omitIdleStyleSnapshot,
 	type StyleSnapshot,
 	stylesIndicateFocus,
-} from "./detection";
+} from "./detection.js";
 
 function snapshot(overrides: Partial<Record<string, string>> = {}): StyleSnapshot {
 	const base = {

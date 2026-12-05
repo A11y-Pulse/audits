@@ -1,13 +1,13 @@
-import type { Identifier, NameSource } from "./browser-scripts";
-import { wordsForRole } from "./role-words";
+import type { Identifier, NameSource } from "./browser-scripts.js";
+import { wordsForRole } from "./role-words.js";
 import {
 	ANY_TOKEN,
 	OBJECT_STRING,
 	SCRIPT_VALUES,
 	WHOLE_TEMPLATE_TOKEN,
 	WHOLE_WEAK_TOKEN,
-} from "./script-artefacts";
-import { DEFAULT_VOCABULARY, fold, type RoleWords, type Vocabulary } from "./vocabulary";
+} from "./script-artefacts.js";
+import { DEFAULT_VOCABULARY, fold, type RoleWords, type Vocabulary } from "./vocabulary.js";
 
 /**
  * - `artefact`: the name is a leftover script value, an unrendered template token or a stock

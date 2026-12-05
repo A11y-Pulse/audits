@@ -1,6 +1,11 @@
 import { fakeStashAdaptor } from "@a11y-pulse/integration-harness/fake-stash-adaptor";
 import { describe, expect, it } from "vitest";
-import { type MovingContentOptions, pollInterval, quietGap, runMovingContentAudit } from "./audit";
+import {
+	type MovingContentOptions,
+	pollInterval,
+	quietGap,
+	runMovingContentAudit,
+} from "./audit.js";
 import {
 	type CollectedRegion,
 	type CollectOptions,
@@ -8,7 +13,7 @@ import {
 	type RegionCollection,
 	startObservationScript,
 	stopObservationScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const QUICK: MovingContentOptions = { observationWindow: 0, screenshotInterval: 0 };
 

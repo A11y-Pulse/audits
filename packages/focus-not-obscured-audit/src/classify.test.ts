@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyObscuring, type ObscuredMeasurement } from "./classify";
+import { classifyObscuring, type ObscuredMeasurement } from "./classify.js";
 
 function measurement(partial: Partial<ObscuredMeasurement>): ObscuredMeasurement {
 	return {

@@ -9,7 +9,7 @@ import {
 	emptyOutput,
 	evidenceCheck,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const FOCUS_NOT_OBSCURED_AUDIT_ID = "focus-not-obscured";
 

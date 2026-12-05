@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import type { BrowserAdaptor } from "./adaptor";
-import { releaseStashedElements, stashedElementSelectors } from "./stashed-elements";
+import type { BrowserAdaptor } from "./adaptor.js";
+import { releaseStashedElements, stashedElementSelectors } from "./stashed-elements.js";
 
 const STASH_KEY = "__testStash";
 

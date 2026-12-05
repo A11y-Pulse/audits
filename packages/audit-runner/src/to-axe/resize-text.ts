@@ -7,7 +7,7 @@ import {
 	evidenceCheck,
 	inconclusiveOutput,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const RESIZE_TEXT_AUDIT_ID = "resize-text";
 

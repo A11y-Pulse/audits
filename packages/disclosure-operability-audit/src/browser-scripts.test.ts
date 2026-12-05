@@ -7,7 +7,7 @@ import {
 	type DisclosureReading,
 	installDisclosureScript,
 	isDisclosureInstalledScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const STASH_KEY = "__testDisclosure";
 

@@ -1,11 +1,11 @@
 import type { ResizeTextElementResult, ResizeTextResult } from "@a11y-pulse/resize-text-audit";
 import { describe, expect, it } from "vitest";
-import { AUDIT_INCONCLUSIVE_TAG } from "./audit-output";
+import { AUDIT_INCONCLUSIVE_TAG } from "./audit-output.js";
 import {
 	RESIZE_TEXT_AUDIT_ID,
 	RESIZE_TEXT_EVIDENCE_CHECK_ID,
 	resizeTextToAxe,
-} from "./resize-text";
+} from "./resize-text.js";
 
 function finding(overrides: Partial<ResizeTextElementResult> = {}): ResizeTextElementResult {
 	return {

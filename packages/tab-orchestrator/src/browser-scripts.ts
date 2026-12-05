@@ -7,7 +7,7 @@
 
 import type { Rect } from "@a11y-pulse/browser-adaptor";
 import { withHelpers } from "@a11y-pulse/browser-adaptor/dom";
-import type { StyleSnapshot } from "./types";
+import type { StyleSnapshot } from "./types.js";
 
 export {
 	elementRectScript,

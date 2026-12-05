@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
 	CONTEXT_CHANGE_ON_FOCUS_EVIDENCE_CHECK_ID,
 	contextChangeOnFocusToAxe,
-} from "./context-change-on-focus";
+} from "./context-change-on-focus.js";
 
 const SUMMARY: ContextChangeOnFocusResult["summary"] = {
 	checked: 3,

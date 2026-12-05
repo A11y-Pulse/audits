@@ -7,16 +7,16 @@ export type {
 	PageFunction,
 	Rect,
 	RequestFilter,
-} from "./adaptor";
+} from "./adaptor.js";
 export {
 	FROM_DETECTED_POPUP,
 	FROM_POPUP,
 	popupEscaped,
 	RequestBlockingUnavailableError,
-} from "./adaptor";
-export { bufferedClip } from "./clip";
-export type { Rgb } from "./contrast";
-export { contrastRatio, parseOpaqueRgb, relativeLuminance } from "./contrast";
+} from "./adaptor.js";
+export { bufferedClip } from "./clip.js";
+export type { Rgb } from "./contrast.js";
+export { contrastRatio, parseOpaqueRgb, relativeLuminance } from "./contrast.js";
 export {
 	captureElementScreenshot,
 	type ElementScreenshotOptions,
@@ -24,10 +24,10 @@ export {
 	needsCentringScript,
 	pageDimensionsScript,
 	scrollToCenterScript,
-} from "./element-screenshot";
-export { SAFE_METHODS, unsafeRequest } from "./request-filters";
+} from "./element-screenshot.js";
+export { SAFE_METHODS, unsafeRequest } from "./request-filters.js";
 export {
 	releaseStashedElements,
 	stashedElementHandle,
 	stashedElementSelectors,
-} from "./stashed-elements";
+} from "./stashed-elements.js";

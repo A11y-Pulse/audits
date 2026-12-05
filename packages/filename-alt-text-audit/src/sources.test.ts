@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filenameOf, parseSrcset } from "./sources";
+import { filenameOf, parseSrcset } from "./sources.js";
 
 describe("parseSrcset", () => {
 	it("drops width and density descriptors", () => {

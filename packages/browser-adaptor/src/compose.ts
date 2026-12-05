@@ -1,4 +1,4 @@
-import type { PageFunction } from "./adaptor";
+import type { PageFunction } from "./adaptor.js";
 
 /**
  * Give a page function the helpers it calls. Each helper is declared, by its own name, inside the

@@ -1,7 +1,7 @@
 import { asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
 import { describe, expect, it } from "vitest";
-import type { ReflowAuditAdaptor } from "./adaptor";
-import { DEFAULT_SCREENSHOT_LIMIT, runReflowAudit } from "./audit";
+import type { ReflowAuditAdaptor } from "./adaptor.js";
+import { DEFAULT_SCREENSHOT_LIMIT, runReflowAudit } from "./audit.js";
 import {
 	type LayoutFingerprint,
 	measureReflowScript,
@@ -10,7 +10,7 @@ import {
 	type ReflowMeasureOffender,
 	readLayoutFingerprintScript,
 	scrollWindowToScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 
 const WIDE = { width: 1280, height: 800 };
 const NARROW = { width: 320, height: 800 };

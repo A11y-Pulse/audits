@@ -7,7 +7,7 @@ import {
 	FILENAME_ALT_TEXT_AUDIT_ID,
 	FILENAME_ALT_TEXT_EVIDENCE_CHECK_ID,
 	filenameAltTextToAxe,
-} from "./filename-alt-text";
+} from "./filename-alt-text.js";
 
 function image(overrides: Partial<FilenameAltTextImage> = {}): FilenameAltTextImage {
 	return {

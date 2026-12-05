@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { AUDIT_IDS } from "../run-audits";
-import { AUDIT_METADATA } from "./audit-metadata";
-import { STATE_EXPLORER_AUDIT_ID } from "./state-explorer";
+import { AUDIT_IDS } from "../run-audits.js";
+import { AUDIT_METADATA } from "./audit-metadata.js";
+import { STATE_EXPLORER_AUDIT_ID } from "./state-explorer.js";
 
 describe("AUDIT_METADATA", () => {
 	it("describes every audit the runner converts, and nothing else", () => {

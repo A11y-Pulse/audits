@@ -1,5 +1,5 @@
-import type { BrowserAdaptor, ElementRef } from "./adaptor";
-import { getSelector } from "./get-selector";
+import type { BrowserAdaptor, ElementRef } from "./adaptor.js";
+import { getSelector } from "./get-selector.js";
 
 type PickWindow = Window & { __a11yPulsePickedElement?: Element | null };
 

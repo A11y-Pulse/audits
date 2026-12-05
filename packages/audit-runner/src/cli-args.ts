@@ -1,5 +1,5 @@
-import { AXE_CORE_AUDIT_ID } from "./audit-failure";
-import { STATE_EXPLORER_AUDIT_ID } from "./to-axe/state-explorer";
+import { AXE_CORE_AUDIT_ID } from "./audit-failure.js";
+import { STATE_EXPLORER_AUDIT_ID } from "./to-axe/state-explorer.js";
 
 export const USAGE = `Usage: npx @a11y-pulse/audit-runner <url> [options]
 

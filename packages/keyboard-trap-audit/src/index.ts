@@ -1,5 +1,5 @@
 export type { BrowserAdaptor, ElementRef, Rect } from "@a11y-pulse/browser-adaptor";
-export type { EscapeKey, KeyboardTrapOptions } from "./audit";
+export type { EscapeKey, KeyboardTrapOptions } from "./audit.js";
 export {
 	createKeyboardTrapAudit,
 	DEFAULT_ESCAPE_ATTEMPT_ROUNDS,
@@ -7,7 +7,7 @@ export {
 	RING_SAMPLE_SPAN,
 	RING_WALK_LIMIT,
 	runKeyboardTrapAudit,
-} from "./audit";
+} from "./audit.js";
 export type {
 	EscapeAttempt,
 	EscapeRoute,
@@ -16,4 +16,4 @@ export type {
 	KeyboardTrapOutcome,
 	KeyboardTrapResult,
 	TrapDialog,
-} from "./result";
+} from "./result.js";

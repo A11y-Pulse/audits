@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSpinner } from "./spinner";
+import { createSpinner } from "./spinner.js";
 
 function fakeStream(isTTY: boolean) {
 	const writes: string[] = [];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { classifyAltText } from "./classify";
-import { placeholderWordsFor } from "./placeholder-words";
+import { classifyAltText } from "./classify.js";
+import { placeholderWordsFor } from "./placeholder-words.js";
 
 const ENGLISH = placeholderWordsFor("en");
 

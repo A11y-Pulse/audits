@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { BrowserAdaptor, ElementRef } from "@a11y-pulse/browser-adaptor";
 import { afterEach, describe, expect, it } from "vitest";
-import { ComposedTimeoutError, composeScript, runComposed } from "./compose-script";
+import { ComposedTimeoutError, composeScript, runComposed } from "./compose-script.js";
 
 function headingTextScript(el: Element | null): string {
 	return el?.textContent ?? "";

@@ -9,7 +9,7 @@ import {
 	type InterceptedRequest,
 	RequestBlockingUnavailableError,
 	type RequestFilter,
-} from "../adaptor";
+} from "../adaptor.js";
 
 /**
  * A caller's own request handler. It must continue, respond to or abort each request it gets, as

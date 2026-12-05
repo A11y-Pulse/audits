@@ -8,9 +8,9 @@ import {
 	DEFAULT_TIMEOUT,
 	type TabConsumer,
 } from "@a11y-pulse/tab-orchestrator";
-import { findDisorder, type SequenceStop } from "./analyse";
-import { type PageContext, pageContextScript, tabindexValuesScript } from "./browser-scripts";
-import type { FocusOrderElement, FocusOrderResult } from "./result";
+import { findDisorder, type SequenceStop } from "./analyse.js";
+import { type PageContext, pageContextScript, tabindexValuesScript } from "./browser-scripts.js";
+import type { FocusOrderElement, FocusOrderResult } from "./result.js";
 
 export type FocusOrderOptions = Omit<BaseAuditOptions, "failedElementLimit">;
 

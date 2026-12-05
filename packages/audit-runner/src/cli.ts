@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { openPage, type Session } from "./browsers";
-import { DEFAULT_MAX_DURATION, parseArgs, USAGE } from "./cli-args";
-import { formatSimple } from "./format-simple";
-import { AUDIT_IDS, runAllAudits } from "./run-audits";
-import { toJson } from "./serialise";
-import { createSpinner } from "./spinner";
+import { openPage, type Session } from "./browsers.js";
+import { DEFAULT_MAX_DURATION, parseArgs, USAGE } from "./cli-args.js";
+import { formatSimple } from "./format-simple.js";
+import { AUDIT_IDS, runAllAudits } from "./run-audits.js";
+import { toJson } from "./serialise.js";
+import { createSpinner } from "./spinner.js";
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;

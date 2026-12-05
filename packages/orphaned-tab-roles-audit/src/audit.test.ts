@@ -1,7 +1,7 @@
 import { fakeStashAdaptor } from "@a11y-pulse/integration-harness/fake-stash-adaptor";
 import { describe, expect, it } from "vitest";
-import { runOrphanedTabRolesAudit } from "./audit";
-import { type CollectedTabRole, collectTabRolesScript } from "./browser-scripts";
+import { runOrphanedTabRolesAudit } from "./audit.js";
+import { type CollectedTabRole, collectTabRolesScript } from "./browser-scripts.js";
 
 function fakePage(elements: CollectedTabRole[]) {
 	return fakeStashAdaptor(collectTabRolesScript, elements, "element");

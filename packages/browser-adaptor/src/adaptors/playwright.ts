@@ -10,8 +10,8 @@ import {
 	type PageFunction,
 	type Rect,
 	type RequestFilter,
-} from "../adaptor";
-import { nextPaintScript } from "../paint";
+} from "../adaptor.js";
+import { nextPaintScript } from "../paint.js";
 
 // The CDP session for each page, shared by focus emulation and clipped screenshots. A fresh adaptor
 // is created per audit run, but a page often outlives one run, so without this each run would open

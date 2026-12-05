@@ -1,4 +1,4 @@
-import type { RequestFilter } from "./adaptor";
+import type { RequestFilter } from "./adaptor.js";
 
 export const SAFE_METHODS: readonly string[] = ["GET", "HEAD", "OPTIONS"];
 

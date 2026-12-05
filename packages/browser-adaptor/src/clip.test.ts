@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bufferedClip } from "./clip";
+import { bufferedClip } from "./clip.js";
 
 describe("bufferedClip", () => {
 	it("pads the rect by the buffer on every side", () => {

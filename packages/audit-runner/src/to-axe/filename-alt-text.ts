@@ -10,7 +10,7 @@ import {
 	type AuditOutput,
 	evidenceCheck,
 	sortedResultToAxe,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const FILENAME_ALT_TEXT_AUDIT_ID = "filename-alt-text";
 

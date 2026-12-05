@@ -1,6 +1,6 @@
 import type { BaseAuditSummary } from "@a11y-pulse/tab-orchestrator";
 
-import type { StyleSnapshot } from "./detection";
+import type { StyleSnapshot } from "./detection.js";
 
 /**
  * How a focus indicator was detected.

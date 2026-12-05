@@ -2,7 +2,7 @@ import { contrastRatio, parseOpaqueRgb, type Rect } from "@a11y-pulse/browser-ad
 import type { StyleSnapshot } from "@a11y-pulse/tab-orchestrator";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
-import type { ColorOnlyChange } from "./result";
+import type { ColorOnlyChange } from "./result.js";
 
 export { bufferedClip } from "@a11y-pulse/browser-adaptor";
 export type { Rect, StyleSnapshot };

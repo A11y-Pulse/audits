@@ -79,42 +79,42 @@ import {
 	failedAuditOutput,
 	looksLikeClosedBrowser,
 	StepTimeoutError,
-} from "./audit-failure";
-import { runAxeCore } from "./axe-core";
+} from "./audit-failure.js";
+import { runAxeCore } from "./axe-core.js";
 import {
 	type AuditOutput,
 	emptyOutput,
 	inconclusiveOutput,
 	mergeOutputs,
-} from "./to-axe/audit-output";
+} from "./to-axe/audit-output.js";
 import {
 	CONTEXT_CHANGE_ON_FOCUS_AUDIT_ID,
 	contextChangeOnFocusToAxe,
-} from "./to-axe/context-change-on-focus";
+} from "./to-axe/context-change-on-focus.js";
 import {
 	DISCLOSURE_OPERABILITY_AUDIT_ID,
 	disclosureOperabilityToAxe,
-} from "./to-axe/disclosure-operability";
-import { FILENAME_ALT_TEXT_AUDIT_ID, filenameAltTextToAxe } from "./to-axe/filename-alt-text";
-import { FOCUS_APPEARANCE_AUDIT_ID, focusAppearanceToAxe } from "./to-axe/focus-appearance";
-import { FOCUS_COLOR_ONLY_AUDIT_ID, focusColorOnlyToAxe } from "./to-axe/focus-color-only";
+} from "./to-axe/disclosure-operability.js";
+import { FILENAME_ALT_TEXT_AUDIT_ID, filenameAltTextToAxe } from "./to-axe/filename-alt-text.js";
+import { FOCUS_APPEARANCE_AUDIT_ID, focusAppearanceToAxe } from "./to-axe/focus-appearance.js";
+import { FOCUS_COLOR_ONLY_AUDIT_ID, focusColorOnlyToAxe } from "./to-axe/focus-color-only.js";
 import {
 	FOCUS_INDICATOR_CONTRAST_AUDIT_ID,
 	focusIndicatorContrastToAxe,
-} from "./to-axe/focus-indicator-contrast";
-import { FOCUS_NOT_OBSCURED_AUDIT_ID, focusNotObscuredToAxe } from "./to-axe/focus-not-obscured";
-import { FOCUS_ORDER_AUDIT_ID, focusOrderToAxe } from "./to-axe/focus-order";
-import { KEYBOARD_TRAP_AUDIT_ID, keyboardTrapToAxe } from "./to-axe/keyboard-trap";
-import { MOVING_CONTENT_AUDIT_ID, movingContentToAxe } from "./to-axe/moving-content";
-import { ORPHANED_TAB_ROLES_AUDIT_ID, orphanedTabRolesToAxe } from "./to-axe/orphaned-tab-roles";
-import { ACCESSIBLE_AUTHENTICATION_AUDIT_ID, pasteBlockingToAxe } from "./to-axe/paste-blocking";
-import { REFLOW_AUDIT_ID, reflowToAxe } from "./to-axe/reflow";
+} from "./to-axe/focus-indicator-contrast.js";
+import { FOCUS_NOT_OBSCURED_AUDIT_ID, focusNotObscuredToAxe } from "./to-axe/focus-not-obscured.js";
+import { FOCUS_ORDER_AUDIT_ID, focusOrderToAxe } from "./to-axe/focus-order.js";
+import { KEYBOARD_TRAP_AUDIT_ID, keyboardTrapToAxe } from "./to-axe/keyboard-trap.js";
+import { MOVING_CONTENT_AUDIT_ID, movingContentToAxe } from "./to-axe/moving-content.js";
+import { ORPHANED_TAB_ROLES_AUDIT_ID, orphanedTabRolesToAxe } from "./to-axe/orphaned-tab-roles.js";
+import { ACCESSIBLE_AUTHENTICATION_AUDIT_ID, pasteBlockingToAxe } from "./to-axe/paste-blocking.js";
+import { REFLOW_AUDIT_ID, reflowToAxe } from "./to-axe/reflow.js";
 import {
 	RESIZE_TEXT_AUDIT_ID,
 	resizeTextInapplicable,
 	resizeTextToAxe,
-} from "./to-axe/resize-text";
-import { SKIP_LINK_AUDIT_ID, skipLinkToAxe } from "./to-axe/skip-link";
+} from "./to-axe/resize-text.js";
+import { SKIP_LINK_AUDIT_ID, skipLinkToAxe } from "./to-axe/skip-link.js";
 import {
 	type DiscoveryEvidence,
 	type FailedOpenStateAudit,
@@ -123,17 +123,17 @@ import {
 	type StateFindings,
 	stateExplorerToAxe,
 	withStateFindings,
-} from "./to-axe/state-explorer";
+} from "./to-axe/state-explorer.js";
 import {
 	SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID,
 	suspiciousAccessibleNameToAxe,
-} from "./to-axe/suspicious-accessible-name";
-import { TEXT_SPACING_AUDIT_ID, textSpacingToAxe } from "./to-axe/text-spacing";
+} from "./to-axe/suspicious-accessible-name.js";
+import { TEXT_SPACING_AUDIT_ID, textSpacingToAxe } from "./to-axe/text-spacing.js";
 import {
 	CONTROL_WITHOUT_ROLE_AUDIT_ID,
 	KEYBOARD_REACHABILITY_AUDIT_ID,
 	unreachableControlsToAxe,
-} from "./to-axe/unreachable-controls";
+} from "./to-axe/unreachable-controls.js";
 
 /**
  * The adaptors every audit is driven through. One page, one adaptor per audit interface, so the

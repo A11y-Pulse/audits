@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BrowserAdaptor, PageFunction } from "./adaptor";
+import type { BrowserAdaptor, PageFunction } from "./adaptor.js";
 import {
 	captureElementScreenshot,
 	elementRectScript,
 	needsCentringScript,
 	pageDimensionsScript,
 	scrollToCenterScript,
-} from "./element-screenshot";
+} from "./element-screenshot.js";
 
 describe("elementRectScript", () => {
 	it("returns a zero rect for a missing element", () => {

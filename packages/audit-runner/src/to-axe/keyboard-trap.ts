@@ -7,7 +7,7 @@ import {
 	evidenceCheck,
 	inconclusiveOutput,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const KEYBOARD_TRAP_AUDIT_ID = "keyboard-trap";
 

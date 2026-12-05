@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { collectCandidatesScript, type RawCandidate } from "./browser-scripts";
+import { collectCandidatesScript, type RawCandidate } from "./browser-scripts.js";
 
 const STASH_KEY = "__testStash";
 

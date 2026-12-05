@@ -46,9 +46,9 @@ import {
 	stayedScript,
 	submittedFormHandleScript,
 	uninstallContextObserverScript,
-} from "./browser-scripts";
-import { composeScript, type ScriptContext } from "./compose-script";
-import { forgetStopElementScript, rememberStopElementScript } from "./stop-element";
+} from "./browser-scripts.js";
+import { composeScript, type ScriptContext } from "./compose-script.js";
+import { forgetStopElementScript, rememberStopElementScript } from "./stop-element.js";
 
 /** What a composed script answers with, which nothing else evaluated in a page would. */
 export const COMPOSED_SENTINEL = "a11y-pulse-composed";

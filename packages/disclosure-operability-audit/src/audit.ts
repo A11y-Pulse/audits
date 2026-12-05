@@ -17,15 +17,19 @@ import {
 	type DisclosureReading,
 	installDisclosureScript,
 	isDisclosureInstalledScript,
-} from "./browser-scripts";
+} from "./browser-scripts.js";
 import {
 	classifyTrigger,
 	type DisclosureAttempt,
 	type DisclosureKey,
 	type DisclosureObservation,
 	type DisclosureRestore,
-} from "./classify";
-import type { DisclosureOperabilityResult, DisclosureSkipped, DisclosureTrigger } from "./result";
+} from "./classify.js";
+import type {
+	DisclosureOperabilityResult,
+	DisclosureSkipped,
+	DisclosureTrigger,
+} from "./result.js";
 
 export const DEFAULT_TRIGGER_LIMIT = 20;
 export const DEFAULT_ACTIVATION_TIMEOUT_MS = 250;

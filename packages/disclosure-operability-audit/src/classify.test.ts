@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyTrigger, type DisclosureAttempt, type DisclosureObservation } from "./classify";
+import { classifyTrigger, type DisclosureAttempt, type DisclosureObservation } from "./classify.js";
 
 function attempt(overrides: Partial<DisclosureAttempt> = {}): DisclosureAttempt {
 	return {

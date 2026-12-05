@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as dom from "@a11y-pulse/browser-adaptor/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as signature from "./page-scripts";
+import * as signature from "./page-scripts.js";
 import {
 	clickScript,
 	discoverScript,
@@ -14,8 +14,8 @@ import {
 	snapshotScript,
 	stateScript,
 	verifyScript,
-} from "./page-scripts";
-import type { DiscoveredPage, IneligibleReason } from "./types";
+} from "./page-scripts.js";
+import type { DiscoveredPage, IneligibleReason } from "./types.js";
 
 vi.mock("@a11y-pulse/browser-adaptor/dom", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@a11y-pulse/browser-adaptor/dom")>();

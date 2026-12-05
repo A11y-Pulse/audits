@@ -1,5 +1,5 @@
-import type { CollectedElement } from "./browser-scripts";
-import type { NameSignal } from "./classify";
+import type { CollectedElement } from "./browser-scripts.js";
+import type { NameSignal } from "./classify.js";
 
 /**
  * - `1.1.1`: an icon-only button or link, or an iframe, whose name does not replace what it shows

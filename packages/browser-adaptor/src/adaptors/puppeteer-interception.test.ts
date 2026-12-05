@@ -1,7 +1,7 @@
 import { DEFAULT_INTERCEPT_RESOLUTION_PRIORITY, type HTTPRequest, type Page } from "puppeteer";
 import { describe, expect, it, vi } from "vitest";
-import { RequestBlockingUnavailableError } from "../adaptor";
-import { RequestInterception } from "./puppeteer-interception";
+import { RequestBlockingUnavailableError } from "../adaptor.js";
+import { RequestInterception } from "./puppeteer-interception.js";
 
 type RequestListener = (request: unknown) => Promise<void> | void;
 

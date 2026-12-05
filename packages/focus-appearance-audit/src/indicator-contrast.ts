@@ -2,8 +2,8 @@ import { contrastRatio, parseOpaqueRgb, type Rgb } from "@a11y-pulse/browser-ada
 import type { StyleSnapshot } from "@a11y-pulse/tab-orchestrator";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
-import type { ClipAnchor } from "./detection";
-import type { IndicatorContrast } from "./result";
+import type { ClipAnchor } from "./detection.js";
+import type { IndicatorContrast } from "./result.js";
 
 // WCAG 1.4.11 Non-text Contrast: the visual information needed to identify a state (focus included)
 // has a contrast ratio of at least 3:1 against adjacent colours.

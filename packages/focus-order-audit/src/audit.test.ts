@@ -5,8 +5,8 @@ import type {
 	TabSessionHandle,
 } from "@a11y-pulse/tab-orchestrator";
 import { describe, expect, it, vi } from "vitest";
-import { createFocusOrderAudit } from "./audit";
-import { type PageContext, pageContextScript, tabindexValuesScript } from "./browser-scripts";
+import { createFocusOrderAudit } from "./audit.js";
+import { type PageContext, pageContextScript, tabindexValuesScript } from "./browser-scripts.js";
 
 const PAGE_URL = "https://example.test/";
 

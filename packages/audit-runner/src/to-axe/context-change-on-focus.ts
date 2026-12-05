@@ -10,7 +10,7 @@ import {
 	emptyOutput,
 	evidenceCheck,
 	toResult,
-} from "./audit-output";
+} from "./audit-output.js";
 
 export const CONTEXT_CHANGE_ON_FOCUS_AUDIT_ID = "context-change-on-focus";
 

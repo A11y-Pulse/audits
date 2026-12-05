@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { collectTabRolesScript } from "./browser-scripts";
+import { collectTabRolesScript } from "./browser-scripts.js";
 
 const STASH_KEY = "__testStash";
 
