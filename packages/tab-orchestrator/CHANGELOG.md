@@ -1,5 +1,13 @@
 # @a11y-pulse/tab-orchestrator
 
+## 0.13.0
+
+### Patch Changes
+
+- [#135](https://github.com/A11y-Pulse/audits/pull/135) [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - `@a11y-pulse/browser-adaptor/dom` now exports `withHelpers` to combine page functions into one self-contained script. It also exports `navigatesAway`, `submitsForm` and `triggerName`. The tab orchestrator and disclosure audit now import the shared functions.
+- Updated dependencies [[`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3), [`9d202c5`](https://github.com/A11y-Pulse/audits/commit/9d202c5b18bcba744fb53a46791dfa7a644f3be3)]:
+  - @a11y-pulse/browser-adaptor@0.13.0
+
 ## 0.12.2
 
 ### Patch Changes
