@@ -7,7 +7,7 @@ import {
 } from "@a11y-pulse/browser-adaptor";
 import { nextPaintScript, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
 import {
-	clickScript,
+	activateScript,
 	guardPopupsScript,
 	locateScript,
 	releaseScript,
@@ -18,8 +18,10 @@ import {
 } from "./page-scripts.js";
 import { groupSignature } from "./signature.js";
 import {
+	type ActivationTarget,
 	type BlockedSideEffects,
 	type ControlCoverage,
+	type ControlKind,
 	type ControlOutcome,
 	type DisclosureCandidate,
 	type ExplorationResult,
@@ -50,18 +52,51 @@ const SCROLL_TOLERANCE_PX = 1;
 const STASH_KEY = "__a11yPulseStateExplorer";
 const activeExplorations = new WeakSet<BrowserAdaptor>();
 
-type Disclosure = Pick<PageState, "expanded" | "panelRendered">;
+type Surface = Pick<PageState, "active" | "surfaceRendered">;
 
 /** The loop's result, with every request and popup recorded during the run, in or out of a window. */
 type HeldResult<T> = ExploreDisclosuresResult<T> & { all: BlockedSideEffects };
 
-function isOpen(state: Disclosure): boolean {
-	return state.expanded === "true" && state.panelRendered !== false;
+/** One way of putting a control back. Resolves to whether it acted: one that did not is not polled. */
+type CloseStep = (adaptor: BrowserAdaptor) => Promise<boolean>;
+
+/** Activate the stashed `target`. Counts as acting even when the target has left the document. */
+function activate(target: ActivationTarget): CloseStep {
+	return async (adaptor) => {
+		await adaptor.evaluate(activateScript, STASH_KEY, target);
+
+		return true;
+	};
 }
 
-/** Whether the trigger and its panel are as they were before the first click. */
-function isAsBefore(state: Disclosure, before: Disclosure): boolean {
-	return state.expanded === before.expanded && state.panelRendered === before.panelRendered;
+/**
+ * How each kind is put back: steps tried in order while the control is not settled. Only
+ * disclosures are explored so far, so the other kinds have none, are never open and never settled.
+ */
+const CLOSE_STEPS: Readonly<Record<ControlKind, readonly CloseStep[]>> = {
+	disclosure: [activate("trigger")],
+	tab: [],
+	dialog: [],
+};
+
+/** Whether the control shows its surface. */
+function isOpen(kind: ControlKind, state: Surface): boolean {
+	switch (kind) {
+		case "disclosure":
+			return state.active === "true" && state.surfaceRendered !== false;
+		default:
+			return false;
+	}
+}
+
+/** Whether the control is as it was at the snapshot, before its first activation. */
+function isSettled(kind: ControlKind, state: Surface, before: Surface): boolean {
+	switch (kind) {
+		case "disclosure":
+			return state.active === before.active && state.surfaceRendered === before.surfaceRendered;
+		default:
+			return false;
+	}
 }
 
 function sleep(ms: number): Promise<void> {
@@ -236,6 +271,8 @@ async function exploreHeld<T>(
 			result.stopped ??= reason;
 		};
 		const escaped = (): boolean => result.stopped?.reason === "popup-escaped";
+		// Every control is explored as a disclosure until the other kinds can be.
+		const kind: ControlKind = "disclosure";
 		let before: PageSnapshot | null = null;
 		let clicked = false;
 
@@ -247,11 +284,11 @@ async function exploreHeld<T>(
 		};
 
 		const openAndScan = async (): Promise<void> => {
-			const located = await adaptor.evaluate(locateScript, control.selector, STASH_KEY);
+			const located = await adaptor.evaluate(locateScript, control.selector, STASH_KEY, kind);
 
 			if (located.found === "one") {
 				const { selector, html, name, role } = located.trigger;
-				const signature = groupSignature(located.trigger.groupKey);
+				const signature = groupSignature(located.trigger.groupKey, kind);
 				const trigger = { selector, html, name, groupSignature: signature };
 				result.trigger = { ...trigger, html: truncateHtml(html) };
 				result.step = reproductionStep(trigger, role);
@@ -284,8 +321,8 @@ async function exploreHeld<T>(
 
 			clicked = true;
 			inWindow = result;
-			await adaptor.evaluate(clickScript, STASH_KEY);
-			await pollState(readState, isOpen);
+			await adaptor.evaluate(activateScript, STASH_KEY, "trigger");
+			await pollState(readState, (state) => isOpen(kind, state));
 			await adaptor.evaluate(nextPaintScript);
 
 			if (escaped()) {
@@ -294,14 +331,14 @@ async function exploreHeld<T>(
 
 			const opened = await readState();
 
-			if (!isOpen(opened)) {
+			if (!isOpen(kind, opened)) {
 				stop({ reason: "did-not-open" });
 
 				return;
 			}
 
 			if (result.step) {
-				result.step.panelId = opened.panelId;
+				result.step.panelId = opened.surfaceId;
 			}
 
 			if (spent()) {
@@ -325,14 +362,19 @@ async function exploreHeld<T>(
 		};
 
 		const restore = async (snapshot: PageSnapshot): Promise<void> => {
-			const settled = (state: PageState) => isAsBefore(state, snapshot);
+			const settled = (state: PageState) => isSettled(kind, state, snapshot);
 
-			try {
-				if (!settled(await readState())) {
-					await adaptor.evaluate(clickScript, STASH_KEY);
-					await pollState(readState, settled);
-				}
-			} catch {}
+			for (const step of CLOSE_STEPS[kind]) {
+				try {
+					if (settled(await readState())) {
+						break;
+					}
+
+					if (await step(adaptor)) {
+						await pollState(readState, settled);
+					}
+				} catch {}
+			}
 
 			try {
 				await adaptor.evaluate(

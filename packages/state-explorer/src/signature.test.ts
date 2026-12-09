@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { GROUP_SIGNATURE_PREFIX, groupSignature, signatureHash, stableHash } from "./signature.js";
+import {
+	GROUP_SIGNATURE_PREFIX,
+	GROUP_SIGNATURE_PREFIXES,
+	groupSignature,
+	signatureHash,
+	stableHash,
+} from "./signature.js";
+import { CONTROL_KINDS } from "./types.js";
 
 const FAQ_KEY = "button|||faq-q|li|faq-item|faq-#";
 const LONG_TEXT_LENGTH = 10_000;
@@ -30,4 +37,17 @@ describe("groupSignature", () => {
 			expect(groupSignature(key)).toMatch(new RegExp(`^${GROUP_SIGNATURE_PREFIX}[0-9a-f]{14}$`));
 		},
 	);
+
+	it("takes the kind's prefix, a disclosure's by default, over the same hash", () => {
+		expect(GROUP_SIGNATURE_PREFIXES.disclosure).toBe(GROUP_SIGNATURE_PREFIX);
+		expect(groupSignature(FAQ_KEY, "disclosure")).toBe(groupSignature(FAQ_KEY));
+		expect(groupSignature(FAQ_KEY, "tab")).toBe("tg1-0a3d70b7cc9b52");
+		expect(groupSignature(FAQ_KEY, "dialog")).toBe("dlg1-0a3d70b7cc9b52");
+	});
+
+	it("has a distinct prefix for each kind", () => {
+		const prefixes = CONTROL_KINDS.map((kind) => GROUP_SIGNATURE_PREFIXES[kind]);
+
+		expect(new Set(prefixes).size).toBe(CONTROL_KINDS.length);
+	});
 });

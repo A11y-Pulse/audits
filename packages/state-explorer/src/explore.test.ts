@@ -107,8 +107,8 @@ type FakeOptions = {
 };
 
 function toggle(page: FakePage): void {
-	page.expanded = page.expanded === "true" ? "false" : "true";
-	page.panelRendered = page.expanded === "true";
+	page.active = page.active === "true" ? "false" : "true";
+	page.surfaceRendered = page.active === "true";
 }
 
 /** Simulate page scripts by name and record the call order. */
@@ -119,9 +119,9 @@ function fakeAdaptor(options: FakeOptions = {}) {
 	let reads = 0;
 	let paints = 0;
 	const page: FakePage = {
-		expanded: "false",
-		panelRendered: false,
-		panelId: "ship",
+		active: "false",
+		surfaceRendered: false,
+		surfaceId: "ship",
 		popups: 0,
 		block: (request) => onBlocked(request),
 		selector: "",
@@ -155,8 +155,8 @@ function fakeAdaptor(options: FakeOptions = {}) {
 		},
 		snapshotScript: () => {
 			const snapshot = {
-				expanded: page.expanded,
-				panelRendered: page.panelRendered,
+				active: page.active,
+				surfaceRendered: page.surfaceRendered,
 				scrollX: 0,
 				scrollY: 0,
 				popups: page.popups,
@@ -165,7 +165,7 @@ function fakeAdaptor(options: FakeOptions = {}) {
 
 			return snapshot;
 		},
-		clickScript: () => {
+		activateScript: () => {
 			clicks += 1;
 			(options.onClick ?? toggle)(page, clicks);
 		},
@@ -174,9 +174,9 @@ function fakeAdaptor(options: FakeOptions = {}) {
 			options.onState?.(page, reads);
 
 			return {
-				expanded: page.expanded,
-				panelRendered: page.panelRendered,
-				panelId: page.panelId,
+				active: page.active,
+				surfaceRendered: page.surfaceRendered,
+				surfaceId: page.surfaceId,
 				popups: page.popups,
 			};
 		},
@@ -282,7 +282,7 @@ describe("exploreDisclosure", () => {
 	it("scans once while open and returns the step", async () => {
 		const fake = fakeAdaptor();
 		const scan = vi.fn(async () => {
-			expect(fake.page.expanded).toBe("true");
+			expect(fake.page.active).toBe("true");
 
 			return SCAN_RESULT;
 		});
@@ -297,7 +297,7 @@ describe("exploreDisclosure", () => {
 			restoration: { restored: true, mismatches: [] },
 			blocked: NOTHING_BLOCKED,
 		});
-		expect(fake.page.expanded).toBe("false");
+		expect(fake.page.active).toBe("false");
 	});
 
 	it("truncates the trigger's html", async () => {
@@ -337,7 +337,7 @@ describe("exploreDisclosure", () => {
 		const scan = vi.fn(async () => SCAN_RESULT);
 		const result = await explore(fake, { scan });
 
-		expect(count(fake.calls, "clickScript")).toBe(0);
+		expect(count(fake.calls, "activateScript")).toBe(0);
 		expect(scan).not.toHaveBeenCalled();
 		expect(result).toMatchObject({ ...expected, scan: null });
 	});
@@ -405,7 +405,7 @@ describe("exploreDisclosure", () => {
 		expect(result.restoration).toEqual({ restored: true, mismatches: [] });
 		expect(result.blocked.requests).toEqual([POST, POST]);
 		expect(result.blocked.requestCount).toBe(2);
-		expect(fake.page.expanded).toBe("false");
+		expect(fake.page.active).toBe("false");
 	});
 
 	it("stops a control whose popup the adaptor saw but could not stop, without scanning, and restores it", async () => {
@@ -426,7 +426,7 @@ describe("exploreDisclosure", () => {
 		expect(result.stopped).toEqual({ reason: "popup-escaped" });
 		expect(result.restoration).toEqual({ restored: true, mismatches: [] });
 		expect(result.blocked.requests).toEqual([ESCAPED_POPUP]);
-		expect(fake.page.expanded).toBe("false");
+		expect(fake.page.active).toBe("false");
 	});
 
 	it("reports a popup that escaped while closing in place of any other reason, keeping the scan", async () => {
@@ -520,7 +520,7 @@ describe("exploreDisclosure", () => {
 		expect(scan).toHaveBeenCalledTimes(1);
 		expect(result.stopped).toBeNull();
 		expect(result.blocked).toEqual({ ...NOTHING_BLOCKED, ...blocked });
-		expect(fake.page.expanded).toBe("false");
+		expect(fake.page.active).toBe("false");
 	});
 
 	it("reports did-not-open with the blocked request when the panel never opens", async () => {
@@ -541,11 +541,11 @@ describe("exploreDisclosure", () => {
 			onClick: (page) => {
 				page.block(POST);
 				page.popups += 1;
-				page.expanded = "true";
+				page.active = "true";
 			},
 			onState: (page, reads) => {
 				if (reads > SLOW_OPEN_POLLS) {
-					page.panelRendered = page.expanded === "true";
+					page.surfaceRendered = page.active === "true";
 				}
 			},
 		});
@@ -577,7 +577,7 @@ describe("exploreDisclosure", () => {
 		const fake = fakeAdaptor({ onSnapshot: (page) => page.block(POST) });
 		const result = await explore(fake);
 
-		expect(count(fake.calls, "clickScript")).toBe(2);
+		expect(count(fake.calls, "activateScript")).toBe(2);
 		expect(result.scan).toEqual(SCAN_RESULT);
 		expect(result.stopped).toBeNull();
 		expect(result.blocked.requests).toEqual([POST]);
@@ -587,11 +587,11 @@ describe("exploreDisclosure", () => {
 		let readsAtScan = 0;
 		const fake = fakeAdaptor({
 			onClick: (page) => {
-				page.expanded = "true";
+				page.active = "true";
 			},
 			onState: (page, reads) => {
 				if (reads > SLOW_OPEN_POLLS) {
-					page.panelRendered = page.expanded === "true";
+					page.surfaceRendered = page.active === "true";
 				}
 			},
 		});
@@ -620,7 +620,7 @@ describe("exploreDisclosure", () => {
 		expect(scan).not.toHaveBeenCalled();
 		expect(result.stopped).toEqual({ reason: "did-not-open" });
 		expect(result.scan).toBeNull();
-		expect(fake.page.expanded).toBe("false");
+		expect(fake.page.active).toBe("false");
 	});
 
 	it.each<[string, (page: FakePage) => void]>([
@@ -645,7 +645,7 @@ describe("exploreDisclosure", () => {
 		expect(scan).toHaveBeenCalledTimes(1);
 		expect(result.stopped).toBeNull();
 		expect(result.blocked).not.toEqual(NOTHING_BLOCKED);
-		expect(fake.page.expanded).toBe("false");
+		expect(fake.page.active).toBe("false");
 	});
 
 	it("never clicks a disclosure the page changed before the explorer clicked it", async () => {
@@ -658,8 +658,8 @@ describe("exploreDisclosure", () => {
 		const result = await explore(fake, { timeLimit: SHORT_LIMIT_MS });
 
 		expect(result.stopped).toEqual({ reason: "time-limit" });
-		expect(count(fake.calls, "clickScript")).toBe(0);
-		expect(fake.page.expanded).toBe("true");
+		expect(count(fake.calls, "activateScript")).toBe(0);
+		expect(fake.page.active).toBe("true");
 		expect(result.restoration).toEqual({ restored: true, mismatches: [] });
 	});
 
@@ -670,7 +670,7 @@ describe("exploreDisclosure", () => {
 
 		expect(scan).not.toHaveBeenCalled();
 		expect(result.stopped).toEqual({ reason: "did-not-open" });
-		expect(count(fake.calls, "clickScript")).toBe(1);
+		expect(count(fake.calls, "activateScript")).toBe(1);
 	});
 
 	it("never restores during a scan", async () => {
@@ -717,7 +717,7 @@ describe("exploreDisclosure", () => {
 		expect(result.stopped).toEqual({ reason: "time-limit" });
 		expect(count(fake.calls, "restoreFocusAndScrollScript")).toBe(1);
 		expect(count(fake.calls, "verifyScript")).toBe(1);
-		expect(fake.page.expanded).toBe("false");
+		expect(fake.page.active).toBe("false");
 	});
 
 	it("stops before clicking when the limit is already spent", async () => {
@@ -725,7 +725,7 @@ describe("exploreDisclosure", () => {
 		const result = await explore(fake, { timeLimit: 0 });
 
 		expect(result.stopped).toEqual({ reason: "time-limit" });
-		expect(count(fake.calls, "clickScript")).toBe(0);
+		expect(count(fake.calls, "activateScript")).toBe(0);
 	});
 
 	it("restores when the scan throws", async () => {
@@ -739,7 +739,7 @@ describe("exploreDisclosure", () => {
 		expect(result.stopped).toEqual({ reason: "scan-failed", message: "axe crashed" });
 		expect(result.scan).toBeNull();
 		expect(count(fake.calls, "restoreFocusAndScrollScript")).toBe(1);
-		expect(fake.page.expanded).toBe("false");
+		expect(fake.page.active).toBe("false");
 	});
 
 	it("reports a mismatch as not restored", async () => {
@@ -773,7 +773,7 @@ describe("exploreDisclosure", () => {
 		const restoredAt = fake.calls.indexOf("restoreFocusAndScrollScript");
 
 		expect(fake.calls.indexOf("nextPaintScript")).toBeGreaterThan(
-			fake.calls.indexOf("clickScript"),
+			fake.calls.indexOf("activateScript"),
 		);
 		expect(fake.calls.slice(restoredAt, restoredAt + 3)).toEqual([
 			"restoreFocusAndScrollScript",
@@ -811,7 +811,7 @@ describe("exploreDisclosure", () => {
 		const fake = fakeAdaptor({ locateThrows: true });
 
 		await expect(explore(fake)).rejects.toThrow("not a valid selector");
-		expect(count(fake.calls, "clickScript")).toBe(0);
+		expect(count(fake.calls, "activateScript")).toBe(0);
 	});
 });
 
@@ -1000,7 +1000,7 @@ describe("exploreDisclosures", () => {
 
 		expect(controls[0]?.result.stopped).toEqual({ reason: "time-limit" });
 		expect(controls[0]?.coverage.outcome).toBe("not-opened");
-		expect(count(fake.calls, "clickScript")).toBe(0);
+		expect(count(fake.calls, "activateScript")).toBe(0);
 	});
 
 	it.each([
@@ -1014,7 +1014,7 @@ describe("exploreDisclosures", () => {
 		]);
 		const clicksBeforeSecond = count(
 			fake.calls.slice(0, fake.calls.lastIndexOf("locateScript")),
-			"clickScript",
+			"activateScript",
 		);
 
 		expect(controls[0]?.result.stopped).toEqual({ reason: "target-changed" });
@@ -1072,7 +1072,7 @@ describe("exploreDisclosures", () => {
 		expect(withPanel.controls[0]?.result.step).toMatchObject({ role: "button", panelId: "ship" });
 
 		const fake = fakeAdaptor();
-		fake.page.panelId = null;
+		fake.page.surfaceId = null;
 		const withoutPanel = await exploreMany(fake, NAMED.slice(0, 1));
 
 		expect(withoutPanel.controls[0]?.result.step?.panelId).toBeNull();

@@ -1,6 +1,11 @@
 import type { InterceptedRequest } from "@a11y-pulse/browser-adaptor";
 import type { DisclosureSkipReason } from "@a11y-pulse/browser-adaptor/dom";
 
+/** The kinds of control the explorer knows. Only disclosures are explored so far. */
+export const CONTROL_KINDS = ["disclosure", "tab", "dialog"] as const;
+
+export type ControlKind = (typeof CONTROL_KINDS)[number];
+
 export type IneligibleReason =
 	| "not-collapsed"
 	| "submits-form"
@@ -42,9 +47,10 @@ export type Located =
 	| { found: "one"; trigger: LocatedTrigger; ineligible: IneligibleReason | null };
 
 export type PageSnapshot = {
-	expanded: string | null;
-	/** Null when `aria-controls` names nothing that resolves. */
-	panelRendered: boolean | null;
+	/** The trigger's state attribute, `aria-expanded` for a disclosure. Null once it is gone. */
+	active: string | null;
+	/** Whether the content the trigger reveals is rendered. Null when none resolves. */
+	surfaceRendered: boolean | null;
 	scrollX: number;
 	scrollY: number;
 	/** Popups the in-page guard has stopped so far. */
@@ -52,12 +58,15 @@ export type PageSnapshot = {
 };
 
 export type PageState = {
-	expanded: string | null;
-	panelRendered: boolean | null;
-	/** The id of the first `aria-controls` element that resolves, or null. */
-	panelId: string | null;
+	active: string | null;
+	surfaceRendered: boolean | null;
+	/** The surface's id or null. A disclosure's is its first `aria-controls` id that resolves. */
+	surfaceId: string | null;
 	popups: number;
 };
+
+/** Which stashed element `activateScript` activates. Nothing is stashed as a restorer yet. */
+export type ActivationTarget = "trigger" | "restorer";
 
 export const RESTORE_CHECKS = ["expanded", "panel", "focus", "scroll"] as const;
 

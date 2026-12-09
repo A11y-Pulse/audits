@@ -201,6 +201,48 @@ export function controlledElements(element: Element): Element[] {
 	return found;
 }
 
+/** Whether the element is disabled, `aria-disabled`, inert or inside a disabled fieldset. */
+export function isDisabledControl(element: Element): boolean {
+	return (
+		(element as HTMLButtonElement).disabled === true ||
+		element.getAttribute("aria-disabled") === "true" ||
+		element.closest("[inert]") !== null ||
+		element.closest("fieldset[disabled]") !== null
+	);
+}
+
+/**
+ * Whether the element holds a checked state. Operating it changes the value, and Enter in a native
+ * one submits its form. Calls `ariaRole`, which must be composed with it.
+ */
+export function isCheckableControl(element: Element): boolean {
+	const CHECKABLE_ROLES = ["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"];
+
+	if (element instanceof HTMLInputElement) {
+		return element.type === "checkbox" || element.type === "radio";
+	}
+
+	const elementRole = ariaRole(element);
+
+	return elementRole !== null && CHECKABLE_ROLES.includes(elementRole);
+}
+
+/**
+ * Whether the element takes typed text, so it opens by typing or arrow keys, not Enter. Calls
+ * `ariaRole`, which must be composed with it.
+ */
+export function isTextEntryControl(element: Element): boolean {
+	if (ariaRole(element) === "combobox" || element instanceof HTMLTextAreaElement) {
+		return true;
+	}
+
+	if (element instanceof HTMLInputElement) {
+		return !["button", "checkbox", "radio"].includes(element.type);
+	}
+
+	return element instanceof HTMLElement && element.isContentEditable;
+}
+
 /**
  * Find the page's disclosure triggers, in document order, and sort them into those that are safe
  * to operate and those to leave alone, with the reason.
@@ -237,42 +279,9 @@ export function findDisclosureTriggers(
 		"row",
 		"gridcell",
 	]);
-	const CHECKABLE = new Set(["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"]);
 	const riskyName = options.riskyNamePattern ? new RegExp(options.riskyNamePattern, "i") : null;
 	const FOCUSABLE =
 		"a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=''],[contenteditable=true]";
-
-	/** A control that holds a value. Operating it changes the value, and Enter in a native one submits. */
-	function isCheckable(element: Element): boolean {
-		if (element instanceof HTMLInputElement) {
-			return element.type === "checkbox" || element.type === "radio";
-		}
-
-		const elementRole = ariaRole(element);
-
-		return elementRole !== null && CHECKABLE.has(elementRole);
-	}
-
-	function isTextEntry(element: Element): boolean {
-		if (ariaRole(element) === "combobox" || element instanceof HTMLTextAreaElement) {
-			return true;
-		}
-
-		if (element instanceof HTMLInputElement) {
-			return !["button", "checkbox", "radio"].includes(element.type);
-		}
-
-		return element instanceof HTMLElement && element.isContentEditable;
-	}
-
-	function isDisabled(element: Element): boolean {
-		return (
-			(element as HTMLButtonElement).disabled === true ||
-			element.getAttribute("aria-disabled") === "true" ||
-			element.closest("[inert]") !== null ||
-			element.closest("fieldset[disabled]") !== null
-		);
-	}
 
 	function isButtonLike(element: Element): boolean {
 		const tag = element.localName;
@@ -312,7 +321,7 @@ export function findDisclosureTriggers(
 			(elementRole !== null && NOT_A_DISCLOSURE.has(elementRole)) ||
 			popup === "dialog" ||
 			!isButtonLike(element) ||
-			isTextEntry(element)
+			isTextEntryControl(element)
 		) {
 			return false;
 		}
@@ -357,15 +366,15 @@ export function findDisclosureTriggers(
 			return "hidden";
 		}
 
-		if (isDisabled(element)) {
+		if (isDisabledControl(element)) {
 			return "disabled";
 		}
 
-		if (isCheckable(element)) {
+		if (isCheckableControl(element)) {
 			return "checkable";
 		}
 
-		if (isTextEntry(element)) {
+		if (isTextEntryControl(element)) {
 			return "text-entry";
 		}
 
@@ -425,5 +434,8 @@ export const DISCLOSURE_TRIGGER_HELPERS: PageFunction[] = [
 	ariaRole,
 	triggerRole,
 	controlledElements,
+	isDisabledControl,
+	isCheckableControl,
+	isTextEntryControl,
 	findDisclosureTriggers,
 ];

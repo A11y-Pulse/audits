@@ -1,5 +1,7 @@
 import * as dom from "@a11y-pulse/browser-adaptor/dom";
 import type {
+	ActivationTarget,
+	ControlKind,
 	DiscoveredPage,
 	DiscoverySkipReason,
 	IneligibleReason,
@@ -56,6 +58,8 @@ export function signatureHash(groupKey: string): string {
 
 type ExplorerStash = {
 	trigger: HTMLElement | null;
+	/** The kind the trigger was located as. */
+	kind: ControlKind;
 	focused: Element | null;
 	/** Puts back, in reverse, each thing the popup guard changed. */
 	unguard?: (() => void)[];
@@ -65,7 +69,7 @@ type ExplorerStash = {
 /** The explorer's state on `window[stashKey]`, created on first use. */
 function explorerStash(stashKey: string): ExplorerStash {
 	const store = window as unknown as Record<string, ExplorerStash | undefined>;
-	store[stashKey] ??= { trigger: null, focused: null, popups: 0 };
+	store[stashKey] ??= { trigger: null, kind: "disclosure", focused: null, popups: 0 };
 
 	return store[stashKey];
 }
@@ -98,22 +102,22 @@ function controlledPanel(trigger: Element | null): Element | null {
 }
 
 /**
- * Read the trigger's expanded state, null once it has left the document, and whether the panel it
- * controls now is rendered.
+ * Read the trigger's state attribute, null once it has left the document, and whether the surface
+ * it reveals now is rendered. The surface is resolved afresh, so one mounted on opening is found.
  */
-function readDisclosure(stashKey: string): Pick<PageSnapshot, "expanded" | "panelRendered"> {
+function readSurface(stashKey: string): Pick<PageSnapshot, "active" | "surfaceRendered"> {
 	const { trigger } = explorerStash(stashKey);
-	const panel = controlledPanel(trigger);
+	const surface = controlledPanel(trigger);
 
 	return {
-		expanded: trigger?.isConnected ? trigger.getAttribute("aria-expanded") : null,
-		panelRendered: panel ? isRendered(panel) : null,
+		active: trigger?.isConnected ? trigger.getAttribute("aria-expanded") : null,
+		surfaceRendered: surface ? isRendered(surface) : null,
 	};
 }
 
 /**
- * Find the one element `selector` matches in the main document, say whether it may be opened, and
- * stash it and the focused element.
+ * Find the one element `selector` matches in the main document, say whether it may be opened as a
+ * control of `kind`, and stash it, its kind and the focused element.
  */
 export const locateScript = withHelpers(
 	[
@@ -126,7 +130,11 @@ export const locateScript = withHelpers(
 		triggerRole,
 		groupKey,
 	],
-	function locateScript(selector: string, stashKey: string): Located {
+	function locateScript(
+		selector: string,
+		stashKey: string,
+		kind: ControlKind = "disclosure",
+	): Located {
 		const matches = document.querySelectorAll(selector);
 
 		if (matches.length === 0) {
@@ -140,6 +148,7 @@ export const locateScript = withHelpers(
 		const trigger = matches[0] as HTMLElement;
 		const stash = explorerStash(stashKey);
 		stash.trigger = trigger;
+		stash.kind = kind;
 		stash.focused = document.activeElement;
 
 		const reason = (): IneligibleReason | null => {
@@ -341,10 +350,10 @@ export const guardPopupsScript = withHelpers(
 
 /** The values restoration is checked against. */
 export const snapshotScript = withHelpers(
-	[explorerStash, isRendered, controlledPanel, readDisclosure],
+	[explorerStash, isRendered, controlledPanel, readSurface],
 	function snapshotScript(stashKey: string): PageSnapshot {
 		return {
-			...readDisclosure(stashKey),
+			...readSurface(stashKey),
 			scrollX: window.scrollX,
 			scrollY: window.scrollY,
 			popups: explorerStash(stashKey).popups,
@@ -352,27 +361,28 @@ export const snapshotScript = withHelpers(
 	},
 );
 
-/** Click the stashed trigger from inside the page. */
-export const clickScript = withHelpers(
+/** Click the stashed `target` from inside the page, if it is still in the document. */
+export const activateScript = withHelpers(
 	[explorerStash],
-	function clickScript(stashKey: string): void {
+	function activateScript(stashKey: string, target: ActivationTarget): void {
 		const { trigger } = explorerStash(stashKey);
+		const element = target === "trigger" ? trigger : null;
 
-		if (trigger?.isConnected) {
-			trigger.click();
+		if (element?.isConnected) {
+			element.click();
 		}
 	},
 );
 
-/** The trigger's state now, the id of the panel it resolved, and how many popups have been stopped. */
+/** The trigger's state now, the id of its surface and how many popups have been stopped. */
 export const stateScript = withHelpers(
-	[explorerStash, isRendered, controlledPanel, readDisclosure],
+	[explorerStash, isRendered, controlledPanel, readSurface],
 	function stateScript(stashKey: string): PageState {
 		const { trigger, popups } = explorerStash(stashKey);
 
 		return {
-			...readDisclosure(stashKey),
-			panelId: controlledPanel(trigger)?.id ?? null,
+			...readSurface(stashKey),
+			surfaceId: controlledPanel(trigger)?.id ?? null,
 			popups,
 		};
 	},
@@ -407,21 +417,21 @@ export const restoreFocusAndScrollScript = withHelpers(
 
 /** Which of the snapshot's values, and the focused element, differ from before. */
 export const verifyScript = withHelpers(
-	[explorerStash, isRendered, controlledPanel, readDisclosure],
+	[explorerStash, isRendered, controlledPanel, readSurface],
 	function verifyScript(
 		stashKey: string,
 		before: PageSnapshot,
 		tolerance: number,
 	): RestoreMismatch[] {
-		const now = readDisclosure(stashKey);
+		const now = readSurface(stashKey);
 		const expectedFocus = explorerStash(stashKey).focused ?? document.body;
 		const mismatches: RestoreMismatch[] = [];
 
-		if (now.expanded !== before.expanded) {
+		if (now.active !== before.active) {
 			mismatches.push("expanded");
 		}
 
-		if (now.panelRendered !== before.panelRendered) {
+		if (now.surfaceRendered !== before.surfaceRendered) {
 			mismatches.push("panel");
 		}
 

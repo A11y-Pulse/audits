@@ -3,7 +3,7 @@ import * as dom from "@a11y-pulse/browser-adaptor/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as signature from "./page-scripts.js";
 import {
-	clickScript,
+	activateScript,
 	discoverScript,
 	groupKey,
 	guardPopupsScript,
@@ -141,13 +141,13 @@ describe("stateScript", () => {
 			'<button aria-expanded="false" aria-controls="missing ship">x</button><div id="ship"></div>',
 		);
 
-		expect(stateScript(STASH_KEY).panelId).toBe("ship");
+		expect(stateScript(STASH_KEY).surfaceId).toBe("ship");
 	});
 
 	it("gives null when no aria-controls id resolves", () => {
 		locate('<button aria-expanded="false" aria-controls="missing">x</button>');
 
-		expect(stateScript(STASH_KEY).panelId).toBeNull();
+		expect(stateScript(STASH_KEY).surfaceId).toBeNull();
 	});
 });
 
@@ -156,8 +156,8 @@ describe("snapshotScript", () => {
 		locate(TOGGLE_PAGE);
 
 		expect(snapshotScript(STASH_KEY)).toEqual({
-			expanded: "false",
-			panelRendered: false,
+			active: "false",
+			surfaceRendered: false,
 			scrollX: 0,
 			scrollY: 0,
 			popups: 0,
@@ -166,10 +166,10 @@ describe("snapshotScript", () => {
 
 	it("gives null when aria-controls is absent or names nothing", () => {
 		locate('<button aria-expanded="false">x</button>');
-		expect(snapshotScript(STASH_KEY).panelRendered).toBeNull();
+		expect(snapshotScript(STASH_KEY).surfaceRendered).toBeNull();
 
 		locate('<button aria-expanded="false" aria-controls="gone">x</button>');
-		expect(snapshotScript(STASH_KEY).panelRendered).toBeNull();
+		expect(snapshotScript(STASH_KEY).surfaceRendered).toBeNull();
 	});
 
 	it("uses the first controlled element whose ID resolves", () => {
@@ -177,7 +177,7 @@ describe("snapshotScript", () => {
 			'<button aria-expanded="false" aria-controls="missing first second">x</button><section id="first" hidden></section><section id="second"></section>',
 		);
 
-		expect(snapshotScript(STASH_KEY).panelRendered).toBe(false);
+		expect(snapshotScript(STASH_KEY).surfaceRendered).toBe(false);
 	});
 });
 
@@ -356,7 +356,7 @@ describe("popup guard", () => {
 	});
 });
 
-describe("clickScript and stateScript", () => {
+describe("activateScript and stateScript", () => {
 	it("clicks the stashed trigger and reads the open state", () => {
 		locate(TOGGLE_PAGE);
 		const trigger = document.querySelector("button") as HTMLButtonElement;
@@ -365,12 +365,12 @@ describe("clickScript and stateScript", () => {
 			byId("ship").hidden = false;
 		});
 
-		clickScript(STASH_KEY);
+		activateScript(STASH_KEY, "trigger");
 
 		expect(stateScript(STASH_KEY)).toEqual({
-			expanded: "true",
-			panelRendered: true,
-			panelId: "ship",
+			active: "true",
+			surfaceRendered: true,
+			surfaceId: "ship",
 			popups: 0,
 		});
 	});
@@ -382,7 +382,7 @@ describe("clickScript and stateScript", () => {
 		trigger.addEventListener("click", listener);
 		trigger.remove();
 
-		clickScript(STASH_KEY);
+		activateScript(STASH_KEY, "trigger");
 
 		expect(listener).not.toHaveBeenCalled();
 	});
@@ -408,9 +408,9 @@ describe("a panel replaced while open", () => {
 		replacePanel(false);
 
 		expect(stateScript(STASH_KEY)).toEqual({
-			expanded: "true",
-			panelRendered: true,
-			panelId: "ship",
+			active: "true",
+			surfaceRendered: true,
+			surfaceId: "ship",
 			popups: 0,
 		});
 		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["expanded", "panel"]);
@@ -436,9 +436,9 @@ describe("a panel replaced while open", () => {
 		byId("t").remove();
 
 		expect(stateScript(STASH_KEY)).toEqual({
-			expanded: null,
-			panelRendered: false,
-			panelId: "ship",
+			active: null,
+			surfaceRendered: false,
+			surfaceId: "ship",
 			popups: 0,
 		});
 	});
@@ -448,7 +448,7 @@ describe("a panel replaced while open", () => {
 		locateScript("#t", STASH_KEY);
 		replacePanel(false);
 
-		expect(snapshotScript(STASH_KEY).panelRendered).toBe(true);
+		expect(snapshotScript(STASH_KEY).surfaceRendered).toBe(true);
 	});
 });
 
@@ -532,13 +532,13 @@ describe("serialised", () => {
 			locateScript,
 			guardPopupsScript,
 			snapshotScript,
-			clickScript,
+			activateScript,
 			stateScript,
 			restoreFocusAndScrollScript,
 			verifyScript,
 			releaseScript,
 		];
-		const [locate, guard, snapshot, click, state, restore, verify, release] = scripts.map(
+		const [locate, guard, snapshot, activate, state, restore, verify, release] = scripts.map(
 			(script) => new Function(`return (${script.toString()});`)(),
 		);
 		document.body.innerHTML =
@@ -547,7 +547,7 @@ describe("serialised", () => {
 		guard(STASH_KEY);
 		expect(locate("#t", STASH_KEY).trigger.name).toBe("Shipping");
 		const before = snapshot(STASH_KEY);
-		click(STASH_KEY);
+		activate(STASH_KEY, "trigger");
 		expect(state(STASH_KEY).popups).toBe(0);
 		await restore(STASH_KEY, 0, 0);
 		expect(verify(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);

@@ -15,10 +15,17 @@ export {
 	MAX_DEFAULT_TIME_LIMIT_MS,
 	QUIET_AFTER_CLOSE_MS,
 } from "./explore.js";
-export { GROUP_SIGNATURE_PREFIX, groupSignature, signatureHash, stableHash } from "./signature.js";
+export {
+	GROUP_SIGNATURE_PREFIX,
+	GROUP_SIGNATURE_PREFIXES,
+	groupSignature,
+	signatureHash,
+	stableHash,
+} from "./signature.js";
 export type {
 	BlockedSideEffects,
 	ControlCoverage,
+	ControlKind,
 	ControlOutcome,
 	DisclosureCandidate,
 	DiscoverOptions,
@@ -39,3 +46,4 @@ export type {
 	SelectOptions,
 	TriggerInfo,
 } from "./types.js";
+export { CONTROL_KINDS } from "./types.js";
