@@ -204,6 +204,85 @@ describeEachEngine<BrowserAdaptor>(
 			}
 		});
 
+		it.skipIf(engine.driver !== "playwright").each([
+			{ subject: "a form POST", fixture: "popup-form-post" },
+			{ subject: "a form's native submit()", fixture: "popup-form-submit" },
+			{ subject: "a link", fixture: "popup-link" },
+		])("closes a window $subject opened, once released", async ({ fixture }) => {
+			const page = await engine.newPage();
+			const context = (rawPages.get(page.adaptor) as PlaywrightPage).context();
+
+			try {
+				await page.goto(`${server.url}/${fixture}.html`);
+				const tabs = context.pages().length;
+				await clickWhileBlocked(page);
+
+				expect(context.pages()).toHaveLength(tabs);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it.skipIf(engine.driver !== "playwright")(
+			"sends nothing from a window that had not made its request when released",
+			async () => {
+				const page = await engine.newPage();
+
+				// The window sends its request after longer than one settle, with nothing blocking.
+				const afterItsRequest = async (): Promise<void> => {
+					await settle();
+					await settle();
+				};
+
+				try {
+					await page.goto(`${server.url}/popup-late-post.html`);
+					server.requests.length = 0;
+					await page.adaptor.evaluate(clickGo);
+					await afterItsRequest();
+
+					expect(sent("POST", "/order")).toBe(1);
+
+					server.requests.length = 0;
+					const onBlocked = vi.fn();
+					const release = await page.adaptor.blockRequests!(blockUnsafe, onBlocked);
+					await page.adaptor.evaluate(clickGo);
+					// Released once the adaptor has seen the window, before the window's request.
+					await expect.poll(() => onBlocked.mock.calls.length).toBeGreaterThan(0);
+					await release();
+					await afterItsRequest();
+
+					expect(sent("POST", "/order")).toBe(0);
+				} finally {
+					await page.close();
+				}
+			},
+		);
+
+		it.skipIf(engine.driver !== "playwright")(
+			"leaves open a tab the caller opened while blocking",
+			async () => {
+				const page = await engine.newPage();
+				// Playwright gives each harness page a context of its own, so the two tabs need a new one.
+				const context = await (rawPages.get(page.adaptor) as PlaywrightPage)
+					.context()
+					.browser()!
+					.newContext();
+
+				try {
+					const main = await context.newPage();
+					await main.goto(`${server.url}/popup-link.html`);
+					const release = await new PlaywrightAdaptor(main).blockRequests(blockUnsafe, vi.fn());
+					const tab = await context.newPage();
+					await release();
+
+					expect(tab.isClosed()).toBe(false);
+				} finally {
+					await context.close();
+					await page.close();
+				}
+			},
+		);
+
 		it.skipIf(engine.driver !== "playwright")(
 			"lets a window the page opens load once released",
 			async () => {

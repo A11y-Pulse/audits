@@ -68,7 +68,7 @@ Consumers may ignore methods they do not need. `ensureFocusReporting` is best-ef
 
 **Blocking requests.** `blockRequests` reports each request that matches the filter, then aborts it. Call the returned function to release the block. Both adaptors report new popup windows with `popup: true` regardless of the filter.
 
-Playwright intercepts popup requests across the browser context, including the first request, and reports `prevented: true`. It ignores other tabs that were already open. Puppeteer detects a new window after its first request and reports `prevented: false`. Use an in-page popup guard as `@a11y-pulse/state-explorer` does. If `popupEscaped(request)` returns true, the popup may have sent a request.
+Playwright intercepts popup requests across the browser context, including the first request, and reports `prevented: true`. It ignores other tabs that were already open. When the block is released, it first closes each window the page opened while the block was held, so a window that had not made its first request yet never sends it. It leaves open any tab the caller opened. Puppeteer detects a new window after its first request and reports `prevented: false`. Use an in-page popup guard as `@a11y-pulse/state-explorer` does. If `popupEscaped(request)` returns true, the popup may have sent a request.
 
 Both bundled adaptors take a `dismissDialogs` option:
 

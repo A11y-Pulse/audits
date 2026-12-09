@@ -159,6 +159,9 @@ export interface BrowserAdaptor {
 	 * `prevented: false`. Use `popupEscaped` to identify these reports. Existing tabs are unaffected.
 	 *
 	 * Call the returned function to remove the hooks. It resolves after removal and can run twice.
+	 * Playwright first closes each window the page opened while the block was held: one that had
+	 * not made its first request yet would otherwise send it once the hooks are gone. Tabs the
+	 * caller opened are left open.
 	 * The adaptor ignores errors when aborting or forwarding individual requests.
 	 *
 	 * Puppeteer rejects with `RequestBlockingUnavailableError` before installing hooks if the

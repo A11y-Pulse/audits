@@ -265,9 +265,39 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 			} catch {}
 		};
 
+		// Tabs that appeared while the block is held. Those the page opened are closed on release:
+		// one that has not made its first request yet would send it once the routes are gone.
+		const appeared = new Set<Page>();
+		let releasing = false;
+
+		/** Whether the page opened `tab`, itself or through a window it opened. */
+		const openedByPage = async (tab: Page): Promise<boolean> => {
+			for (let opener = await tab.opener(); opener !== null; opener = await opener.opener()) {
+				if (opener === page) {
+					return true;
+				}
+			}
+
+			return false;
+		};
+
+		const closeIfOpenedByPage = async (tab: Page): Promise<void> => {
+			try {
+				if (await openedByPage(tab)) {
+					await tab.close();
+				}
+			} catch {}
+		};
+
 		const onPage = (opened: Page): void => {
 			if (opened === page) {
 				return;
+			}
+
+			if (releasing) {
+				void closeIfOpenedByPage(opened);
+			} else {
+				appeared.add(opened);
 			}
 
 			try {
@@ -279,11 +309,13 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 
 		const release = (): Promise<void> => {
 			released ??= (async () => {
-				context.off("page", onPage);
+				releasing = true;
+				await Promise.all(Array.from(appeared, closeIfOpenedByPage));
 				await Promise.all([
 					page.unroute(EVERY_URL, handler),
 					context.unroute(EVERY_URL, contextHandler),
 				]);
+				context.off("page", onPage);
 			})();
 
 			return released;

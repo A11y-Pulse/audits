@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A new window that POSTs after a while</title></head><body>
+<button id="go" type="button">Order</button>
+<script>
+	// The window opens at once and sends its request later, as a slow one would its first.
+	const POST_AFTER_MS = 300;
+
+	document.getElementById("go").addEventListener("click", () => {
+		const opened = window.open("about:blank");
+		opened.setTimeout(() => opened.fetch("/order", { method: "POST" }), POST_AFTER_MS);
+	});
+</script>
+</body></html>
