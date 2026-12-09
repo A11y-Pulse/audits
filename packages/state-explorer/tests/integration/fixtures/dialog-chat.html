@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A page with a chat widget shown</title><script src="dialogs.js"></script></head><body>
+<button id="help-opener" type="button" aria-haspopup="dialog">Help</button>
+<button id="nothing" type="button" aria-haspopup="dialog">Nothing</button>
+<dialog id="help"><p>Help</p><input name="question"></dialog>
+<aside id="chat" role="dialog" aria-label="Chat" style="position: fixed; right: 1rem; bottom: 1rem">
+	<p>Chat with us</p><input name="message">
+</aside>
+<script>
+	opensModal(document.getElementById("help-opener"), document.getElementById("help"));
+</script>
+</body></html>

@@ -1,7 +1,7 @@
 import type { InterceptedRequest } from "@a11y-pulse/browser-adaptor";
 import type { DisclosureSkipReason } from "@a11y-pulse/browser-adaptor/dom";
 
-/** The kinds of control the explorer knows. Disclosures and tabs are explored so far. */
+/** The kinds of control the explorer knows. */
 export const CONTROL_KINDS = ["disclosure", "tab", "dialog"] as const;
 
 export type ControlKind = (typeof CONTROL_KINDS)[number];
@@ -15,7 +15,9 @@ export type IneligibleReason =
 	/** A tab that is already selected. */
 	| "already-selected"
 	/** A tab that could not be put back: its tablist has no one other usable selected tab. */
-	| "no-selected-tab";
+	| "no-selected-tab"
+	/** A dialog opener with `aria-expanded="true"`, or whose dialog is rendered already. */
+	| "already-open";
 
 export type TriggerInfo = {
 	selector: string;
@@ -50,7 +52,7 @@ export type LocatedTrigger = {
 	selector: string;
 	html: string;
 	name: string;
-	/** The kind's group key: a tab's is `tabGroupKey`, every other kind's `groupKey`. */
+	/** The kind's group key: `tabGroupKey` for a tab, `dialogGroupKey` for a dialog, else `groupKey`. */
 	groupKey: string;
 	role: string | null;
 	/** The kind it was asked to locate, else the kind detected. */
@@ -65,7 +67,7 @@ export type Located =
 export type PageSnapshot = {
 	/** The trigger's state attribute: `aria-selected` for a tab, else `aria-expanded`. Null once it is gone. */
 	active: string | null;
-	/** Whether the content the trigger reveals is rendered. Null when none resolves. */
+	/** Whether the content the trigger reveals, for a dialog the dialog, is rendered. Null when none resolves. */
 	surfaceRendered: boolean | null;
 	scrollX: number;
 	scrollY: number;
@@ -80,7 +82,8 @@ export type PageState = {
 	surfaceRendered: boolean | null;
 	/**
 	 * The surface's id or null. The surface is the first `aria-controls` id that resolves, else for a
-	 * tab the tab panel `aria-labelledby` names it in.
+	 * tab the tab panel `aria-labelledby` names it in. A dialog's is the element its `aria-controls`
+	 * or `commandfor` names while that is rendered, else the last dialog rendered since the snapshot.
 	 */
 	surfaceId: string | null;
 	popups: number;
@@ -89,8 +92,20 @@ export type PageState = {
 /** Which stashed element `activateScript` activates. A tab's restorer is the tab selected before. */
 export type ActivationTarget = "trigger" | "restorer";
 
+/** The ways `dismissScript` closes a dialog, after Escape, in the order they are tried. */
+export type DismissStep = "native-close" | "expanded-trigger" | "dismiss-control";
+
 /** Every restoration check, in the order mismatches are reported. */
-export const RESTORE_CHECKS = ["expanded", "selected", "panel", "focus", "scroll", "url"] as const;
+export const RESTORE_CHECKS = [
+	"expanded",
+	"selected",
+	"panel",
+	"dialog",
+	"background",
+	"focus",
+	"scroll",
+	"url",
+] as const;
 
 export type RestoreMismatch = (typeof RESTORE_CHECKS)[number];
 
@@ -215,7 +230,9 @@ export type DiscoverySkipReason =
 	/** A tab whose tablist has no one other usable selected tab to put it back with. */
 	| "no-selected-tab"
 	/** A tab past the first `maxTabsPerTablist` of its tablist. */
-	| "tablist-cap";
+	| "tablist-cap"
+	/** A dialog opener with `aria-expanded="true"`, or whose dialog is rendered already. */
+	| "already-open";
 
 /** Where a control sits, for a person-facing label. Never part of the group key. */
 export type Place = { landmark: string | null; heading: string | null };

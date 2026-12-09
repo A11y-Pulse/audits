@@ -8,6 +8,7 @@ import {
 import { nextPaintScript, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
 import {
 	activateScript,
+	dismissScript,
 	guardPopupsScript,
 	locateScript,
 	releaseScript,
@@ -19,26 +20,28 @@ import {
 	verifyScript,
 } from "./page-scripts.js";
 import { groupSignature } from "./signature.js";
-import type {
-	ActivationTarget,
-	BlockedSideEffects,
-	ControlCandidate,
-	ControlCoverage,
-	ControlKind,
-	ControlOutcome,
-	ExplorationResult,
-	ExplorationStop,
-	ExploreControl,
-	ExploreControlOptions,
-	ExploreControlsOptions,
-	ExploreControlsResult,
-	ExploredControl,
-	Located,
-	PageSnapshot,
-	PageState,
-	ReproductionStep,
-	RestoreMismatch,
-	TriggerInfo,
+import {
+	type ActivationTarget,
+	type BlockedSideEffects,
+	CONTROL_KINDS,
+	type ControlCandidate,
+	type ControlCoverage,
+	type ControlKind,
+	type ControlOutcome,
+	type DismissStep,
+	type ExplorationResult,
+	type ExplorationStop,
+	type ExploreControl,
+	type ExploreControlOptions,
+	type ExploreControlsOptions,
+	type ExploreControlsResult,
+	type ExploredControl,
+	type Located,
+	type PageSnapshot,
+	type PageState,
+	type ReproductionStep,
+	type RestoreMismatch,
+	type TriggerInfo,
 } from "./types.js";
 
 export const DEFAULT_TIME_LIMIT_MS = 10_000;
@@ -49,8 +52,16 @@ export const MAX_BLOCKED_REQUESTS = 20;
 /** Keep blocking requests from delayed click handlers during restoration. */
 export const QUIET_AFTER_CLOSE_MS = 100;
 
-/** The longest wait for a tab's panel to settle once it is open. */
+/** The longest wait for a tab's panel or a dialog to settle once it is open. */
 export const SETTLE_SURFACE_MS = 500;
+
+/**
+ * The names of a control inside a dialog that closes it, as the source of a case-insensitive
+ * pattern: Close, Dismiss or Cancel, maybe followed by dialog, modal, window or popup, or a lone
+ * multiplication sign or cross.
+ */
+export const DEFAULT_DISMISS_NAME_PATTERN =
+	"^(close|dismiss|cancel)( (this )?(dialog|modal|window|popup))?$|^[×✕✖]$";
 
 const OPEN_TIMEOUT_MS = 1_000;
 const SCROLL_TOLERANCE_PX = 1;
@@ -77,47 +88,55 @@ function activate(target: ActivationTarget): CloseStep {
 	};
 }
 
+/** Press Escape, the one key the explorer sends. It goes to whatever has focus. */
+const pressEscape: CloseStep = async (adaptor) => {
+	await adaptor.pressKey("Escape");
+
+	return true;
+};
+
+/** Try one of a dialog's in-page close steps, which resolves to whether it found anything to do. */
+function dismiss(step: DismissStep): CloseStep {
+	return (adaptor) =>
+		adaptor.evaluate(dismissScript, STASH_KEY, step, DEFAULT_DISMISS_NAME_PATTERN);
+}
+
 /**
  * How each kind is put back: steps tried in order while the control is not settled. A tab is put
- * back by activating the tab that was selected before. Dialogs are not explored yet, so they have
- * none, are never open and never settled.
+ * back by activating the tab that was selected before. A dialog is closed by the first step that
+ * works: Escape, its own `close()`, its trigger while that is expanded, then a control inside it
+ * that dismisses it.
  */
 const CLOSE_STEPS: Readonly<Record<ControlKind, readonly CloseStep[]>> = {
 	disclosure: [activate("trigger")],
 	tab: [activate("restorer")],
-	dialog: [],
+	dialog: [
+		pressEscape,
+		dismiss("native-close"),
+		dismiss("expanded-trigger"),
+		dismiss("dismiss-control"),
+	],
 };
-
-/** The kinds `exploreControls` takes. */
-const EXPLORABLE_KINDS: readonly ControlKind[] = ["disclosure", "tab"];
 
 /** The checks each kind's restoration is verified by, in report order, all reported when verifying throws. */
 const CHECKS_BY_KIND: Readonly<Record<ControlKind, readonly RestoreMismatch[]>> = {
 	disclosure: ["expanded", "panel", "focus", "scroll", "url"],
 	tab: ["selected", "panel", "focus", "scroll", "url"],
-	dialog: ["expanded", "focus", "scroll", "url"],
+	dialog: ["expanded", "dialog", "background", "focus", "scroll", "url"],
 };
 
-/** Whether the control shows its surface. */
+/** Whether the control shows its surface. A dialog shows it whatever its trigger says. */
 function isOpen(kind: ControlKind, state: Surface): boolean {
-	switch (kind) {
-		case "disclosure":
-		case "tab":
-			return state.active === "true" && state.surfaceRendered !== false;
-		default:
-			return false;
-	}
+	return kind === "dialog"
+		? state.surfaceRendered === true
+		: state.active === "true" && state.surfaceRendered !== false;
 }
 
 /** Whether the control is as it was at the snapshot, before its first activation. */
 function isSettled(kind: ControlKind, state: Surface, before: Surface): boolean {
-	switch (kind) {
-		case "disclosure":
-		case "tab":
-			return state.active === before.active && state.surfaceRendered === before.surfaceRendered;
-		default:
-			return false;
-	}
+	return kind === "dialog"
+		? state.surfaceRendered !== true
+		: state.active === before.active && state.surfaceRendered === before.surfaceRendered;
 }
 
 /** Whether the kind's surface is let settle before the scan. A disclosure's is scanned at once. */
@@ -290,11 +309,11 @@ function refuseAll<T>(
 	};
 }
 
-/** Refuse, before touching the page, a control whose kind cannot be explored. */
+/** Refuse, before touching the page, a control whose kind the explorer does not know. */
 function checkKinds(controls: readonly ExploreControl[]): void {
 	for (const { kind } of controls) {
-		if (kind !== undefined && !EXPLORABLE_KINDS.includes(kind)) {
-			throw new RangeError(`kind must be one of ${EXPLORABLE_KINDS.join(", ")}, not ${kind}.`);
+		if (kind !== undefined && !CONTROL_KINDS.includes(kind)) {
+			throw new RangeError(`kind must be one of ${CONTROL_KINDS.join(", ")}, not ${kind}.`);
 		}
 	}
 }

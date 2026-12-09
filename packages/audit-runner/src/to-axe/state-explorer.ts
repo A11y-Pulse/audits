@@ -132,12 +132,15 @@ const INELIGIBLE: Record<IneligibleReason, string> = {
 	"already-selected": "This tab is already selected, so it was not opened.",
 	"no-selected-tab":
 		"This tab could not be put back, as its tablist has no one other selected tab to select again, so it was not opened.",
+	"already-open": "This control's dialog is already open, so it was not opened.",
 };
 
 const MISMATCHES: Record<RestoreMismatch, string> = {
 	expanded: "aria-expanded",
 	selected: "aria-selected",
 	panel: "panel visibility",
+	dialog: "whether a dialog is shown",
+	background: "the locks a dialog set on the page behind it",
 	focus: "focus",
 	scroll: "the scroll position",
 	url: "the URL",

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A dialog opened by a command that Escape cannot close</title><script src="dialogs.js"></script></head><body>
+<main>
+	<button id="newsletter-opener" commandfor="newsletter" command="show-modal">Newsletter</button>
+	<dialog id="newsletter" aria-label="Newsletter">
+		<p>Sign up for the newsletter.</p>
+		<label>Email <input name="email" type="email"></label>
+	</dialog>
+</main>
+<script>
+	// Escape never closes it, so only `close()` does. The Escape key is cancelled before it reaches
+	// the dialog, and a `cancel` that gets through anyway is cancelled too, as engines differ in
+	// which one stops a modal dialog closing. Escapes and close() calls are counted.
+	const newsletter = document.getElementById("newsletter");
+	const close = newsletter.close;
+	window.escapes = 0;
+	window.closeCalls = 0;
+	window.addEventListener(
+		"keydown",
+		(event) => {
+			if (event.key === "Escape") {
+				window.escapes += 1;
+				event.preventDefault();
+			}
+		},
+		true,
+	);
+	newsletter.addEventListener("cancel", (event) => event.preventDefault());
+	newsletter.close = function (...args) {
+		window.closeCalls += 1;
+
+		return close.apply(this, args);
+	};
+	invokeCommandsOnClick();
+</script>
+</body></html>

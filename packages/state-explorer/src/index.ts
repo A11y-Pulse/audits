@@ -10,6 +10,7 @@ export {
 } from "./discover.js";
 export {
 	controlFromCandidate,
+	DEFAULT_DISMISS_NAME_PATTERN,
 	DEFAULT_TIME_LIMIT_MS,
 	defaultTimeLimit,
 	exploreControl,

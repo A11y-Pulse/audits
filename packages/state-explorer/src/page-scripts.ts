@@ -4,6 +4,7 @@ import type {
 	ControlKind,
 	DiscoveredPage,
 	DiscoverySkipReason,
+	DismissStep,
 	IneligibleReason,
 	Located,
 	PageSnapshot,
@@ -20,8 +21,10 @@ const {
 	excludedElements,
 	findDisclosureTriggers,
 	getSelector,
+	isCheckableControl,
 	isDisabledControl,
 	isShown,
+	isTextEntryControl,
 	navigatesAway,
 	nextPaintScript,
 	submitsForm,
@@ -59,6 +62,14 @@ export function signatureHash(groupKey: string): string {
 	return stableHash(groupKey).toString(HEX).padStart(HEX_DIGITS, "0");
 }
 
+/** What a dialog can lock behind it, as it was at the snapshot. */
+type Background = {
+	/** Each element child of `body`, held by reference, with its `lockOf`. */
+	children: { element: Element; lock: string }[];
+	/** `rootLocks`. */
+	roots: string;
+};
+
 type ExplorerStash = {
 	trigger: HTMLElement | null;
 	/** The kind the trigger was located as. */
@@ -66,6 +77,12 @@ type ExplorerStash = {
 	/** What puts the trigger back: for a tab, the tab that was selected when it was located. */
 	restorer: HTMLElement | null;
 	focused: Element | null;
+	/** For a dialog, the dialog elements rendered at the snapshot. None of them is its surface. */
+	shownDialogs: Element[];
+	/** For a dialog, what it could lock behind it, as at the snapshot. */
+	background: Background | null;
+	/** For a dialog, the child of `body` that held it when it was last read as rendered. */
+	dialogRoot: Element | null;
 	/** Puts back, in reverse, each thing the popup guard changed. */
 	unguard?: (() => void)[];
 	popups: number;
@@ -79,6 +96,9 @@ function explorerStash(stashKey: string): ExplorerStash {
 		kind: "disclosure",
 		restorer: null,
 		focused: null,
+		shownDialogs: [],
+		background: null,
+		dialogRoot: null,
 		popups: 0,
 	};
 
@@ -148,10 +168,151 @@ function selectedTabOf(tab: Element): Element | null {
 	return selected.length === 1 ? selected[0]! : null;
 }
 
+/** Whether the element is a `<dialog>` or has the explicit role `dialog` or `alertdialog`. Calls `ariaRole`. */
+function isDialogElement(element: Element): boolean {
+	const role = ariaRole(element);
+
+	return element.localName === "dialog" || role === "dialog" || role === "alertdialog";
+}
+
+/** The main document's dialog elements, in document order. Calls `ariaRole` and `isDialogElement`. */
+function dialogElements(): Element[] {
+	return Array.from(document.querySelectorAll("dialog, [role]")).filter((element) =>
+		isDialogElement(element),
+	);
+}
+
+/**
+ * The element a dialog opener names: the first `aria-controls` id that resolves to a dialog
+ * element, else the element its `commandfor` names, else the first `aria-controls` id that
+ * resolves. Calls `ariaRole` and `isDialogElement`.
+ */
+function referencedDialog(trigger: Element | null): Element | null {
+	const commandFor = trigger?.getAttribute("commandfor");
+	const controlled = (trigger?.getAttribute("aria-controls") ?? "").split(/\s+/).flatMap((id) => {
+		const element = id ? document.getElementById(id) : null;
+
+		return element ? [element] : [];
+	});
+
+	return (
+		controlled.find((element) => isDialogElement(element)) ??
+		(commandFor ? document.getElementById(commandFor) : null) ??
+		controlled[0] ??
+		null
+	);
+}
+
+/**
+ * Whether the element's markup says it opens a dialog: `aria-haspopup="dialog"`, a `<button>` with
+ * `command="show-modal"` whose `commandfor` names a `<dialog>`, or an `aria-controls` id that names
+ * a dialog element. Calls `ariaRole` and `isDialogElement`.
+ */
+function opensDialog(element: Element): boolean {
+	const lowered = (name: string): string | undefined =>
+		element.getAttribute(name)?.trim().toLowerCase();
+	const commandFor = element.getAttribute("commandfor");
+
+	if (lowered("aria-haspopup") === "dialog") {
+		return true;
+	}
+
+	if (
+		element.localName === "button" &&
+		commandFor &&
+		lowered("command") === "show-modal" &&
+		document.getElementById(commandFor)?.localName === "dialog"
+	) {
+		return true;
+	}
+
+	return (element.getAttribute("aria-controls") ?? "").split(/\s+/).some((id) => {
+		const target = id ? document.getElementById(id) : null;
+
+		return target !== null && isDialogElement(target);
+	});
+}
+
+/**
+ * Whether a dialog opener's dialog is open already: it has `aria-expanded="true"`, or the element
+ * it names is rendered. Calls `ariaRole`, `isDialogElement`, `referencedDialog` and `isRendered`.
+ */
+function dialogOpenAlready(trigger: Element): boolean {
+	const referenced = referencedDialog(trigger);
+
+	return (
+		trigger.getAttribute("aria-expanded") === "true" ||
+		(referenced !== null && isRendered(referenced))
+	);
+}
+
+/** What a dialog sets to hide or lock the element, as one string: `inert`, `aria-hidden`, `data-aria-hidden`. */
+function lockOf(element: Element): string {
+	return JSON.stringify([
+		element.hasAttribute("inert"),
+		element.getAttribute("aria-hidden"),
+		element.getAttribute("data-aria-hidden"),
+	]);
+}
+
+/**
+ * What a dialog sets to stop scrolling or pointing, as one string: the computed `overflow-x`,
+ * `overflow-y` and `pointer-events` of `html` and `body`.
+ */
+function rootLocks(): string {
+	const LOCK_PROPERTIES = ["overflow-x", "overflow-y", "pointer-events"];
+
+	return JSON.stringify(
+		[document.documentElement, document.body].map((root) => {
+			const style = root ? getComputedStyle(root) : null;
+
+			return LOCK_PROPERTIES.map((property) => style?.getPropertyValue(property) ?? null);
+		}),
+	);
+}
+
+/** What a dialog could lock behind it now. Calls `lockOf` and `rootLocks`. */
+function backgroundOf(): Background {
+	return {
+		children: Array.from(document.body?.children ?? [], (element) => ({
+			element,
+			lock: lockOf(element),
+		})),
+		roots: rootLocks(),
+	};
+}
+
+/**
+ * Whether something `before` recorded is locked differently now: a child still in the document,
+ * other than `dialogRoot`, or a root. Elements added since are not looked at, so a portal root left
+ * behind is not a lock. Nor is the child that holds the dialog, which a library may hide as it hides
+ * the dialog. Calls `lockOf` and `rootLocks`.
+ */
+function backgroundChanged(before: Background, dialogRoot: Element | null): boolean {
+	return (
+		rootLocks() !== before.roots ||
+		before.children.some(
+			({ element, lock }) =>
+				element !== dialogRoot && element.isConnected && lockOf(element) !== lock,
+		)
+	);
+}
+
+/** The child of `body` that is or holds the element, or null outside `body`. */
+function bodyChildOf(element: Element): Element | null {
+	let child: Element | null = element;
+
+	while (child && child.parentElement !== document.body) {
+		child = child.parentElement;
+	}
+
+	return child;
+}
+
 /**
  * The kind the element's markup says it is, trying each of `kinds` in the order tab, dialog,
  * disclosure. A disclosure takes anything, so null only when `kinds` leaves it out. Calls
- * `ariaRole`.
+ * `ariaRole`, `isDialogElement` and `opensDialog`.
  */
 export function controlKind(
 	element: Element,
@@ -161,17 +322,39 @@ export function controlKind(
 		return "tab";
 	}
 
-	// No markup is taken for a dialog opener yet. Its rule goes here, ahead of the disclosure.
+	if (kinds.includes("dialog") && opensDialog(element)) {
+		return "dialog";
+	}
 
 	return kinds.includes("disclosure") ? "disclosure" : null;
 }
 
 /**
  * What the trigger reveals: the first element its `aria-controls` names that exists in the live
- * document, else for a tab the tab panel whose `aria-labelledby` names the tab. Calls
- * `controlledPanel` and `ariaRole`.
+ * document, else for a tab the tab panel whose `aria-labelledby` names the tab. A dialog's is the
+ * element it names while that is rendered, else the last dialog element rendered that is not one
+ * of `shownDialogs`, else the element it names. Calls `isRendered`, `controlledPanel`, `ariaRole`,
+ * `isDialogElement`, `dialogElements` and `referencedDialog`.
  */
-function surfaceOf(trigger: Element | null, kind: ControlKind): Element | null {
+function surfaceOf(
+	trigger: Element | null,
+	kind: ControlKind,
+	shownDialogs: readonly Element[] = [],
+): Element | null {
+	if (kind === "dialog") {
+		const referenced = referencedDialog(trigger);
+
+		if (referenced && isRendered(referenced)) {
+			return referenced;
+		}
+
+		const opened = dialogElements().filter(
+			(element) => isRendered(element) && !shownDialogs.includes(element),
+		);
+
+		return opened.at(-1) ?? referenced;
+	}
+
 	const controlled = controlledPanel(trigger);
 
 	if (controlled || kind !== "tab" || !trigger?.id) {
@@ -194,8 +377,8 @@ function surfaceOf(trigger: Element | null, kind: ControlKind): Element | null {
  * it reveals now is rendered. The surface is resolved afresh, so one mounted on opening is found.
  */
 function readSurface(stashKey: string): Pick<PageSnapshot, "active" | "surfaceRendered"> {
-	const { trigger, kind } = explorerStash(stashKey);
-	const surface = surfaceOf(trigger, kind);
+	const { trigger, kind, shownDialogs } = explorerStash(stashKey);
+	const surface = surfaceOf(trigger, kind, shownDialogs);
 	const state = kind === "tab" ? "aria-selected" : "aria-expanded";
 
 	return {
@@ -210,6 +393,9 @@ const SURFACE_HELPERS = [
 	isRendered,
 	controlledPanel,
 	ariaRole,
+	isDialogElement,
+	dialogElements,
+	referencedDialog,
 	surfaceOf,
 	readSurface,
 ];
@@ -235,6 +421,11 @@ export const locateScript = withHelpers(
 		tabsOf,
 		selectedTabOf,
 		tabGroupKey,
+		isDialogElement,
+		referencedDialog,
+		opensDialog,
+		dialogOpenAlready,
+		dialogGroupKey,
 		controlKind,
 	],
 	function locateScript(
@@ -260,6 +451,9 @@ export const locateScript = withHelpers(
 		stash.kind = locatedKind;
 		stash.restorer = restorer;
 		stash.focused = document.activeElement;
+		stash.shownDialogs = [];
+		stash.background = null;
+		stash.dialogRoot = null;
 
 		/** Why the explorer may not activate the element, whatever its kind, or null. */
 		const unusable = (element: HTMLElement): IneligibleReason | null => {
@@ -289,11 +483,19 @@ export const locateScript = withHelpers(
 					}
 
 					return unusable(trigger) ?? (restorer && !unusable(restorer) ? null : "no-selected-tab");
+				case "dialog":
+					return dialogOpenAlready(trigger) ? "already-open" : unusable(trigger);
 				default:
 					return trigger.getAttribute("aria-expanded") !== "false"
 						? "not-collapsed"
 						: unusable(trigger);
 			}
+		};
+
+		const keys: Record<ControlKind, (element: Element) => string> = {
+			disclosure: groupKey,
+			tab: tabGroupKey,
+			dialog: dialogGroupKey,
 		};
 
 		return {
@@ -302,7 +504,7 @@ export const locateScript = withHelpers(
 				selector,
 				html: (trigger.cloneNode(false) as Element).outerHTML,
 				name: triggerName(trigger),
-				groupKey: locatedKind === "tab" ? tabGroupKey(trigger) : groupKey(trigger),
+				groupKey: keys[locatedKind](trigger),
 				role: triggerRole(trigger),
 				kind: locatedKind,
 			},
@@ -471,10 +673,20 @@ export const guardPopupsScript = withHelpers(
 	},
 );
 
-/** The values restoration is checked against. */
+/**
+ * The values restoration is checked against. For a dialog, also stash the dialog elements rendered
+ * now and what it could lock, by reference.
+ */
 export const snapshotScript = withHelpers(
-	SURFACE_HELPERS,
+	[...SURFACE_HELPERS, lockOf, rootLocks, backgroundOf],
 	function snapshotScript(stashKey: string): PageSnapshot {
+		const stash = explorerStash(stashKey);
+
+		if (stash.kind === "dialog") {
+			stash.shownDialogs = dialogElements().filter((element) => isRendered(element));
+			stash.background = backgroundOf();
+		}
+
 		return {
 			...readSurface(stashKey),
 			scrollX: window.scrollX,
@@ -528,17 +740,23 @@ export const activateScript = withHelpers(
 	},
 );
 
-/** The trigger's state now, the id of its surface and how many popups have been stopped. */
+/**
+ * The trigger's state now, the id of its surface and how many popups have been stopped. A dialog
+ * read as rendered has the child of `body` that holds it stashed, as it may be gone by the check.
+ */
 export const stateScript = withHelpers(
-	SURFACE_HELPERS,
+	[...SURFACE_HELPERS, bodyChildOf],
 	function stateScript(stashKey: string): PageState {
-		const { trigger, kind, popups } = explorerStash(stashKey);
+		const stash = explorerStash(stashKey);
+		const { trigger, kind, shownDialogs, popups } = stash;
+		const surface = surfaceOf(trigger, kind, shownDialogs);
+		const state = readSurface(stashKey);
 
-		return {
-			...readSurface(stashKey),
-			surfaceId: surfaceOf(trigger, kind)?.id || null,
-			popups,
-		};
+		if (kind === "dialog" && surface && state.surfaceRendered) {
+			stash.dialogRoot = bodyChildOf(surface);
+		}
+
+		return { ...state, surfaceId: surface?.id || null, popups };
 	},
 );
 
@@ -553,8 +771,8 @@ export const settleSurfaceScript = withHelpers(
 		const until = performance.now() + limit;
 
 		const settled = (): boolean => {
-			const { trigger, kind } = explorerStash(stashKey);
-			const surface = surfaceOf(trigger, kind);
+			const { trigger, kind, shownDialogs } = explorerStash(stashKey);
+			const surface = surfaceOf(trigger, kind, shownDialogs);
 
 			if (!surface) {
 				return true;
@@ -589,6 +807,101 @@ export const settleSurfaceScript = withHelpers(
 				});
 			});
 		}
+	},
+);
+
+/**
+ * Try `step` to close the stashed dialog and say whether it did anything. `native-close` closes the
+ * surface if it is an open `<dialog>`. `expanded-trigger` clicks the trigger if it is still in the
+ * document with `aria-expanded="true"`. `dismiss-control` clicks the first rendered, enabled element
+ * inside the surface whose name `dismissNamePattern` matches and that is button-like or a dismiss
+ * hook, or that is a dismiss hook with no name, as long as it does not link away and submits no
+ * form but one whose method is `dialog`. A hook with any other name, such as Delete, is left alone.
+ */
+export const dismissScript = withHelpers(
+	[...SURFACE_HELPERS, navigatesAway, submitsForm, triggerName, isDisabledControl],
+	function dismissScript(stashKey: string, step: DismissStep, dismissNamePattern: string): boolean {
+		const DISMISS_HOOKS =
+			'[data-bs-dismiss="modal"], [data-dismiss="modal"], [data-a11y-dialog-hide], [data-micromodal-close]';
+		const CLOSE_COMMANDS = ["close", "request-close"];
+		const { trigger, kind, shownDialogs } = explorerStash(stashKey);
+		const surface = surfaceOf(trigger, kind, shownDialogs);
+
+		if (step === "native-close") {
+			const dialog = surface as HTMLDialogElement | null;
+
+			if (dialog?.localName !== "dialog" || typeof dialog.close !== "function" || !dialog.open) {
+				return false;
+			}
+
+			dialog.close();
+
+			return true;
+		}
+
+		if (step === "expanded-trigger") {
+			if (!trigger?.isConnected || trigger.getAttribute("aria-expanded") !== "true") {
+				return false;
+			}
+
+			trigger.click();
+
+			return true;
+		}
+
+		const dismissName = new RegExp(dismissNamePattern, "i");
+		// Matched as `button[command="close" i]` would be: lower-cased, not trimmed.
+		const hook = (element: Element): boolean =>
+			element.matches(DISMISS_HOOKS) ||
+			(element.localName === "button" &&
+				CLOSE_COMMANDS.includes(element.getAttribute("command")?.toLowerCase() ?? ""));
+		const buttonLike = (element: Element): boolean =>
+			element.localName === "button" ||
+			ariaRole(element) === "button" ||
+			(element instanceof HTMLInputElement && element.type === "button");
+
+		/** Whether clicking it stays on the page: no link away, and no submission but to a dialog. */
+		const safe = (element: Element): boolean => {
+			if (navigatesAway(element)) {
+				return false;
+			}
+
+			if (!submitsForm(element)) {
+				return true;
+			}
+
+			const { form, type } = element as HTMLButtonElement | HTMLInputElement;
+			const method = element.getAttribute("formmethod") ?? form?.getAttribute("method") ?? "";
+
+			// Not trimmed, as the browser would not: " dialog" is a GET.
+			return type !== "reset" && method.toLowerCase() === "dialog";
+		};
+
+		/** Whether its name says it dismisses: a dismiss name, or no name on an icon-only hook. */
+		const dismisses = (element: Element): boolean => {
+			const name = triggerName(element);
+
+			return dismissName.test(name)
+				? buttonLike(element) || hook(element)
+				: name === "" && hook(element);
+		};
+
+		const control = Array.from(surface?.querySelectorAll("*") ?? []).find(
+			(element): element is HTMLElement =>
+				element instanceof HTMLElement &&
+				isRendered(element) &&
+				!isDisabledControl(element) &&
+				safe(element) &&
+				dismisses(element),
+		);
+
+		if (!control) {
+			return false;
+		}
+
+		control.click();
+
+		return true;
 	},
 );
 
@@ -633,16 +946,19 @@ export const restoreFocusAndScrollScript = withHelpers(
 
 /**
  * Which of the snapshot's values, and the focused element, differ from before. A tab also differs
- * when its restorer is not selected.
+ * when its restorer is not selected. A dialog has no `panel` check: it differs when its surface or
+ * any dialog element not rendered at the snapshot is rendered, or when what it could lock behind it
+ * is locked differently, leaving out the child of `body` that held it.
  */
 export const verifyScript = withHelpers(
-	SURFACE_HELPERS,
+	[...SURFACE_HELPERS, lockOf, rootLocks, backgroundChanged],
 	function verifyScript(
 		stashKey: string,
 		before: PageSnapshot,
 		tolerance: number,
 	): RestoreMismatch[] {
-		const { kind, restorer, focused } = explorerStash(stashKey);
+		const { kind, restorer, focused, shownDialogs, background, dialogRoot } =
+			explorerStash(stashKey);
 		const now = readSurface(stashKey);
 		const expectedFocus = focused ?? document.body;
 		const mismatches: RestoreMismatch[] = [];
@@ -659,8 +975,21 @@ export const verifyScript = withHelpers(
 			mismatches.push("expanded");
 		}
 
-		if (now.surfaceRendered !== before.surfaceRendered) {
-			mismatches.push("panel");
+		if (kind !== "dialog") {
+			if (now.surfaceRendered !== before.surfaceRendered) {
+				mismatches.push("panel");
+			}
+		} else {
+			if (
+				now.surfaceRendered === true ||
+				dialogElements().some((element) => isRendered(element) && !shownDialogs.includes(element))
+			) {
+				mismatches.push("dialog");
+			}
+
+			if (!background || backgroundChanged(background, dialogRoot)) {
+				mismatches.push("background");
+			}
 		}
 
 		if ((document.activeElement ?? document.body) !== expectedFocus) {
@@ -759,6 +1088,20 @@ export function tabGroupKey(tab: Element): string {
 }
 
 /**
+ * A dialog opener's group key: `@dialog|#` and the ids its `aria-controls` and `commandfor` name,
+ * digits as in `groupKey`, so every opener of one dialog is one group. With no ids, `@dialog|` and
+ * its `groupKey`. Calls `keyTokens`, `keyClasses` and `groupKey`.
+ */
+export function dialogGroupKey(element: Element): string {
+	const ids = [
+		...(element.getAttribute("aria-controls") ?? "").split(/\s+/),
+		...(element.getAttribute("commandfor") ?? "").split(/\s+/),
+	].filter(Boolean);
+
+	return ids.length > 0 ? `@dialog|#${keyTokens(ids)}` : `@dialog|${groupKey(element)}`;
+}
+
+/**
  * The role of the element's nearest landmark and the text of the nearest heading before it within
  * that landmark (the whole document when there is none), cut to `headingMax` characters.
  */
@@ -849,6 +1192,7 @@ export const discoverScript = withHelpers(
 	[
 		...DISCLOSURE_TRIGGER_HELPERS,
 		getSelector,
+		isRendered,
 		keyTokens,
 		keyClasses,
 		groupKey,
@@ -856,6 +1200,11 @@ export const discoverScript = withHelpers(
 		tabsOf,
 		selectedTabOf,
 		tabGroupKey,
+		isDialogElement,
+		referencedDialog,
+		opensDialog,
+		dialogOpenAlready,
+		dialogGroupKey,
 		controlKind,
 		stableHash,
 		signatureHash,
@@ -874,6 +1223,8 @@ export const discoverScript = withHelpers(
 		const groups = new Map<string, { kind: ControlKind; members: Member[] }>();
 		const reasons = new Map<Element, { kind: ControlKind; reason: DiscoverySkipReason }>();
 		const everything = everyElement(document, []);
+		const excluded = excludedElements(exclude);
+		const riskyName = new RegExp(riskyNamePattern, "i");
 		let found = 0;
 
 		const uniqueSelector = (element: Element): string | null => {
@@ -915,8 +1266,6 @@ export const discoverScript = withHelpers(
 		};
 
 		if (kinds.includes("tab")) {
-			const excluded = excludedElements(exclude);
-			const riskyName = new RegExp(riskyNamePattern, "i");
 			const disabled = (element: Element): boolean =>
 				isDisabledControl(element) || element.hasAttribute("data-disabled");
 			const taken = new Map<Element, number>();
@@ -995,7 +1344,60 @@ export const discoverScript = withHelpers(
 			}
 		}
 
-		// Dialog openers are not found yet, so `dialog` in `kinds` claims nothing.
+		if (kinds.includes("dialog")) {
+			// The disclosure pass's safety checks, from the same helpers, then the dialog's state.
+			const dialogReason = (element: Element): DiscoverySkipReason | null => {
+				if (excluded.has(element)) {
+					return "excluded";
+				}
+
+				if (element.getRootNode() !== document) {
+					return "in-shadow-root";
+				}
+
+				if (!isShown(element)) {
+					return "hidden";
+				}
+
+				if (isDisabledControl(element)) {
+					return "disabled";
+				}
+
+				if (isCheckableControl(element)) {
+					return "checkable";
+				}
+
+				if (isTextEntryControl(element)) {
+					return "text-entry";
+				}
+
+				if (navigatesAway(element)) {
+					return "navigating-link";
+				}
+
+				if (submitsForm(element)) {
+					return "submits-form";
+				}
+
+				if (riskyName.test(triggerName(element))) {
+					return "risky-name";
+				}
+
+				return dialogOpenAlready(element) ? "already-open" : null;
+			};
+
+			for (const element of everything) {
+				if (controlKind(element, kinds) !== "dialog") {
+					continue;
+				}
+
+				const selector = admit(element, "dialog", dialogReason(element));
+
+				if (selector !== null) {
+					join(element, "dialog", selector, dialogGroupKey(element));
+				}
+			}
+		}
 
 		if (kinds.includes("disclosure")) {
 			const triggers = findDisclosureTriggers({

@@ -5,7 +5,9 @@ import * as signature from "./page-scripts.js";
 import {
 	activateScript,
 	controlKind,
+	dialogGroupKey,
 	discoverScript,
+	dismissScript,
 	groupKey,
 	guardPopupsScript,
 	locateScript,
@@ -984,7 +986,7 @@ describe("controlKind", () => {
 		['<button role="tab">x</button>', "tab", undefined],
 		['<button role=" Tab ">x</button>', "tab", undefined],
 		['<button aria-expanded="false">x</button>', "disclosure", undefined],
-		['<button aria-haspopup="dialog" aria-expanded="false">x</button>', "disclosure", undefined],
+		['<button aria-haspopup="dialog" aria-expanded="false">x</button>', "dialog", undefined],
 		['<button role="tab" aria-expanded="false">x</button>', "tab", undefined],
 		['<button role="tab" aria-expanded="false">x</button>', "disclosure", ["disclosure"]],
 		['<button role="tab">x</button>', "tab", ["tab"]],
@@ -1584,7 +1586,15 @@ describe("discoverScript with tabs", () => {
 		const before = discoverScript(SKIP_LIMIT, DEFAULT_RISKY_NAME_PATTERN, [], {}, HEADING_MAX);
 
 		expect(
-			discoverScript(SKIP_LIMIT, DEFAULT_RISKY_NAME_PATTERN, [], {}, HEADING_MAX, ALL, 8),
+			discoverScript(
+				SKIP_LIMIT,
+				DEFAULT_RISKY_NAME_PATTERN,
+				[],
+				{},
+				HEADING_MAX,
+				["disclosure", "tab"],
+				8,
+			),
 		).toEqual(before);
 		expect(
 			discoverScript(SKIP_LIMIT, DEFAULT_RISKY_NAME_PATTERN, [], {}, HEADING_MAX, ["tab"], 8),
@@ -1613,6 +1623,831 @@ describe("serialised tab scripts", () => {
 		await settle(STASH_KEY, 0);
 		expect(state(STASH_KEY)).toMatchObject({ active: "true", surfaceRendered: true });
 		activate(STASH_KEY, "restorer");
+		expect(verify(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+	});
+});
+
+const DISMISS_PATTERN = "^(close|dismiss|cancel)( (this )?(dialog|modal|window|popup))?$|^[×✕✖]$";
+
+/** A role="dialog" element appended to `body`, as a library mounts one. */
+function mountDialog(id: string, html = "<p>Help</p>"): HTMLElement {
+	const dialog = document.createElement("div");
+	dialog.id = id;
+	dialog.setAttribute("role", "dialog");
+	dialog.innerHTML = html;
+	document.body.append(dialog);
+
+	return dialog;
+}
+
+describe("controlKind with dialogs", () => {
+	it.each<[string, ControlKind | null, readonly ControlKind[] | undefined]>([
+		['<button id="o" aria-haspopup=" Dialog ">x</button>', "dialog", undefined],
+		[
+			'<button id="o" aria-haspopup="menu" aria-expanded="false">x</button>',
+			"disclosure",
+			undefined,
+		],
+		[
+			'<button id="o" commandfor="d" command="show-modal">x</button><dialog id="d"></dialog>',
+			"dialog",
+			undefined,
+		],
+		[
+			'<button id="o" commandfor="d" command=" Show-Modal ">x</button><dialog id="d"></dialog>',
+			"dialog",
+			undefined,
+		],
+		[
+			'<button id="o" commandfor="d" command="show-popover">x</button><dialog id="d"></dialog>',
+			"disclosure",
+			undefined,
+		],
+		[
+			'<button id="o" commandfor="d" command="show-modal">x</button><div id="d"></div>',
+			"disclosure",
+			undefined,
+		],
+		[
+			'<button id="o" commandfor="missing" command="show-modal">x</button>',
+			"disclosure",
+			undefined,
+		],
+		[
+			'<div id="o" role="button" commandfor="d" command="show-modal">x</div><dialog id="d"></dialog>',
+			"disclosure",
+			undefined,
+		],
+		[
+			'<button id="o" aria-controls="missing d">x</button><dialog id="d"></dialog>',
+			"dialog",
+			undefined,
+		],
+		[
+			'<button id="o" aria-controls="d">x</button><div id="d" role="alertdialog"></div>',
+			"dialog",
+			undefined,
+		],
+		[
+			'<button id="o" aria-controls="d">x</button><div id="d" role=" Dialog "></div>',
+			"dialog",
+			undefined,
+		],
+		[
+			'<button id="o" aria-controls="d" aria-expanded="false">x</button><div id="d"></div>',
+			"disclosure",
+			undefined,
+		],
+		['<button id="o" role="tab" aria-haspopup="dialog">x</button>', "tab", undefined],
+		[
+			'<button id="o" role="tab" aria-haspopup="dialog">x</button>',
+			"dialog",
+			["disclosure", "dialog"],
+		],
+		[
+			'<button id="o" aria-haspopup="dialog" aria-expanded="false">x</button>',
+			"disclosure",
+			["disclosure"],
+		],
+		['<button id="o" aria-haspopup="dialog">x</button>', "disclosure", ["disclosure", "tab"]],
+		['<button id="o" aria-haspopup="dialog">x</button>', null, ["tab"]],
+		['<button id="o">x</button>', null, ["dialog"]],
+	])("takes %s for a %s with kinds %j", (html, kind, kinds) => {
+		document.body.innerHTML = html;
+
+		expect(controlKind(byId("o"), kinds)).toBe(kind);
+	});
+});
+
+describe("dialogGroupKey", () => {
+	function keyOf(html: string): string {
+		document.body.innerHTML = html;
+
+		return dialogGroupKey(byId("o"));
+	}
+
+	it("is the ids the opener names, digits replaced, so every opener of one dialog shares it", () => {
+		expect(keyOf('<button id="o" aria-controls="help">x</button>')).toBe("@dialog|#help");
+		expect(keyOf('<a id="o" class="footer-link" commandfor="help">x</a>')).toBe("@dialog|#help");
+		expect(
+			keyOf('<button id="o" aria-controls="modal-12 help" commandfor="modal-3">x</button>'),
+		).toBe("@dialog|#help modal-#");
+	});
+
+	it("falls back to the structure for an opener that names nothing", () => {
+		document.body.innerHTML =
+			'<div class="bar"><button id="o" class="help-2" aria-haspopup="dialog">x</button></div>';
+
+		expect(dialogGroupKey(byId("o"))).toBe(`@dialog|${groupKey(byId("o"))}`);
+		expect(dialogGroupKey(byId("o"))).toBe("@dialog|button||dialog|help-#|div|bar|");
+	});
+});
+
+describe("locateScript with dialogs", () => {
+	const OPENER =
+		'<button id="o" type="button" aria-haspopup="dialog" aria-controls="help">Help</button>';
+
+	function locateDialog(html: string, kind: ControlKind | null = null) {
+		document.body.innerHTML = html;
+
+		return locateScript("#o", STASH_KEY, kind);
+	}
+
+	it("detects a dialog opener when no kind is asked for, with the dialog's group key", () => {
+		expect(locateDialog(`${OPENER}<dialog id="help">Help</dialog>`)).toEqual({
+			found: "one",
+			trigger: {
+				selector: "#o",
+				html: expect.stringContaining('aria-haspopup="dialog"'),
+				name: "Help",
+				groupKey: "@dialog|#help",
+				role: "button",
+				kind: "dialog",
+			},
+			ineligible: null,
+		});
+	});
+
+	it("takes the kind it is asked for over the markup", () => {
+		expect(locateDialog(OPENER, "disclosure")).toMatchObject({
+			trigger: { kind: "disclosure", groupKey: groupKey(byId("o")) },
+			ineligible: "not-collapsed",
+		});
+		expect(locateDialog('<button id="o" type="button">Help</button>', "dialog")).toMatchObject({
+			trigger: { kind: "dialog" },
+			ineligible: null,
+		});
+	});
+
+	it.each<[string, string, IneligibleReason | null]>([
+		["its dialog is closed", `${OPENER}<dialog id="help">Help</dialog>`, null],
+		["it names nothing", '<button id="o" type="button" aria-haspopup="dialog">Help</button>', null],
+		[
+			"it has aria-expanded true",
+			'<button id="o" type="button" aria-haspopup="dialog" aria-expanded="true">Help</button>',
+			"already-open",
+		],
+		["its dialog is open", `${OPENER}<dialog id="help" open>Help</dialog>`, "already-open"],
+		[
+			"the dialog its commandfor names is shown",
+			'<button id="o" commandfor="help" command="show-modal">Help</button><dialog id="help" open>Help</dialog>',
+			"already-open",
+		],
+		[
+			"it is hidden with aria-expanded true",
+			'<button id="o" hidden aria-haspopup="dialog" aria-expanded="true">Help</button>',
+			"already-open",
+		],
+		["it is hidden", '<button id="o" hidden aria-haspopup="dialog">Help</button>', "hidden"],
+		["it is disabled", '<button id="o" disabled aria-haspopup="dialog">Help</button>', "disabled"],
+		[
+			"it submits a form",
+			'<form><button id="o" aria-haspopup="dialog">Help</button></form>',
+			"submits-form",
+		],
+		["it links away", '<a id="o" href="/help" aria-haspopup="dialog">Help</a>', "navigating-link"],
+	])("gives an opener %s %s", (_name, html, reason) => {
+		expect(locateDialog(html)).toMatchObject({ ineligible: reason });
+	});
+});
+
+describe("dialog state", () => {
+	it("reads the dialog the opener names while it is rendered, and aria-expanded", () => {
+		document.body.innerHTML =
+			'<button id="o" aria-haspopup="dialog" aria-controls="help">Help</button><dialog id="help"><p>Help</p></dialog>';
+		locateScript("#o", STASH_KEY, null);
+		snapshotScript(STASH_KEY);
+
+		expect(stateScript(STASH_KEY)).toEqual({
+			active: null,
+			surfaceRendered: false,
+			surfaceId: "help",
+			popups: 0,
+		});
+
+		(byId("help") as HTMLDialogElement).showModal();
+		byId("o").setAttribute("aria-expanded", "true");
+
+		expect(stateScript(STASH_KEY)).toEqual({
+			active: "true",
+			surfaceRendered: true,
+			surfaceId: "help",
+			popups: 0,
+		});
+	});
+
+	it("takes the last dialog rendered since the snapshot when the named one is not rendered", () => {
+		document.body.innerHTML =
+			'<button id="o" aria-haspopup="dialog" aria-controls="gone">Help</button><div id="later" role="dialog" hidden>Later</div>';
+		locateScript("#o", STASH_KEY, null);
+		snapshotScript(STASH_KEY);
+
+		expect(stateScript(STASH_KEY)).toMatchObject({ surfaceRendered: null, surfaceId: null });
+
+		const first = mountDialog("first");
+		const second = mountDialog("second");
+		second.hidden = true;
+
+		expect(stateScript(STASH_KEY)).toMatchObject({ surfaceRendered: true, surfaceId: "first" });
+
+		second.hidden = false;
+
+		expect(stateScript(STASH_KEY)).toMatchObject({ surfaceRendered: true, surfaceId: "second" });
+
+		first.remove();
+		second.remove();
+		byId("later").hidden = false;
+
+		expect(stateScript(STASH_KEY)).toMatchObject({ surfaceRendered: true, surfaceId: "later" });
+	});
+
+	it.each<[string, string, string]>([
+		[
+			"a dialog its aria-controls names over an element before it",
+			'<button id="o" aria-haspopup="dialog" aria-controls="toolbar help">Help</button>',
+			"help",
+		],
+		[
+			"the element its commandfor names over a non-dialog its aria-controls names",
+			'<button id="o" aria-controls="toolbar" commandfor="help" command="show-modal">Help</button>',
+			"help",
+		],
+		[
+			"a dialog its aria-controls names over the element its commandfor names",
+			'<button id="o" aria-controls="help" commandfor="toolbar">Help</button>',
+			"help",
+		],
+		[
+			"the first element its aria-controls names, dialog or not, with nothing better",
+			'<button id="o" aria-haspopup="dialog" aria-controls="missing toolbar">Help</button>',
+			"toolbar",
+		],
+	])("takes %s", (_name, opener, surfaceId) => {
+		document.body.innerHTML = `${opener}<div id="toolbar">Tools</div><dialog id="help"><p>Help</p></dialog>`;
+		const located = locateScript("#o", STASH_KEY, "dialog");
+		snapshotScript(STASH_KEY);
+
+		expect(located).toMatchObject({ ineligible: surfaceId === "help" ? null : "already-open" });
+		expect(stateScript(STASH_KEY)).toMatchObject({ surfaceId });
+
+		if (surfaceId === "help") {
+			(byId("help") as HTMLDialogElement).showModal();
+
+			expect(stateScript(STASH_KEY)).toMatchObject({ surfaceRendered: true, surfaceId: "help" });
+		}
+	});
+
+	it("never takes a dialog rendered at the snapshot, such as a chat widget, for the surface", () => {
+		document.body.innerHTML =
+			'<button id="o" type="button">Help</button><div id="chat" role="dialog" aria-label="Chat">Chat</div>';
+		locateScript("#o", STASH_KEY, "dialog");
+		const before = snapshotScript(STASH_KEY);
+
+		expect(before.surfaceRendered).toBeNull();
+		expect(stateScript(STASH_KEY)).toMatchObject({ surfaceRendered: null, surfaceId: null });
+
+		mountDialog("help");
+
+		expect(stateScript(STASH_KEY)).toMatchObject({ surfaceRendered: true, surfaceId: "help" });
+	});
+});
+
+describe("verifyScript for a dialog", () => {
+	const PAGE = `
+		<input id="search">
+		<div id="app"><button id="o" type="button" aria-haspopup="dialog">Help</button></div>
+		<div id="chat" role="dialog" aria-label="Chat">Chat</div>`;
+
+	function prepare(html = PAGE) {
+		document.body.innerHTML = html;
+		byId("search").focus();
+		locateScript("#o", STASH_KEY, null);
+
+		return snapshotScript(STASH_KEY);
+	}
+
+	it("finds nothing changed, a dialog shown at the snapshot included", () => {
+		const before = prepare();
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+	});
+
+	it("notices a dialog rendered since the snapshot until it is hidden or gone", () => {
+		const before = prepare();
+		const dialog = mountDialog("help");
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["dialog"]);
+
+		dialog.hidden = true;
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+
+		dialog.remove();
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+	});
+
+	it("notices the dialog the opener names still open, and has no panel check", () => {
+		const before = prepare(
+			'<input id="search"><button id="o" aria-controls="help">Help</button><dialog id="help">Help</dialog>',
+		);
+		(byId("help") as HTMLDialogElement).show();
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["dialog"]);
+
+		(byId("help") as HTMLDialogElement).close();
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+	});
+
+	it("notices aria-expanded left changed", () => {
+		const before = prepare();
+		byId("o").setAttribute("aria-expanded", "true");
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["expanded"]);
+	});
+
+	it.each<[string, () => void]>([
+		["inert", () => byId("app").setAttribute("inert", "")],
+		["aria-hidden", () => byId("app").setAttribute("aria-hidden", "true")],
+		["data-aria-hidden", () => byId("chat").setAttribute("data-aria-hidden", "true")],
+		["aria-hidden removed", () => byId("chat").removeAttribute("aria-hidden")],
+		[
+			"body overflow-y",
+			() => {
+				document.body.style.overflowY = "hidden";
+			},
+		],
+		[
+			"html pointer-events",
+			() => {
+				document.documentElement.style.pointerEvents = "none";
+			},
+		],
+	])("notices %s left on the page behind the dialog", (_name, lock) => {
+		const before = prepare(`${PAGE.replace('role="dialog"', 'role="dialog" aria-hidden="false"')}`);
+		lock();
+
+		try {
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["background"]);
+		} finally {
+			document.body.removeAttribute("style");
+			document.documentElement.removeAttribute("style");
+		}
+	});
+
+	describe("the child of body that holds the dialog", () => {
+		const MODAL_PAGE = `${PAGE}
+			<div id="modal" class="modal" hidden><div class="modal-dialog"><p>Help</p></div></div>
+			<div id="layer"></div>`;
+
+		/** Show `#modal` as a dialog, as Bootstrap does, and read the state while it is open. */
+		function openModal(): void {
+			byId("modal").hidden = false;
+			byId("modal").setAttribute("role", "dialog");
+			stateScript(STASH_KEY);
+		}
+
+		/** Hide `#modal` and mark it aria-hidden, as Bootstrap and Micromodal do on closing. */
+		function hideModal(): void {
+			byId("modal").hidden = true;
+			byId("modal").removeAttribute("role");
+			byId("modal").setAttribute("aria-hidden", "true");
+		}
+
+		it("is not counted as a lock when the dialog hides it", () => {
+			const before = prepare(MODAL_PAGE);
+			openModal();
+			hideModal();
+
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+		});
+
+		it("is remembered after the dialog leaves the document, and the rest of the page still checked", () => {
+			const before = prepare(MODAL_PAGE);
+			const dialog = mountDialog("help");
+			byId("layer").append(dialog);
+			stateScript(STASH_KEY);
+			dialog.remove();
+			byId("layer").setAttribute("aria-hidden", "true");
+
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+
+			byId("app").setAttribute("inert", "");
+
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["background"]);
+		});
+
+		it("is only left out once a read found the dialog rendered, and forgotten on the next locate", () => {
+			const before = prepare(MODAL_PAGE);
+			byId("modal").setAttribute("aria-hidden", "true");
+
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["background"]);
+
+			byId("modal").removeAttribute("aria-hidden");
+			openModal();
+			hideModal();
+			locateScript("#o", STASH_KEY, null);
+			const again = snapshotScript(STASH_KEY);
+			byId("modal").removeAttribute("aria-hidden");
+
+			expect(verifyScript(STASH_KEY, again, TOLERANCE_PX)).toEqual(["background"]);
+		});
+	});
+
+	it("ignores elements added since the snapshot and recorded ones no longer in the document", () => {
+		const before = prepare();
+		const portal = document.createElement("div");
+		portal.setAttribute("aria-hidden", "true");
+		portal.setAttribute("inert", "");
+		document.body.append(portal);
+		byId("app").setAttribute("inert", "");
+		byId("app").remove();
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+	});
+
+	it("reports in order, the URL last", () => {
+		const before = prepare();
+		byId("o").setAttribute("aria-expanded", "true");
+		mountDialog("help");
+		byId("app").setAttribute("aria-hidden", "true");
+		byId("o").focus();
+		window.scrollTo(0, SCROLLED_PX);
+		history.pushState(null, "", "#help");
+
+		try {
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([
+				"expanded",
+				"dialog",
+				"background",
+				"focus",
+				"scroll",
+				"url",
+			]);
+		} finally {
+			history.replaceState(null, "", before.url);
+		}
+	});
+});
+
+describe("dismissScript", () => {
+	/** Locate and snapshot `#o` as a dialog opener, then show the dialog `#d` its click would open. */
+	function openDialog(html: string): string[] {
+		document.body.innerHTML = html;
+		const clicked: string[] = [];
+		document.addEventListener("click", (event) => clicked.push((event.target as Element).id));
+		// A dialog form's submission would otherwise go to the page.
+		document.addEventListener("submit", (event) => event.preventDefault());
+		locateScript("#o", STASH_KEY, "dialog");
+		snapshotScript(STASH_KEY);
+		byId("d").hidden = false;
+
+		return clicked;
+	}
+
+	const dialog = (inside: string) =>
+		`<button id="o" type="button" aria-haspopup="dialog" aria-controls="d">Help</button><div id="d" role="dialog" hidden><p>Help</p>${inside}</div>`;
+
+	it("closes the surface with native-close only when it is an open dialog element", () => {
+		document.body.innerHTML =
+			'<button id="o" commandfor="d" command="show-modal">Help</button><dialog id="d"><p>Help</p></dialog>';
+		locateScript("#o", STASH_KEY, null);
+		snapshotScript(STASH_KEY);
+		const native = byId("d") as HTMLDialogElement;
+		native.showModal();
+
+		expect(dismissScript(STASH_KEY, "native-close", DISMISS_PATTERN)).toBe(true);
+		expect(native.open).toBe(false);
+		expect(dismissScript(STASH_KEY, "native-close", DISMISS_PATTERN)).toBe(false);
+
+		openDialog(dialog(""));
+
+		expect(dismissScript(STASH_KEY, "native-close", DISMISS_PATTERN)).toBe(false);
+	});
+
+	it("clicks the trigger with expanded-trigger only while it is in the document and expanded", () => {
+		const clicked = openDialog(dialog(""));
+
+		expect(dismissScript(STASH_KEY, "expanded-trigger", DISMISS_PATTERN)).toBe(false);
+
+		byId("o").setAttribute("aria-expanded", "false");
+
+		expect(dismissScript(STASH_KEY, "expanded-trigger", DISMISS_PATTERN)).toBe(false);
+
+		byId("o").setAttribute("aria-expanded", "true");
+
+		expect(dismissScript(STASH_KEY, "expanded-trigger", DISMISS_PATTERN)).toBe(true);
+		expect(clicked).toEqual(["o"]);
+
+		byId("o").remove();
+
+		expect(dismissScript(STASH_KEY, "expanded-trigger", DISMISS_PATTERN)).toBe(false);
+		expect(clicked).toEqual(["o"]);
+	});
+
+	it.each<[string, string]>([
+		["a Close button", '<button id="x" type="button">Close</button>'],
+		[
+			"an icon button named Close dialog",
+			'<button id="x" type="button" aria-label="Close dialog"><svg></svg></button>',
+		],
+		["an input button named Cancel", '<input id="x" type="button" value="Cancel">'],
+		["a role=button named ×", '<span id="x" role="button" tabindex="0">×</span>'],
+		[
+			"a data-bs-dismiss icon button",
+			'<button id="x" type="button" class="btn-close" data-bs-dismiss="modal"></button>',
+		],
+		[
+			"a data-dismiss fragment link named Close",
+			'<a id="x" href="#" data-dismiss="modal">Close</a>',
+		],
+		[
+			"a data-a11y-dialog-hide element named Close dialog",
+			'<div id="x" data-a11y-dialog-hide aria-label="Close dialog">×</div>',
+		],
+		["a data-micromodal-close element with no name", '<span id="x" data-micromodal-close></span>'],
+		[
+			"a close command button",
+			'<button id="x" type="button" command="Close" commandfor="d"></button>',
+		],
+		[
+			"a request-close command button",
+			'<button id="x" type="button" command="request-close" commandfor="d"></button>',
+		],
+		[
+			"a dialog form's submit button",
+			'<form method="DIALOG"><button id="x">Cancel</button></form>',
+		],
+		[
+			"a submit button sent to a dialog",
+			'<form method="post"><button id="x" formmethod="dialog">Cancel</button></form>',
+		],
+		[
+			"the first of two, in document order",
+			'<button id="x" type="button">Dismiss</button><button id="y" type="button">Close</button>',
+		],
+		[
+			"a Cancel hook after a Delete hook",
+			'<button id="y" type="button" data-bs-dismiss="modal">Delete</button><button id="x" type="button" data-bs-dismiss="modal">Cancel</button>',
+		],
+	])("clicks %s with dismiss-control", (_name, inside) => {
+		const clicked = openDialog(dialog(inside));
+
+		expect(dismissScript(STASH_KEY, "dismiss-control", DISMISS_PATTERN)).toBe(true);
+		expect(clicked).toEqual(["x"]);
+	});
+
+	it.each<[string, string]>([
+		[
+			"only Delete account and a submit button",
+			'<button id="x" type="button">Delete account</button><form method="post"><button id="y">Close</button></form>',
+		],
+		["a link away", '<a id="x" href="/elsewhere" role="button">Cancel</a>'],
+		[
+			"a link away with a dismiss hook",
+			'<a id="x" href="/elsewhere" data-dismiss="modal">Close</a>',
+		],
+		[
+			"only a hook named Delete",
+			'<button id="x" type="button" data-bs-dismiss="modal">Delete</button>',
+		],
+		["only a hook named OK", '<button id="x" type="button" data-micromodal-close>OK</button>'],
+		[
+			"only a hook named in another language",
+			'<button id="x" type="button" data-a11y-dialog-hide>Schließen</button>',
+		],
+		[
+			"only a close command button named Send",
+			'<button id="x" type="button" command="close">Send</button>',
+		],
+		["a submit button of a GET form", '<form><input id="x" type="submit" value="Cancel"></form>'],
+		[
+			"a dialog form's button sent elsewhere",
+			'<form method="dialog"><button id="x" formmethod="post">Cancel</button></form>',
+		],
+		[
+			"a dialog form's reset button",
+			'<form method="dialog"><button id="x" type="reset">Cancel</button></form>',
+		],
+		[
+			"a form method that only looks like dialog",
+			'<form method=" dialog"><button id="x">Cancel</button></form>',
+		],
+		["a hidden Close button", '<button id="x" type="button" hidden>Close</button>'],
+		["a disabled Close button", '<button id="x" type="button" disabled>Close</button>'],
+		[
+			"an aria-disabled Close button",
+			'<button id="x" type="button" aria-disabled="true">Close</button>',
+		],
+		["a Close account button", '<button id="x" type="button">Close account</button>'],
+		["a Close label that is not button-like", '<span id="x">Close</span>'],
+	])("clicks nothing in a dialog with %s", (_name, inside) => {
+		const clicked = openDialog(dialog(inside));
+
+		expect(dismissScript(STASH_KEY, "dismiss-control", DISMISS_PATTERN)).toBe(false);
+		expect(clicked).toEqual([]);
+	});
+
+	it("looks only inside the surface", () => {
+		const clicked = openDialog(
+			`<button id="x" type="button">Close</button>${dialog("")}`.replace(
+				'role="dialog" hidden>',
+				'role="dialog" hidden data-bs-dismiss="modal">',
+			),
+		);
+
+		expect(dismissScript(STASH_KEY, "dismiss-control", DISMISS_PATTERN)).toBe(false);
+		expect(clicked).toEqual([]);
+	});
+});
+
+describe("discoverScript with dialogs", () => {
+	const ALL: readonly ControlKind[] = ["disclosure", "tab", "dialog"];
+
+	function discoverKinds(
+		html: string,
+		kinds: readonly ControlKind[] = ALL,
+		options: { previous?: Record<string, string>; exclude?: string } = {},
+	): DiscoveredPage {
+		document.body.innerHTML = html;
+
+		return discoverScript(
+			SKIP_LIMIT,
+			DEFAULT_RISKY_NAME_PATTERN,
+			options.exclude ?? [],
+			options.previous ?? {},
+			HEADING_MAX,
+			kinds,
+			8,
+		);
+	}
+
+	const opener = (id: string, extra = "", name = id) =>
+		`<button id="${id}" type="button" aria-haspopup="dialog" ${extra}>${name}</button>`;
+
+	it("leaves openers out for each reason, in order of the checks", () => {
+		vi.mocked(getSelector).mockImplementation((element) =>
+			element instanceof Element && element.id === "shared" ? "button" : realGetSelector(element),
+		);
+		document.body.innerHTML = `
+			${opener("excluded", "hidden")}
+			<div id="host"></div>
+			${opener("hidden", 'hidden aria-expanded="true"', "Delete account")}
+			${opener("disabled", 'disabled aria-expanded="true"')}
+			<input id="checkable" type="checkbox" aria-haspopup="dialog">
+			<input id="text" type="text" aria-haspopup="dialog">
+			<a id="link" href="/help" aria-haspopup="dialog">Help</a>
+			<form><button id="submit" aria-haspopup="dialog">Help</button></form>
+			${opener("risky", 'aria-expanded="true"', "Delete account")}
+			${opener("open", 'aria-expanded="true"')}
+			${opener("shown", 'aria-controls="chat"')}
+			<div id="chat" role="dialog">Chat</div>
+			${opener("shared")}
+			${opener("eligible")}`;
+		byId("host").attachShadow({ mode: "open" }).innerHTML = opener("shadow");
+		const page = discoverScript(
+			SKIP_LIMIT,
+			DEFAULT_RISKY_NAME_PATTERN,
+			"#excluded",
+			{},
+			HEADING_MAX,
+			ALL,
+			8,
+		);
+
+		expect(page.skipped.map(({ reason }) => reason)).toEqual<DiscoverySkipReason[]>([
+			"excluded",
+			"in-shadow-root",
+			"hidden",
+			"disabled",
+			"checkable",
+			"text-entry",
+			"navigating-link",
+			"submits-form",
+			"risky-name",
+			"already-open",
+		]);
+		expect(page.skippedCounts).toEqual({
+			excluded: 1,
+			"in-shadow-root": 1,
+			hidden: 1,
+			disabled: 1,
+			checkable: 1,
+			"text-entry": 1,
+			"navigating-link": 1,
+			"submits-form": 1,
+			"risky-name": 1,
+			"already-open": 2,
+			"no-unique-selector": 1,
+		});
+		expect(page.skipped.every(({ kind }) => kind === "dialog")).toBe(true);
+		expect(page.groups.map(({ kind, name }) => [kind, name])).toEqual([["dialog", "eligible"]]);
+		expect(page.found).toBe(13);
+		expect(page.eligible).toBe(1);
+	});
+
+	it("groups every opener of one dialog together, however each is built", () => {
+		const page = discoverKinds(`
+			<header><button class="nav-cta" type="button" aria-haspopup="dialog" aria-controls="newsletter">Subscribe</button></header>
+			<main>
+				<button type="button" aria-controls="newsletter">Get updates</button>
+				<p><a href="#" class="inline" aria-controls="newsletter" aria-haspopup="dialog">Sign up</a></p>
+				<button commandfor="newsletter" command="show-modal">Join</button>
+				<div class="card"><button class="card-cta" commandfor="newsletter" command="show-modal">Join us</button></div>
+			</main>
+			<footer><button aria-haspopup="dialog" commandfor="newsletter" aria-expanded="false">Newsletter</button></footer>
+			<dialog id="newsletter"><p>Newsletter</p></dialog>`);
+
+		expect(page.groups).toEqual([
+			expect.objectContaining({ kind: "dialog", key: "@dialog|#newsletter", size: 6 }),
+		]);
+		expect(page.found).toBe(6);
+	});
+
+	it("keeps a dialog group's previous representative", () => {
+		const html = ["Help 1", "Help 2", "Help 3"]
+			.map((name) => opener(name.replace(" ", "-"), 'aria-controls="help"', name))
+			.join("");
+		const names = ["Help 1", "Help 2", "Help 3"];
+		const kept = names.find((name) => name !== lowestHash(names))!;
+
+		expect(discoverKinds(html).groups[0]?.name).toBe(lowestHash(names));
+		expect(
+			discoverKinds(html, ALL, { previous: { [signatureHash("@dialog|#help")]: kept } }).groups[0]
+				?.name,
+		).toBe(kept);
+	});
+
+	it("claims an opener with aria-expanded once, as a dialog, and leaves it to the disclosure pass without dialogs", () => {
+		const html = opener("both", 'aria-expanded="false"', "Help");
+		const withDialogs = discoverKinds(html);
+
+		expect(withDialogs.groups.map(({ kind, name }) => [kind, name])).toEqual([["dialog", "Help"]]);
+		expect(withDialogs.found).toBe(1);
+		expect(withDialogs.skipped).toEqual([]);
+		expect(discoverKinds(html, ["tab", "dialog"]).groups).toHaveLength(1);
+
+		const disclosuresOnly = discoverKinds(html, ["disclosure", "tab"]);
+
+		expect(disclosuresOnly.groups).toEqual([]);
+		expect(disclosuresOnly.found).toBe(1);
+		expect(disclosuresOnly.skipped).toEqual([
+			expect.objectContaining({ kind: "disclosure", reason: "opens-dialog" }),
+		]);
+	});
+
+	it("takes the opener in the disclosure page as a dialog and changes nothing else", () => {
+		document.body.innerHTML = DISCOVERY_PAGE;
+		withShadowTrigger();
+		const before = discoverScript(SKIP_LIMIT, DEFAULT_RISKY_NAME_PATTERN, [], {}, HEADING_MAX);
+		const after = discoverScript(
+			SKIP_LIMIT,
+			DEFAULT_RISKY_NAME_PATTERN,
+			[],
+			{},
+			HEADING_MAX,
+			ALL,
+			8,
+		);
+
+		expect(after.groups.filter(({ kind }) => kind === "disclosure")).toEqual(before.groups);
+		expect(after.groups.filter(({ kind }) => kind === "dialog")).toEqual([
+			expect.objectContaining({ name: "Help", key: `@dialog|${groupKey(byId("dialog"))}` }),
+		]);
+		expect(after.skipped).toEqual(before.skipped.filter(({ reason }) => reason !== "opens-dialog"));
+		expect(after.found).toBe(before.found);
+		expect(after.eligible).toBe(before.eligible + 1);
+	});
+});
+
+describe("serialised dialog scripts", () => {
+	it("run from their own source, as the page receives them", async () => {
+		const [locate, snapshot, state, settle, dismiss, verify] = [
+			locateScript,
+			snapshotScript,
+			stateScript,
+			settleSurfaceScript,
+			dismissScript,
+			verifyScript,
+		].map((script) => new Function(`return (${script.toString()});`)());
+		document.body.innerHTML =
+			'<input id="search"><div id="app"><button id="o" type="button" aria-haspopup="dialog">Help</button></div>';
+		byId("search").focus();
+
+		expect(locate("#o", STASH_KEY, null).trigger.kind).toBe("dialog");
+		const before = snapshot(STASH_KEY);
+		mountDialog("help", '<button id="close" type="button">Close</button>');
+		byId("app").setAttribute("aria-hidden", "true");
+		byId("close").addEventListener("click", () => {
+			byId("help").remove();
+			byId("app").removeAttribute("aria-hidden");
+		});
+		await settle(STASH_KEY, 0);
+		expect(state(STASH_KEY)).toMatchObject({ surfaceRendered: true, surfaceId: "help" });
+		expect(verify(STASH_KEY, before, TOLERANCE_PX)).toEqual(["dialog", "background"]);
+		expect(dismiss(STASH_KEY, "native-close", DISMISS_PATTERN)).toBe(false);
+		expect(dismiss(STASH_KEY, "dismiss-control", DISMISS_PATTERN)).toBe(true);
 		expect(verify(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
 	});
 });

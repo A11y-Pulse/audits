@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dialogs that lock the page behind them</title><script src="dialogs.js"></script></head><body>
+<div id="app">
+	<input id="search" aria-label="Search">
+	<button id="locks" type="button" aria-haspopup="dialog">Locks</button>
+	<button id="leaves" type="button" aria-haspopup="dialog">Leaves locks</button>
+	<button id="portal" type="button" aria-haspopup="dialog">Portal</button>
+	<button id="own" type="button" aria-haspopup="dialog" aria-controls="own-modal">Own</button>
+</div>
+<div id="own-modal" class="modal" tabindex="-1" hidden>
+	<div class="modal-dialog"><p>Settings</p><label>Name <input name="name"></label></div>
+</div>
+<script>
+	// Like a modal library: the dialog is mounted in body, and the app behind it is made inert,
+	// hidden from assistive technology, and kept from scrolling or taking the pointer.
+	const app = document.getElementById("app");
+	const FORM = '<p>Settings</p><label>Name <input name="name"></label>';
+
+	function lock() {
+		app.setAttribute("inert", "");
+		app.setAttribute("aria-hidden", "true");
+		app.setAttribute("data-aria-hidden", "true");
+		document.body.style.overflow = "hidden";
+		document.body.style.pointerEvents = "none";
+	}
+
+	function unlock() {
+		app.removeAttribute("inert");
+		app.removeAttribute("aria-hidden");
+		app.removeAttribute("data-aria-hidden");
+		document.body.style.overflow = "";
+		document.body.style.pointerEvents = "";
+	}
+
+	document.getElementById("locks").addEventListener("click", () => {
+		mountDialog("locks-dialog", FORM, (dialog) => {
+			dialog.remove();
+			unlock();
+		});
+		lock();
+	});
+
+	// Escape hides the dialog, but the locks are left on.
+	document.getElementById("leaves").addEventListener("click", () => {
+		mountDialog("leaves-dialog", FORM, (dialog) => {
+			dialog.hidden = true;
+		});
+		lock();
+	});
+
+	// Like Bootstrap: the modal is a child of body with no aria-hidden until it first closes, when
+	// it is hidden with aria-hidden="true" on itself as well as the locks being lifted.
+	const ownModal = document.getElementById("own-modal");
+	document.getElementById("own").addEventListener("click", () => {
+		ownModal.hidden = false;
+		ownModal.setAttribute("role", "dialog");
+		ownModal.setAttribute("aria-modal", "true");
+		lock();
+		const onKey = (event) => {
+			if (event.key === "Escape") {
+				document.removeEventListener("keydown", onKey);
+				ownModal.hidden = true;
+				ownModal.removeAttribute("role");
+				ownModal.removeAttribute("aria-modal");
+				ownModal.setAttribute("aria-hidden", "true");
+				unlock();
+			}
+		};
+		document.addEventListener("keydown", onKey);
+	});
+
+	// The dialog goes in a portal root of its own, which is left in body, empty, once it closes.
+	document.getElementById("portal").addEventListener("click", () => {
+		const root = document.createElement("div");
+		root.className = "portal-root";
+		document.body.append(root);
+		mountDialog(
+			"portal-dialog",
+			FORM,
+			(dialog) => {
+				dialog.remove();
+				unlock();
+			},
+			root,
+		);
+		lock();
+	});
+</script>
+</body></html>

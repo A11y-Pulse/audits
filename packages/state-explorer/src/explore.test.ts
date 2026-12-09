@@ -1,6 +1,7 @@
 import {
 	type BrowserAdaptor,
 	type InterceptedRequest,
+	type KeyName,
 	type PageFunction,
 	RequestBlockingUnavailableError,
 } from "@a11y-pulse/browser-adaptor";
@@ -8,6 +9,7 @@ import { asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	controlFromCandidate,
+	DEFAULT_DISMISS_NAME_PATTERN,
 	DEFAULT_TIME_LIMIT_MS,
 	defaultTimeLimit,
 	exploreControl,
@@ -23,6 +25,7 @@ import { groupSignature } from "./signature.js";
 import type {
 	ActivationTarget,
 	ControlKind,
+	DismissStep,
 	ExplorationResult,
 	ExploreControl,
 	ExploreDisclosureOptions,
@@ -107,6 +110,10 @@ type FakeOptions = {
 	onPaint?: (page: FakePage, paints: number) => void;
 	/** Runs on each wait for the surface to settle. */
 	onSettle?: (page: FakePage) => void;
+	/** Runs on each key the adaptor presses. */
+	onKey?: (page: FakePage, key: KeyName) => void;
+	/** Runs on each in-page close step for a dialog, and says whether it did anything. None does by default. */
+	onDismiss?: (page: FakePage, step: DismissStep) => boolean;
 	verify?: RestoreMismatch[] | ((page: FakePage) => RestoreMismatch[]);
 	unblockable?: boolean;
 	releaseThrows?: boolean;
@@ -130,6 +137,10 @@ function fakeAdaptor(options: FakeOptions = {}) {
 	const targets: ActivationTarget[] = [];
 	/** The kind each locate asked for, in order. */
 	const kinds: (ControlKind | null)[] = [];
+	/** Each key pressed, in order. */
+	const keys: KeyName[] = [];
+	/** Each in-page close step tried, with the dismiss name pattern it was given, in order. */
+	const dismissed: [DismissStep, string][] = [];
 	let onBlocked: (request: InterceptedRequest) => void = () => {};
 	let clicks = 0;
 	let reads = 0;
@@ -198,6 +209,11 @@ function fakeAdaptor(options: FakeOptions = {}) {
 				popups: page.popups,
 			};
 		},
+		dismissScript: (_stashKey, step, pattern) => {
+			dismissed.push([step as DismissStep, pattern as string]);
+
+			return options.onDismiss?.(page, step as DismissStep) ?? false;
+		},
 		restoreFocusAndScrollScript: () => options.onRestore?.(page),
 		settleSurfaceScript: () => options.onSettle?.(page),
 		nextPaintScript: () => {
@@ -224,7 +240,11 @@ function fakeAdaptor(options: FakeOptions = {}) {
 		disposeRef: vi.fn(async () => undefined),
 		pressTab: vi.fn(async () => undefined),
 		pressEnter: vi.fn(async () => undefined),
-		pressKey: vi.fn(async () => undefined),
+		pressKey: vi.fn(async (key: KeyName) => {
+			calls.push("pressKey");
+			keys.push(key);
+			options.onKey?.(page, key);
+		}),
 		screenshotClip: vi.fn(async () => new Uint8Array()),
 		ensureFocusReporting: vi.fn(async () => undefined),
 	};
@@ -255,6 +275,8 @@ function fakeAdaptor(options: FakeOptions = {}) {
 		calls,
 		targets,
 		kinds,
+		keys,
+		dismissed,
 		page,
 		declined: !!options.declines,
 		guarded: !options.guardThrows,
@@ -1325,7 +1347,7 @@ describe("kinds", () => {
 	});
 
 	it.each<[string, unknown]>([
-		["dialog", "dialog"],
+		["a kind in another case", "Dialog"],
 		["an unknown kind", "menu"],
 	])("refuses %s before touching the page", async (_name, kind) => {
 		const fake = fakeAdaptor();
@@ -1355,5 +1377,284 @@ describe("controlFromCandidate with a tab", () => {
 				place: { landmark: null, heading: null },
 			}).kind,
 		).toBe("tab");
+	});
+});
+
+const DIALOG_SELECTOR = "#help";
+const DIALOG_KEY = "@dialog|#help-dialog";
+const LOCATED_DIALOG = {
+	selector: DIALOG_SELECTOR,
+	html: '<button id="help" aria-haspopup="dialog" aria-controls="help-dialog">',
+	name: "Help",
+	groupKey: DIALOG_KEY,
+	role: "button",
+	kind: "dialog" as const,
+};
+const DIALOG_CHECKS: RestoreMismatch[] = [
+	"expanded",
+	"dialog",
+	"background",
+	"focus",
+	"scroll",
+	"url",
+];
+
+/** The page as a dialog opener's markup would be read: a dialog detected, else the kind asked for. */
+function dialogPage(selector: string, kind: ControlKind | null): Located {
+	if (kind === null || kind === "dialog") {
+		return { found: "one", trigger: { ...LOCATED_DIALOG, selector }, ineligible: null };
+	}
+
+	return {
+		found: "one",
+		trigger: { ...LOCATED_DIALOG, selector, groupKey: "button||dialog|||div||help-dialog", kind },
+		ineligible: "not-collapsed",
+	};
+}
+
+/** Show the dialog, leaving the trigger's aria-expanded as it is, as most openers do. */
+function showDialog(page: FakePage): void {
+	page.surfaceRendered = true;
+}
+
+function hideDialog(page: FakePage): void {
+	page.surfaceRendered = false;
+}
+
+/** A dialog opener with no aria-expanded whose click shows the dialog and whose Escape hides it. */
+function dialogFake(options: FakeOptions = {}) {
+	const fake = fakeAdaptor({
+		located: dialogPage,
+		onClick: showDialog,
+		onKey: hideDialog,
+		...options,
+	});
+	fake.page.active = null;
+	fake.page.surfaceId = "help-dialog";
+
+	return fake;
+}
+
+/** Run `exploreControl` on the dialog opener to completion under fake timers. */
+async function exploreDialog<T>(
+	fake: ReturnType<typeof fakeAdaptor>,
+	options: Partial<ExploreDisclosureOptions<T>> = {},
+): Promise<ExplorationResult<T>> {
+	const pending = exploreControl(fake.adaptor, {
+		selector: DIALOG_SELECTOR,
+		scan: async () => SCAN_RESULT as T,
+		...options,
+	});
+	await vi.runAllTimersAsync();
+
+	return pending;
+}
+
+/** How many state reads come between the `from`th and `to`th of `calls` named. */
+function readsBetween(calls: readonly string[], from: number, to: number): number {
+	return count(calls.slice(from + 1, to), "stateScript");
+}
+
+describe("dialogs", () => {
+	it("explores a dialog: settles it before the scan, then presses Escape once to close it", async () => {
+		const fake = dialogFake();
+		const result = await exploreDialog(fake);
+		const settledAt = fake.calls.indexOf("settleSurfaceScript");
+
+		expect(result.scan).toEqual(SCAN_RESULT);
+		expect(result.stopped).toBeNull();
+		expect(result.restoration).toEqual({ restored: true, mismatches: [] });
+		expect(fake.keys).toEqual(["Escape"]);
+		expect(fake.dismissed).toEqual([]);
+		expect(fake.targets).toEqual(["trigger"]);
+		expect(settledAt).toBeGreaterThan(fake.calls.indexOf("nextPaintScript"));
+		expect(fake.calls[settledAt + 1]).toBe("stateScript");
+		expect(fake.calls.indexOf("pressKey")).toBeLessThan(
+			fake.calls.indexOf("restoreFocusAndScrollScript"),
+		);
+		expect(result.trigger).toEqual({
+			selector: DIALOG_SELECTOR,
+			html: LOCATED_DIALOG.html,
+			name: "Help",
+			groupSignature: groupSignature(DIALOG_KEY, "dialog"),
+			kind: "dialog",
+		});
+		expect(result.step).toMatchObject({
+			action: "open",
+			kind: "dialog",
+			text: "Open Help.",
+			groupSignature: groupSignature(DIALOG_KEY, "dialog"),
+			role: "button",
+			panelId: "help-dialog",
+		});
+	});
+
+	it("tries Escape, then each in-page step in order, stopping at the first that closes it", async () => {
+		const fake = dialogFake({
+			onKey: () => {},
+			onDismiss: (page, step) => {
+				if (step === "expanded-trigger") {
+					hideDialog(page);
+
+					return true;
+				}
+
+				return false;
+			},
+		});
+		const result = await exploreDialog(fake);
+
+		expect(result.restoration.restored).toBe(true);
+		expect(fake.keys).toEqual(["Escape"]);
+		expect(fake.dismissed).toEqual([
+			["native-close", DEFAULT_DISMISS_NAME_PATTERN],
+			["expanded-trigger", DEFAULT_DISMISS_NAME_PATTERN],
+		]);
+		expect(fake.calls.indexOf("pressKey")).toBeLessThan(fake.calls.indexOf("dismissScript"));
+	});
+
+	it("tries every step on a dialog that will not close, polling only after a step that did something", async () => {
+		const fake = dialogFake({
+			onKey: () => {},
+			onDismiss: (_page, step) => step === "native-close",
+			verify: ["dialog"],
+		});
+		const result = await exploreDialog(fake);
+		const steps = fake.calls.flatMap((call, index) =>
+			call === "pressKey" || call === "dismissScript" ? [index] : [],
+		);
+		const [escapeKey, nativeClose, expandedTrigger, dismissControl] = steps as [
+			number,
+			number,
+			number,
+			number,
+		];
+		const restoredAt = fake.calls.indexOf("restoreFocusAndScrollScript");
+		// A step that did something is polled for the whole open timeout, then the next is read for.
+		const polled = 1_000 / POLL_INTERVAL_MS;
+
+		expect(result.scan).toEqual(SCAN_RESULT);
+		expect(result.restoration).toEqual({ restored: false, mismatches: ["dialog"] });
+		expect(fake.dismissed.map(([step]) => step)).toEqual([
+			"native-close",
+			"expanded-trigger",
+			"dismiss-control",
+		]);
+		expect(steps).toHaveLength(4);
+		expect(readsBetween(fake.calls, escapeKey, nativeClose)).toBeGreaterThanOrEqual(polled);
+		expect(readsBetween(fake.calls, nativeClose, expandedTrigger)).toBeGreaterThanOrEqual(polled);
+		expect(readsBetween(fake.calls, expandedTrigger, dismissControl)).toBe(1);
+		expect(readsBetween(fake.calls, dismissControl, restoredAt)).toBe(0);
+	});
+
+	it("presses nothing and tries no step for a dialog that closed during the scan", async () => {
+		const fake = dialogFake();
+		const result = await exploreDialog(fake, {
+			scan: async () => {
+				hideDialog(fake.page);
+
+				return SCAN_RESULT;
+			},
+		});
+
+		expect(result.restoration.restored).toBe(true);
+		expect(fake.keys).toEqual([]);
+		expect(fake.dismissed).toEqual([]);
+	});
+
+	it("never presses a key or tries a dialog step for a disclosure or a tab", async () => {
+		const disclosure = fakeAdaptor();
+		await explore(disclosure);
+		const tab = fakeAdaptor({ located: tabPage });
+		await exploreTab(tab);
+
+		for (const fake of [disclosure, tab]) {
+			expect(fake.adaptor.pressKey).not.toHaveBeenCalled();
+			expect(fake.dismissed).toEqual([]);
+		}
+	});
+
+	it("does not scan a dialog that closes while it settles, and presses nothing", async () => {
+		const fake = dialogFake({ onSettle: hideDialog });
+		const scan = vi.fn(async () => SCAN_RESULT);
+		const result = await exploreDialog(fake, { scan });
+
+		expect(scan).not.toHaveBeenCalled();
+		expect(result.stopped).toEqual({ reason: "did-not-open" });
+		expect(fake.keys).toEqual([]);
+	});
+
+	it("takes a dialog as open only once it is rendered, whatever its trigger says", async () => {
+		const fake = dialogFake({
+			onClick: (page) => {
+				page.active = "true";
+			},
+		});
+		const result = await exploreDialog(fake);
+
+		expect(result.stopped).toEqual({ reason: "did-not-open" });
+		expect(fake.keys).toEqual([]);
+	});
+
+	it("reports every dialog check when verifying throws", async () => {
+		const fake = dialogFake({ verifyThrows: true });
+		const result = await exploreDialog(fake);
+
+		expect(result.restoration).toEqual({ restored: false, mismatches: DIALOG_CHECKS });
+	});
+
+	it("explores an opener as a dialog when asked, and detects it from exploreControl only", async () => {
+		const asked = dialogFake();
+		const result = await explore(asked, { selector: DIALOG_SELECTOR, kind: "dialog" });
+
+		expect(asked.kinds).toEqual(["dialog"]);
+		expect(result.trigger?.kind).toBe("dialog");
+		expect(result.restoration.restored).toBe(true);
+
+		const asDisclosure = dialogFake();
+		const disclosure = await explore(asDisclosure, { selector: DIALOG_SELECTOR });
+
+		expect(asDisclosure.kinds).toEqual(["disclosure"]);
+		expect(disclosure.stopped).toEqual({ reason: "not-eligible", detail: "not-collapsed" });
+		expect(asDisclosure.targets).toEqual([]);
+
+		const detected = dialogFake();
+		const dialog = await exploreDialog(detected);
+
+		expect(detected.kinds).toEqual([null]);
+		expect(dialog.trigger?.kind).toBe("dialog");
+	});
+});
+
+describe("DEFAULT_DISMISS_NAME_PATTERN", () => {
+	const dismissName = new RegExp(DEFAULT_DISMISS_NAME_PATTERN, "i");
+
+	it.each([
+		"Close",
+		"close",
+		"Dismiss",
+		"Cancel",
+		"Close dialog",
+		"Close this modal",
+		"Dismiss this popup",
+		"Cancel window",
+		"×",
+		"✕",
+		"✖",
+	])("takes %j", (name) => {
+		expect(dismissName.test(name)).toBe(true);
+	});
+
+	it.each([
+		"Close account",
+		"Closed",
+		"Cancel subscription",
+		"Cancel order",
+		"Delete",
+		"Close and delete",
+		"x",
+		"",
+	])("leaves %j", (name) => {
+		expect(dismissName.test(name)).toBe(false);
 	});
 });

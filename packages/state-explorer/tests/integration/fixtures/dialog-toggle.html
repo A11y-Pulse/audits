@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A non-modal dialog its trigger toggles</title><script src="dialogs.js"></script></head><body>
+<button id="filters-toggle" type="button" aria-expanded="false" aria-controls="filters">Filters</button>
+<div id="filters" role="dialog" aria-label="Filters" hidden>
+	<label>Colour <input name="colour"></label>
+</div>
+<script>
+	// Only the trigger closes it: it ignores Escape and has no close button.
+	const toggle = document.getElementById("filters-toggle");
+	toggle.addEventListener("click", () => {
+		const open = toggle.getAttribute("aria-expanded") !== "true";
+		toggle.setAttribute("aria-expanded", String(open));
+		document.getElementById("filters").hidden = !open;
+	});
+</script>
+</body></html>
