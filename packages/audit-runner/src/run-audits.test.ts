@@ -1,7 +1,15 @@
 import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
+import type { DisclosureOperabilityResult } from "@a11y-pulse/disclosure-operability-audit";
 import type { FilenameAltTextResult } from "@a11y-pulse/filename-alt-text-audit";
 import type { OrphanedTabRolesResult } from "@a11y-pulse/orphaned-tab-roles-audit";
-import type { ExplorationResult } from "@a11y-pulse/state-explorer";
+import {
+	type ControlCandidate,
+	type ControlKind,
+	controlFromCandidate,
+	type Discovery,
+	type ExplorationResult,
+	selectControls,
+} from "@a11y-pulse/state-explorer";
 import type { SuspiciousNameResult } from "@a11y-pulse/suspicious-accessible-name-audit";
 import type { AxeResults, NodeResult, Result } from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,12 +20,15 @@ import {
 	type AuditRunnerResult,
 	runAllAudits,
 } from "./run-audits.js";
+import { DISCLOSURE_OPERABILITY_AUDIT_ID } from "./to-axe/disclosure-operability.js";
 import { FILENAME_ALT_TEXT_AUDIT_ID } from "./to-axe/filename-alt-text.js";
 import { ORPHANED_TAB_ROLES_AUDIT_ID } from "./to-axe/orphaned-tab-roles.js";
 import { STATE_EXPLORER_AUDIT_ID } from "./to-axe/state-explorer.js";
 import { SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID } from "./to-axe/suspicious-accessible-name.js";
 
 const explore = vi.hoisted(() => vi.fn());
+const discover = vi.hoisted(() => vi.fn());
+const disclosureOperability = vi.hoisted(() => vi.fn());
 const filenameAltText = vi.hoisted(() => vi.fn());
 const orphanedTabRoles = vi.hoisted(() => vi.fn());
 const suspiciousName = vi.hoisted(() => vi.fn());
@@ -25,7 +36,8 @@ const suspiciousName = vi.hoisted(() => vi.fn());
 // `explore` stands in for one control's exploration; the loop around it hands back one entry.
 vi.mock("@a11y-pulse/state-explorer", async (original) => ({
 	...(await original<typeof import("@a11y-pulse/state-explorer")>()),
-	exploreDisclosures: async (
+	discoverControls: discover,
+	exploreControls: async (
 		browser: unknown,
 		options: { controls: { selector: string }[] } & Record<string, unknown>,
 	) => {
@@ -41,6 +53,7 @@ vi.mock("@a11y-pulse/state-explorer", async (original) => ({
 						selector: control!.selector,
 						groupSignature: null,
 						name: null,
+						kind: result.trigger?.kind ?? null,
 						outcome: result.scan ? "explored" : "not-opened",
 						stopped: result.stopped,
 					},
@@ -49,6 +62,11 @@ vi.mock("@a11y-pulse/state-explorer", async (original) => ({
 			blocked: { requests: [], requestCount: 0, popups: 0 },
 		};
 	},
+}));
+
+vi.mock("@a11y-pulse/disclosure-operability-audit", async (original) => ({
+	...(await original<typeof import("@a11y-pulse/disclosure-operability-audit")>()),
+	runDisclosureOperabilityAudit: disclosureOperability,
 }));
 
 vi.mock("@a11y-pulse/filename-alt-text-audit", async (original) => ({
@@ -383,5 +401,196 @@ describe("runAllAudits with the reading audits in the explored state", () => {
 
 		expect(result.passes).toContain(entry);
 		expect(entry?.nodes[0]?.any[0]?.data).not.toHaveProperty("failedAudits");
+	});
+});
+
+/** A discovered group of one, named and selected by its signature. */
+function candidate(kind: ControlKind, groupSignature: string): ControlCandidate {
+	return {
+		kind,
+		selector: `#${groupSignature}`,
+		html: `<button id="${groupSignature}">`,
+		name: groupSignature,
+		groupKey: groupSignature,
+		groupSignature,
+		groupSize: 1,
+		place: { landmark: null, heading: null },
+	};
+}
+
+function discovery(candidates: ControlCandidate[] = []): Discovery {
+	return {
+		candidates,
+		found: candidates.length,
+		eligible: candidates.length,
+		skippedCounts: {},
+		skipped: [],
+	};
+}
+
+const NOTHING_OPERATED: DisclosureOperabilityResult = {
+	failed: [],
+	needsReview: [],
+	passed: [],
+	skipped: [],
+	stopped: null,
+	requestBlocking: "held",
+	summary: { checked: 0, failed: 0, needsReview: 0, passed: 0, skipped: 0, unchecked: 0 },
+};
+
+/** The controls the explorer was handed, in order. */
+function controlsExplored(): unknown[] {
+	return explore.mock.calls[0]?.[1].controls;
+}
+
+describe("runAllAudits choosing what the state explorer opens", () => {
+	beforeEach(() => {
+		explore.mockResolvedValue({ ...EXPLORATION, stopped: null });
+		discover.mockResolvedValue(discovery());
+		disclosureOperability.mockResolvedValue(NOTHING_OPERATED);
+	});
+
+	afterEach(() => {
+		for (const mock of [explore, discover, disclosureOperability]) {
+			mock.mockReset();
+		}
+	});
+
+	it("finds disclosures only unless told which kinds to find", async () => {
+		await runAllAudits(fakeAdaptors(), { skip: EXPLORER_ONLY, stateExplorer: { discover: {} } });
+
+		expect(discover).toHaveBeenCalledOnce();
+		expect(discover.mock.calls[0]?.[1]).toMatchObject({
+			kinds: ["disclosure"],
+			maxTabsPerTablist: undefined,
+		});
+	});
+
+	it("passes the kinds and the tab limit to discovery", async () => {
+		await runAllAudits(fakeAdaptors(), {
+			skip: EXPLORER_ONLY,
+			stateExplorer: { discover: { kinds: ["tab", "dialog"], maxTabsPerTablist: 3 } },
+		});
+
+		expect(discover.mock.calls[0]?.[1]).toMatchObject({
+			kinds: ["tab", "dialog"],
+			maxTabsPerTablist: 3,
+		});
+	});
+
+	it("explores the named control, then disclosures and tabs, then dialogs, each in selection order", async () => {
+		// In page order, which neither selection nor exploration follows.
+		const found = [
+			candidate("dialog", "dlg1-help"),
+			candidate("disclosure", "dg1-faq"),
+			candidate("tab", "tg1-specs"),
+			candidate("dialog", "dlg1-terms"),
+			candidate("disclosure", "dg1-shipping"),
+			candidate("tab", "tg1-reviews"),
+		];
+		discover.mockResolvedValue(discovery(found));
+
+		// Selection puts a dialog among the rest, so only the runner can have moved it.
+		expect(selectControls(found, { max: 6 }).map(({ kind }) => kind)).toEqual([
+			"disclosure",
+			"tab",
+			"dialog",
+			"tab",
+			"dialog",
+			"disclosure",
+		]);
+
+		await runAllAudits(fakeAdaptors(), {
+			skip: EXPLORER_ONLY,
+			stateExplorer: {
+				allow: SELECTOR,
+				discover: { kinds: ["disclosure", "tab", "dialog"], max: 6 },
+			},
+		});
+
+		const bySignature = new Map(found.map((each) => [each.groupSignature, each]));
+
+		expect(controlsExplored()).toEqual([
+			{ selector: SELECTOR },
+			...["dg1-faq", "tg1-specs", "tg1-reviews", "dg1-shipping", "dlg1-terms", "dlg1-help"].map(
+				(signature) => controlFromCandidate(bySignature.get(signature)!),
+			),
+		]);
+	});
+
+	it("passes the kind of a named control given with one, and none for a selector alone", async () => {
+		await runAllAudits(fakeAdaptors(), {
+			skip: EXPLORER_ONLY,
+			stateExplorer: { allow: { selector: SELECTOR, kind: "dialog" } },
+		});
+		await runAllAudits(fakeAdaptors(), {
+			skip: EXPLORER_ONLY,
+			stateExplorer: { allow: { selector: "#specs" } },
+		});
+		await runAllAudits(fakeAdaptors(), { skip: EXPLORER_ONLY, stateExplorer: { allow: "#faq" } });
+
+		expect(explore.mock.calls.map(([, options]) => options.controls)).toStrictEqual([
+			[{ selector: SELECTOR, kind: "dialog" }],
+			[{ selector: "#specs" }],
+			[{ selector: "#faq" }],
+		]);
+	});
+
+	it("reserves a named control given with a kind from the disclosure audit and from discovery", async () => {
+		await runAllAudits(fakeAdaptors(), {
+			skip: EXPLORER_ONLY.filter((id) => id !== DISCLOSURE_OPERABILITY_AUDIT_ID),
+			disclosureOperability: { exclude: "#billing" },
+			stateExplorer: { allow: { selector: SELECTOR, kind: "tab" }, discover: { kinds: ["tab"] } },
+		});
+
+		expect(disclosureOperability.mock.calls[0]?.[1]).toMatchObject({
+			exclude: ["#billing", SELECTOR],
+		});
+		expect(discover.mock.calls[0]?.[1]).toMatchObject({ exclude: ["#billing", SELECTOR] });
+	});
+
+	it.each([
+		[{ allow: SELECTOR }, "Opening the disclosure to explore"],
+		[{ allow: { selector: SELECTOR, kind: "disclosure" } }, "Opening the disclosure to explore"],
+		[{ allow: { selector: SELECTOR, kind: "tab" } }, "Opening the control to explore"],
+		[{ discover: {} }, "Opening disclosures to explore"],
+		[{ allow: SELECTOR, discover: { kinds: ["disclosure"] } }, "Opening disclosures to explore"],
+		[{ discover: { kinds: ["disclosure", "dialog"] } }, "Opening controls to explore"],
+		[
+			{ allow: { selector: SELECTOR, kind: "dialog" }, discover: {} },
+			"Opening controls to explore",
+		],
+	] as const)("names what it opens in its progress: %j", async (stateExplorer, progress) => {
+		const onProgress = vi.fn();
+
+		await runAllAudits(fakeAdaptors(), { skip: EXPLORER_ONLY, stateExplorer, onProgress });
+
+		expect(onProgress).toHaveBeenCalledWith(progress);
+	});
+
+	it.each([
+		[{ discover: { kinds: [] } }, "kinds must name at least one kind."],
+		[{ discover: { kinds: ["tab", "modal"] } }, "kinds must each be one of"],
+		[{ discover: { maxTabsPerTablist: 0 } }, "maxTabsPerTablist must be a whole number"],
+		[{ discover: { maxTabsPerTablist: 2.5 } }, "maxTabsPerTablist must be a whole number"],
+		[{ allow: { selector: SELECTOR, kind: "modal" } }, "kind must be one of"],
+	])("refuses %j before the page is touched", async (stateExplorer, message) => {
+		const adaptors = fakeAdaptors();
+		const evaluate = vi.spyOn(adaptors.browser, "evaluate");
+
+		const running = runAllAudits(adaptors, { stateExplorer: stateExplorer as never });
+
+		await expect(running).rejects.toBeInstanceOf(RangeError);
+		await expect(running).rejects.toThrow(message);
+		expect(evaluate).not.toHaveBeenCalled();
+	});
+
+	it("leaves the kinds unchecked when the explorer is skipped", async () => {
+		await expect(
+			runAllAudits(fakeAdaptors(), {
+				skip: AUDIT_IDS,
+				stateExplorer: { discover: { kinds: [] } },
+			}),
+		).resolves.toBeDefined();
 	});
 });

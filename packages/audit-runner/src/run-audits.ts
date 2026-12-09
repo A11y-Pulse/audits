@@ -40,15 +40,17 @@ import {
 } from "@a11y-pulse/resize-text-audit";
 import { runSkipLinkAudit, type SkipLinkOptions } from "@a11y-pulse/skip-link-audit";
 import {
+	CONTROL_KINDS,
+	type ControlCandidate,
+	type ControlKind,
 	controlFromCandidate,
 	DEFAULT_DISCOVER_MAX,
-	type DisclosureCandidate,
 	defaultTimeLimit,
-	discoverDisclosures,
+	discoverControls,
 	type ExploreControl,
-	exploreDisclosures,
+	exploreControls,
 	type ReproductionStep,
-	selectDisclosures,
+	selectControls,
 } from "@a11y-pulse/state-explorer";
 import {
 	runSuspiciousNameAudit,
@@ -184,30 +186,44 @@ const AFTER_PASS_CHECK_MIN_MS = 1_500;
 // How long the page is given to describe itself for a report axe-core contributed nothing to.
 const ENVIRONMENT_TIMEOUT_MS = 5_000;
 
-// Allow an active scan to finish before closing the disclosure. A large axe-core scan can take
+// Allow an active scan to finish before closing the control. A large axe-core scan can take
 // 20 seconds. The grace period also covers read-only audits and restoration.
 const EXPLORATION_GRACE_MS = 30_000;
 
-/** How the runner finds and chooses the page's collapsed disclosures to explore. */
+// What discovery finds unless told otherwise, so a caller from before tabs and dialogs opens
+// nothing new.
+const DEFAULT_DISCOVER_KINDS: readonly ControlKind[] = ["disclosure"];
+
+/** How the runner finds and chooses the page's own controls to explore. */
 export type StateExplorerDiscoverOptions = {
 	/** Groups to explore, `DEFAULT_DISCOVER_MAX` when left out. */
 	max?: number;
 	/** Replaces the default risky-name pattern for discovered controls. */
 	riskyNamePattern?: string;
-	/** Group signatures never to explore, passed to `selectDisclosures`. */
+	/** Group signatures never to explore, passed to `selectControls`. */
 	skip?: readonly string[];
-	/** Group signatures always explored, at most `max`, passed to `selectDisclosures`. */
+	/** Group signatures always explored, at most `max`, passed to `selectControls`. */
 	keep?: readonly string[];
-	/** Group signature to last run's representative name, passed to `discoverDisclosures`. */
+	/** Group signature to last run's representative name, passed to `discoverControls`. */
 	previousRepresentatives?: Readonly<Record<string, string>>;
+	/** The kinds of control to find, `["disclosure"]` when left out. */
+	kinds?: readonly ControlKind[];
+	/** How many tabs of one tablist may be candidates, passed to `discoverControls`. */
+	maxTabsPerTablist?: number;
 };
 
 /**
- * The collapsed disclosure to open, by a selector that matches exactly one element, the page's own
- * disclosures to find and choose, or both, and how long exploring may take in milliseconds.
+ * A selector that matches exactly one element, and the kind to explore it as. Without a kind, the
+ * explorer takes the kind its markup says.
+ */
+export type StateExplorerControl = string | { selector: string; kind?: ControlKind };
+
+/**
+ * The control to open, the page's own controls to find and choose, or both, and how long
+ * exploring may take in milliseconds.
  */
 export type StateExplorerOptions = (
-	| { allow: string; discover?: StateExplorerDiscoverOptions }
+	| { allow: StateExplorerControl; discover?: StateExplorerDiscoverOptions }
 	| { allow?: undefined; discover: StateExplorerDiscoverOptions }
 ) & { timeLimit?: number };
 
@@ -230,11 +246,11 @@ export type AuditRunnerOptions = {
 	resizeText?: ResizeTextOptions;
 	disclosureOperability?: DisclosureOperabilityOptions;
 	/**
-	 * Open the one collapsed disclosure the `allow` selector matches, then, with `discover`, one
-	 * control from each group `selectDisclosures` chooses. Run axe-core and the audits that only read
-	 * the page while each is open, and report what each revealed beside what was found at load, each
-	 * new node with the step that reproduces it. Without it nothing is opened. `timeLimit` defaults
-	 * to `defaultTimeLimit` from `@a11y-pulse/state-explorer` for the number of controls, and never
+	 * Open the one control `allow` matches, then, with `discover`, one control from each group
+	 * `selectControls` chooses, dialogs last. Run axe-core and the audits that only read the page
+	 * while each is open, and report what each revealed beside what was found at load, each new node
+	 * with the step that reproduces it. Without it nothing is opened. `timeLimit` defaults to
+	 * `defaultTimeLimit` from `@a11y-pulse/state-explorer` for the number of controls, and never
 	 * runs past the run's own.
 	 */
 	stateExplorer?: StateExplorerOptions;
@@ -803,6 +819,69 @@ function toList(exclude: string | readonly string[] | undefined): readonly strin
 	return typeof exclude === "string" ? [exclude] : exclude;
 }
 
+/** The named control as the explorer takes it. A string is a selector, explored as its markup says. */
+function namedControl(allow: StateExplorerControl): ExploreControl {
+	if (typeof allow === "string") {
+		return { selector: allow };
+	}
+
+	return allow.kind === undefined
+		? { selector: allow.selector }
+		: { selector: allow.selector, kind: allow.kind };
+}
+
+function isControlKind(kind: unknown): kind is ControlKind {
+	return (CONTROL_KINDS as readonly unknown[]).includes(kind);
+}
+
+/**
+ * Refuse, before the page is touched, the kinds and tab limit the explorer would refuse only once
+ * every other audit had run. The messages are the explorer's own.
+ */
+function checkExplorerKinds(
+	allow: StateExplorerControl | undefined,
+	discover: StateExplorerDiscoverOptions | undefined,
+): void {
+	const named = typeof allow === "object" ? allow.kind : undefined;
+
+	if (named !== undefined && !isControlKind(named)) {
+		throw new RangeError(`kind must be one of ${CONTROL_KINDS.join(", ")}, not ${named}.`);
+	}
+
+	const kinds: unknown = discover?.kinds;
+
+	if (kinds !== undefined) {
+		if (!Array.isArray(kinds) || kinds.length === 0) {
+			throw new RangeError("kinds must name at least one kind.");
+		}
+
+		const unknown = kinds.findIndex((kind) => !isControlKind(kind));
+
+		if (unknown !== -1) {
+			throw new RangeError(
+				`kinds must each be one of ${CONTROL_KINDS.join(", ")}, not ${kinds[unknown]}.`,
+			);
+		}
+	}
+
+	const maxTabs = discover?.maxTabsPerTablist;
+
+	if (maxTabs !== undefined && (!Number.isInteger(maxTabs) || maxTabs < 1)) {
+		throw new RangeError(`maxTabsPerTablist must be a whole number of 1 or more, not ${maxTabs}.`);
+	}
+}
+
+/**
+ * The selected candidates as controls, dialogs after the rest and each kept in selection order. A
+ * dialog that will not close stops every control after it.
+ */
+function dialogsLast(selected: readonly ControlCandidate[]): ExploreControl[] {
+	return [
+		...selected.filter((candidate) => candidate.kind !== "dialog"),
+		...selected.filter((candidate) => candidate.kind === "dialog"),
+	].map(controlFromCandidate);
+}
+
 type Environment = Omit<AxeResults, "passes" | "violations" | "incomplete" | "inapplicable">;
 
 function environmentScript(): Environment["testEnvironment"] {
@@ -1031,15 +1110,19 @@ export async function runAllAudits(
 		);
 	}
 
-	const discover = options.stateExplorer?.discover;
+	const checked = skipped.has(STATE_EXPLORER_AUDIT_ID) ? undefined : options.stateExplorer;
 
-	// A bad selection costs nothing: it throws here, as `selectDisclosures` would later.
-	if (discover && !skipped.has(STATE_EXPLORER_AUDIT_ID)) {
-		selectDisclosures([], {
-			max: discover.max ?? DEFAULT_DISCOVER_MAX,
-			keep: discover.keep,
-			skip: discover.skip,
-		});
+	// A bad selection or kind costs nothing: it throws here, as the explorer would later.
+	if (checked) {
+		checkExplorerKinds(checked.allow, checked.discover);
+
+		if (checked.discover) {
+			selectControls([], {
+				max: checked.discover.max ?? DEFAULT_DISCOVER_MAX,
+				keep: checked.discover.keep,
+				skip: checked.discover.skip,
+			});
+		}
 	}
 
 	const wanted: Wanted = (label) => !skipped.has(label.id);
@@ -1217,7 +1300,8 @@ export async function runAllAudits(
 
 	// Reserve the selected trigger for the explorer's request and popup guards.
 	const explore = wanted(STATE_EXPLORER) ? options.stateExplorer : undefined;
-	const reserved = explore?.allow;
+	const named = explore?.allow === undefined ? undefined : namedControl(explore.allow);
+	const reserved = named?.selector;
 	let pageLeftChanged: string | undefined;
 
 	// Last, because it presses Enter and Space on the page's own controls: every other audit has
@@ -1255,9 +1339,19 @@ export async function runAllAudits(
 	// handed over.
 	await onOriginalPage();
 
-	// Explore last because restoration can fail and leave a disclosure open.
+	// Explore last because restoration can fail and leave a control open.
+	const kinds = explore?.discover?.kinds ?? DEFAULT_DISCOVER_KINDS;
+	// What progress and warnings call what is explored. Only a kind the caller gave counts, so a
+	// run that names a selector alone reads as it did before tabs and dialogs.
+	const disclosuresOnly =
+		(named?.kind ?? "disclosure") === "disclosure" &&
+		(!explore?.discover || kinds.every((kind) => kind === "disclosure"));
+	const [one, many] = disclosuresOnly ? ["disclosure", "disclosures"] : ["control", "controls"];
+	const progress = explore?.discover
+		? `Opening ${many} to explore`
+		: `Opening the ${one} to explore`;
 	let openStates: { results: OpenStateScan; step: ReproductionStep }[] = [];
-	let exploring = explore?.allow ?? "the disclosures being explored";
+	let exploring = reserved ?? `the ${many} being explored`;
 	let abandoned = false;
 	const overrun: StepOverrun = {
 		graceMs: EXPLORATION_GRACE_MS,
@@ -1273,7 +1367,7 @@ export async function runAllAudits(
 			? NO_OUTPUT
 			: await steps.run(
 					[STATE_EXPLORER],
-					explore.discover ? "Opening disclosures to explore" : "Opening the disclosure to explore",
+					progress,
 					async () => {
 						if (axeResults === undefined) {
 							return inconclusiveOutput(
@@ -1286,22 +1380,31 @@ export async function runAllAudits(
 							return inconclusiveOutput(STATE_EXPLORER_METADATA, pageLeftChanged);
 						}
 
-						const named: ExploreControl[] = explore.allow ? [{ selector: explore.allow }] : [];
-						let selected: DisclosureCandidate[] = [];
+						// An empty `allow` names no control, as it did when it could only be a string.
+						const first = named?.selector ? [named] : [];
+						let selected: ControlCandidate[] = [];
 						let discovery: DiscoveryEvidence | null = null;
 
 						if (explore.discover) {
-							const { max, riskyNamePattern, skip, keep, previousRepresentatives } =
-								explore.discover;
-							const found = await discoverDisclosures(browser, {
+							const {
+								max,
+								riskyNamePattern,
+								skip,
+								keep,
+								previousRepresentatives,
+								maxTabsPerTablist,
+							} = explore.discover;
+							const found = await discoverControls(browser, {
 								exclude: [
 									...toList(options.disclosureOperability?.exclude),
-									...named.map(({ selector }) => selector),
+									...first.map(({ selector }) => selector),
 								],
 								riskyNamePattern,
 								previousRepresentatives,
+								kinds,
+								maxTabsPerTablist,
 							});
-							selected = selectDisclosures(found.candidates, {
+							selected = selectControls(found.candidates, {
 								max: max ?? DEFAULT_DISCOVER_MAX,
 								skip,
 								keep,
@@ -1316,7 +1419,7 @@ export async function runAllAudits(
 							};
 						}
 
-						const controls = [...named, ...selected.map(controlFromCandidate)];
+						const controls = [...first, ...dialogsLast(selected)];
 						const candidates = new Map(
 							selected.map((candidate) => [candidate.groupSignature, candidate]),
 						);
@@ -1327,7 +1430,7 @@ export async function runAllAudits(
 
 						const requested = explore.timeLimit ?? defaultTimeLimit(controls.length);
 						const remaining = steps.remainingMs();
-						const explored = await exploreDisclosures(browser, {
+						const explored = await exploreControls(browser, {
 							controls,
 							scan: async (): Promise<OpenStateScan> => {
 								const axe = await runAxeCore(browser, options.axe);

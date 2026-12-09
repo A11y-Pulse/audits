@@ -1,0 +1,9 @@
+---
+"@a11y-pulse/audit-runner": minor
+---
+
+The runner can now explore tabs and dialogs as well as collapsed disclosures. Pass `--explore-kinds` with `--explore-auto`, or `stateExplorer.discover.kinds` to `runAllAudits`, to choose the kinds it finds: `disclosure`, `tab` and `dialog`. Tabs and dialogs are opt-in: without `kinds`, the runner finds, picks and opens the same disclosures as before. `stateExplorer.discover` also takes `maxTabsPerTablist`, 8 by default. An empty or unknown kind, or a `maxTabsPerTablist` that is not a whole number of 1 or more, throws a `RangeError` before any audit runs. Dialogs are opened after every other control the runner picked, because a dialog it cannot close stops the controls after it.
+
+`--explore` and `stateExplorer.allow` now explore the control as the kind its markup says: an element whose `role` is `tab` is selected, a control that says it opens a dialog has its dialog opened and closed again, and anything else is opened as a disclosure. Pass `--explore-kind`, or `allow: { selector, kind }`, to explore it as another kind, such as a button that opens a dialog without saying so.
+
+Each `reproduce` step, and the `step` and `coverage` in the `state-explorer` evidence, now has a `kind`. A step that selects a tab has the action `select` and text such as "Select the Specs tab.". The `state-explorer` entry explains the new reasons a control is not opened (`already-selected`, `no-selected-tab`, `already-open`), says how a tab or dialog did not open, and names the new restoration mismatches: `selected`, `dialog` and `background`. It also names `url`, for a page that changed its URL without leaving the document and could not be put back, which any kind of control can cause, a disclosure included. The audit's `help` and `description` now cover tabs and dialogs.

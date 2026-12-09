@@ -1,4 +1,6 @@
+import { CONTROL_KINDS, type ControlKind } from "@a11y-pulse/state-explorer";
 import { AXE_CORE_AUDIT_ID } from "./audit-failure.js";
+import type { StateExplorerOptions } from "./run-audits.js";
 import { STATE_EXPLORER_AUDIT_ID } from "./to-axe/state-explorer.js";
 
 export const USAGE = `Usage: npx @a11y-pulse/audit-runner <url> [options]
@@ -25,18 +27,28 @@ Options:
   --skip <ids>         Comma-separated ids of audits to leave out, such as
                        moving-content,disclosure-operability. May be given
                        more than once. --list-audits prints the ids
-  --explore <selector> Open the one collapsed disclosure <selector> matches,
-                       such as '#shipping-toggle', run axe-core while it is
-                       open and report what it revealed, with the step that
-                       reproduces it. Requests that could change anything are
-                       blocked while it is open. Needs axe-core
-  --explore-auto <n>   Find the page's collapsed disclosures, choose up to <n>
-                       groups of similar controls the same way on every run,
-                       open one of each and report what each revealed, as
+  --explore <selector> Open the one control <selector> matches, such as
+                       '#shipping-toggle', run axe-core while it is open and
+                       report what it revealed, with the step that
+                       reproduces it. A collapsed disclosure, a tab that is
+                       not selected or a dialog opener, as its markup says.
+                       Requests that could change anything are blocked
+                       while it is open. Needs axe-core
+  --explore-kind <kind>
+                       Explore the --explore control as a disclosure, tab or
+                       dialog, whatever its markup says. Needs --explore
+  --explore-auto <n>   Find the page's collapsed disclosures, or the kinds of
+                       control --explore-kinds names, choose up to <n> groups
+                       of similar controls the same way on every run, open
+                       one of each and report what each revealed, as
                        --explore does. Controls whose names suggest an
                        action, such as delete, send or pay, and ones that
-                       submit, leave the page or open a dialog, are never
-                       opened. Needs axe-core
+                       submit or leave the page, are never opened. Needs
+                       axe-core
+  --explore-kinds <list>
+                       Comma-separated kinds of control for --explore-auto
+                       to find: disclosure (the default), tab or dialog.
+                       Dialogs are explored last. Needs --explore-auto
   --list-audits        Print the id of every audit and exit
   -h, --help           Show this message
 
@@ -78,10 +90,14 @@ export type ParsedArgs =
 			ignoreHttpErrors?: true;
 			/** Ids of audits to leave out, when any were given. */
 			skip?: string[];
-			/** Selector of the one disclosure to open and scan, when given. */
+			/** Selector of the one control to open and scan, when given. */
 			explore?: string;
-			/** How many groups of the page's own disclosures to find and explore, when given. */
+			/** The kind to explore the `explore` control as, when given. */
+			exploreKind?: ControlKind;
+			/** How many groups of the page's own controls to find and explore, when given. */
 			exploreAuto?: number;
+			/** The kinds of control `exploreAuto` finds, when given. */
+			exploreKinds?: ControlKind[];
 	  }
 	| { kind: "help" }
 	| { kind: "list-audits" }
@@ -99,9 +115,18 @@ const VALUE_FLAGS = new Set([
 	"--max-duration",
 	"--skip",
 	"--explore",
+	"--explore-kind",
 	"--explore-auto",
+	"--explore-kinds",
 	...OUTPUT_FLAGS,
 ]);
+
+/** The kinds as a person reads them in an error: "disclosure, tab or dialog". */
+const KIND_CHOICES = `${CONTROL_KINDS.slice(0, -1).join(", ")} or ${CONTROL_KINDS.at(-1)}`;
+
+function isControlKind(value: string): value is ControlKind {
+	return (CONTROL_KINDS as readonly string[]).includes(value);
+}
 
 const WHOLE_NUMBER = /^\d+$/;
 
@@ -135,7 +160,9 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 	let ignoreHttpErrors: true | undefined;
 	const skip: string[] = [];
 	let explore: string | undefined;
+	let exploreKind: ControlKind | undefined;
 	let exploreAuto: number | undefined;
+	let exploreKinds: ControlKind[] | undefined;
 
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i]!;
@@ -176,6 +203,35 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 			}
 
 			explore = value;
+		} else if (flag === "--explore-kind") {
+			if (exploreKind !== undefined) {
+				return { kind: "error", message: `Only one ${flag} may be given.` };
+			}
+
+			if (!isControlKind(value)) {
+				return {
+					kind: "error",
+					message: `Unsupported kind for ${flag}: ${value}. Expected ${KIND_CHOICES}.`,
+				};
+			}
+
+			exploreKind = value;
+		} else if (flag === "--explore-kinds") {
+			if (exploreKinds !== undefined) {
+				return { kind: "error", message: `Only one ${flag} may be given.` };
+			}
+
+			const kinds = value.split(",").map((kind) => kind.trim());
+			const unknown = kinds.filter((kind) => kind !== "" && !isControlKind(kind));
+
+			if (unknown.length > 0 || kinds.includes("")) {
+				return {
+					kind: "error",
+					message: `Invalid value for ${flag}: ${unknown.join(", ") || value}. Expected ${KIND_CHOICES}, separated by commas.`,
+				};
+			}
+
+			exploreKinds = [...new Set(kinds.filter(isControlKind))];
 		} else if (flag === "--explore-auto") {
 			if (exploreAuto !== undefined) {
 				return { kind: "error", message: `Only one ${flag} may be given.` };
@@ -251,6 +307,14 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 		}
 	}
 
+	if (exploreKind !== undefined && explore === undefined) {
+		return { kind: "error", message: "--explore-kind requires --explore." };
+	}
+
+	if (exploreKinds !== undefined && exploreAuto === undefined) {
+		return { kind: "error", message: "--explore-kinds requires --explore-auto." };
+	}
+
 	for (const [flag, given] of [
 		["--explore", explore !== undefined],
 		["--explore-auto", exploreAuto !== undefined],
@@ -305,6 +369,30 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 		...(ignoreHttpErrors && { ignoreHttpErrors }),
 		...(skip.length > 0 && { skip }),
 		...(explore !== undefined && { explore }),
+		...(exploreKind !== undefined && { exploreKind }),
 		...(exploreAuto !== undefined && { exploreAuto }),
+		...(exploreKinds !== undefined && { exploreKinds }),
 	};
+}
+
+/** What the explore flags ask of `runAllAudits`, or undefined when they ask for nothing. */
+export function stateExplorerOptions(
+	parsed: Pick<
+		Extract<ParsedArgs, { kind: "run" }>,
+		"explore" | "exploreKind" | "exploreAuto" | "exploreKinds"
+	>,
+): StateExplorerOptions | undefined {
+	const { explore, exploreKind, exploreAuto, exploreKinds } = parsed;
+	const allow =
+		explore === undefined || exploreKind === undefined
+			? explore
+			: { selector: explore, kind: exploreKind };
+
+	if (exploreAuto === undefined) {
+		return allow === undefined ? undefined : { allow };
+	}
+
+	const discover = { max: exploreAuto, ...(exploreKinds !== undefined && { kinds: exploreKinds }) };
+
+	return allow === undefined ? { discover } : { allow, discover };
 }

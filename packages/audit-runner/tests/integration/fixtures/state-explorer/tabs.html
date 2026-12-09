@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Kettle</title></head><body>
+<main>
+<h1>Kettle</h1>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><p>Ships in two days.</p></div>
+<div role="tablist" aria-label="Details">
+	<button id="tab-overview" type="button" role="tab" aria-selected="true" aria-controls="panel-overview">Overview</button>
+	<button id="tab-specs" type="button" role="tab" aria-selected="false" aria-controls="panel-specs" tabindex="-1">Specs</button>
+</div>
+<div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview"><p>Boils a litre in two minutes.</p></div>
+<div id="panel-specs" role="tabpanel" aria-labelledby="tab-specs" hidden><p>Ask about other sizes.</p><input id="size-question" name="size-question"></div>
+</main>
+<script src="toggle-shipping.js"></script>
+<script>
+	// A tab is selected when clicked, and the panels of the other tabs in its tablist are hidden.
+	window.__tabSelections = 0;
+
+	for (const tab of document.querySelectorAll("[role=tab]")) {
+		tab.addEventListener("click", () => {
+			for (const other of tab.closest("[role=tablist]").querySelectorAll("[role=tab]")) {
+				const selected = other === tab;
+
+				other.setAttribute("aria-selected", String(selected));
+				other.tabIndex = selected ? 0 : -1;
+				document.getElementById(other.getAttribute("aria-controls")).hidden = !selected;
+			}
+
+			window.__tabSelections += 1;
+		});
+	}
+</script>
+</body></html>

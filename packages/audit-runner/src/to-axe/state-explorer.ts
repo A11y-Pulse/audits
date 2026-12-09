@@ -2,12 +2,13 @@ import type { InterceptedRequest } from "@a11y-pulse/browser-adaptor";
 import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
 import type {
 	BlockedSideEffects,
-	DisclosureCandidate,
+	ControlCandidate,
+	ControlKind,
 	DiscoverySkip,
 	DiscoverySkipReason,
 	ExplorationResult,
 	ExplorationStop,
-	ExploreDisclosuresResult,
+	ExploreControlsResult,
 	ExploredControl,
 	IneligibleReason,
 	ReproductionStep,
@@ -32,9 +33,9 @@ export const STATE_EXPLORER_EVIDENCE_CHECK_ID = "state-explorer-evidence";
 
 export const METADATA: AuditMetadata = {
 	id: STATE_EXPLORER_AUDIT_ID,
-	help: "Content revealed by opening a control is checked like the rest of the page",
+	help: "Content a control reveals is checked like the rest of the page",
 	description:
-		"Opens a named control, or the page's collapsed disclosures it finds itself, and checks what each reveals with axe-core and the audits that only read the page, blocking unsafe requests and popups, then checks the page was put back as it was.",
+		"Opens a named disclosure, tab or dialog, or ones it finds on the page itself, and checks what each reveals with axe-core and the audits that only read the page, blocking unsafe requests and popups, then checks the page was put back as it was.",
 	helpUrl: "https://www.a11ypulse.com/docs/state-explorer",
 	impact: "moderate",
 	tags: ["cat.keyboard"],
@@ -129,18 +130,29 @@ const INELIGIBLE: Record<IneligibleReason, string> = {
 	"navigating-link": "This control is a link to another page, so it was not opened.",
 	disabled: "This control is disabled, so it was not opened.",
 	hidden: "This control is not rendered, so it was not opened.",
-	"already-selected": "This tab is already selected, so it was not opened.",
+	"already-selected":
+		"This tab is already selected, so its panel was checked with the rest of the page and the tab was not selected again.",
 	"no-selected-tab":
-		"This tab could not be put back, as its tablist has no one other selected tab to select again, so it was not opened.",
-	"already-open": "This control's dialog is already open, so it was not opened.",
+		'This tab was not selected, because it could not have been put back: that needs a tablist around it with exactly one other tab that has aria-selected="true" and could be selected again.',
+	"already-open":
+		'This control has aria-expanded="true" or its dialog is already shown, so it was not opened.',
+};
+
+/** Why a control did not open, by kind, before any blocked request that may explain it. */
+const DID_NOT_OPEN: Record<ControlKind, string> = {
+	disclosure:
+		"The control did not open or stay open after the click. Check aria-expanded and the visibility of the panel named by aria-controls.",
+	tab: "The tab did not become selected, or did not stay selected, after it was clicked. Check aria-selected and the visibility of its tab panel.",
+	dialog:
+		"No dialog was shown after the click, or it did not stay shown. Check that the control shows a <dialog>, or an element whose role is dialog or alertdialog.",
 };
 
 const MISMATCHES: Record<RestoreMismatch, string> = {
 	expanded: "aria-expanded",
-	selected: "aria-selected",
+	selected: "which tab is selected",
 	panel: "panel visibility",
 	dialog: "whether a dialog is shown",
-	background: "the locks a dialog set on the page behind it",
+	background: "the page behind the dialog (inert, aria-hidden, overflow or pointer-events)",
 	focus: "focus",
 	scroll: "the scroll position",
 	url: "the URL",
@@ -195,7 +207,7 @@ function stopMessage(stop: ExplorationStop, result: ExplorationResult<unknown>):
 		case "not-eligible":
 			return INELIGIBLE[stop.detail];
 		case "did-not-open":
-			return `The control did not open or stay open after the click. Check aria-expanded and the visibility of the panel named by aria-controls.${blockedReason(result.blocked)}`;
+			return `${DID_NOT_OPEN[result.trigger?.kind ?? "disclosure"]}${blockedReason(result.blocked)}`;
 		case "popup-escaped":
 			return "The explorer stopped because this control opened a popup. Its first request may have reached the server.";
 		case "time-limit":
@@ -268,9 +280,9 @@ function problems(
  * control's failed reading audits come from its own `result.scan.failed`.
  */
 export function stateExplorerToAxe(
-	explored: ExploreDisclosuresResult<ScanWithFailures>,
+	explored: ExploreControlsResult<ScanWithFailures>,
 	discovery: DiscoveryEvidence | null,
-	candidates: ReadonlyMap<string, DisclosureCandidate>,
+	candidates: ReadonlyMap<string, ControlCandidate>,
 ): AuditOutput {
 	const { controls } = explored;
 
@@ -304,7 +316,7 @@ function controlNode(
 	{ control, result, coverage }: ExploredControl<ScanWithFailures>,
 	blockedOutsideControls: BlockedSideEffects,
 	discovery: DiscoveryEvidence | null,
-	candidates: ReadonlyMap<string, DisclosureCandidate>,
+	candidates: ReadonlyMap<string, ControlCandidate>,
 ): AuditNode {
 	const { trigger, step, stopped, restoration, blocked } = result;
 	const failedAudits = result.scan?.failed ?? [];

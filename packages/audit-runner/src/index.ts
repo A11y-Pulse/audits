@@ -12,7 +12,9 @@ export type { ReflowResult } from "@a11y-pulse/reflow-audit";
 export type { ResizeTextResult } from "@a11y-pulse/resize-text-audit";
 export type { SkipLinkResult } from "@a11y-pulse/skip-link-audit";
 export type {
+	ControlCandidate,
 	ControlCoverage,
+	ControlKind,
 	DisclosureCandidate,
 	ExplorationResult,
 	ReproductionStep,
@@ -42,6 +44,7 @@ export type {
 	AuditRunnerOptions,
 	AuditRunnerResult,
 	ProgressCallback,
+	StateExplorerControl,
 	StateExplorerDiscoverOptions,
 	StateExplorerOptions,
 	WarningCallback,

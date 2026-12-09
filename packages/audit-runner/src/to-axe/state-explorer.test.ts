@@ -469,6 +469,83 @@ describe("stateExplorerToAxe", () => {
 		expect(result.passes).toEqual([]);
 		expect(summaries(result.incomplete)[0]).toMatch(/submit a form/);
 	});
+
+	it.each([
+		[
+			"tab",
+			"already-selected",
+			"This tab is already selected, so its panel was checked with the rest of the page and the tab was not selected again.",
+		],
+		[
+			"tab",
+			"no-selected-tab",
+			'This tab was not selected, because it could not have been put back: that needs a tablist around it with exactly one other tab that has aria-selected="true" and could be selected again.',
+		],
+		[
+			"dialog",
+			"already-open",
+			'This control has aria-expanded="true" or its dialog is already shown, so it was not opened.',
+		],
+	] as const)("says why a %s control was %s", (kind, detail, sentence) => {
+		const result = toAxe(
+			exploration({
+				trigger: { ...TRIGGER, kind },
+				step: null,
+				scan: null,
+				stopped: { reason: "not-eligible", detail },
+			}),
+		);
+
+		expect(result.passes).toEqual([]);
+		expect(summaries(result.incomplete)).toEqual([
+			`${sentence} The content it reveals was not checked.`,
+		]);
+	});
+
+	it.each([
+		[
+			"tab",
+			"The tab did not become selected, or did not stay selected, after it was clicked. Check aria-selected and the visibility of its tab panel.",
+		],
+		[
+			"dialog",
+			"No dialog was shown after the click, or it did not stay shown. Check that the control shows a <dialog>, or an element whose role is dialog or alertdialog.",
+		],
+	] as const)("says how a %s did not open, and blames a blocked request", (kind, sentence) => {
+		const opened = (blocked: BlockedSideEffects) =>
+			summaries(
+				toAxe(
+					exploration({
+						trigger: { ...TRIGGER, kind },
+						scan: null,
+						stopped: { reason: "did-not-open" },
+						blocked,
+					}),
+				).incomplete,
+			)[0];
+
+		expect(opened(NOTHING_BLOCKED)).toBe(`${sentence} The content it reveals was not checked.`);
+		expect(opened({ requests: [POST], requestCount: 1, popups: 0 })).toBe(
+			`${sentence} 1 request it sent was blocked (it tried to send a POST request to https://a.test/track), which may be why. The content it reveals was not checked.`,
+		);
+	});
+
+	it("names each check a tab or dialog left differing", () => {
+		const [summary] = summaries(
+			toAxe(
+				exploration({
+					restoration: {
+						restored: false,
+						mismatches: ["expanded", "selected", "dialog", "background", "url"],
+					},
+				}),
+			).incomplete,
+		);
+
+		expect(summary).toBe(
+			"After restoration, these values still differed: aria-expanded, which tab is selected, whether a dialog is shown, the page behind the dialog (inert, aria-hidden, overflow or pointer-events), the URL. The report includes findings from the partial scan.",
+		);
+	});
 });
 
 const SECOND_STEP: ReproductionStep = {

@@ -60,8 +60,10 @@ npx @a11y-pulse/audit-runner https://who.likesdogs.nz/ --engine playwright --bro
 | `--max-duration` | Milliseconds the audits may take in total, `0` for no limit | `600000` |
 | `--ignore-http-errors` | Audit the page even when it responds with an HTTP error or is not HTML | off |
 | `--skip` | Comma-separated ids of audits to leave out. May be given more than once | none |
-| `--explore` | A selector for the one collapsed disclosure to open and check. See [Exploring a collapsed disclosure](#exploring-a-collapsed-disclosure) | none |
-| `--explore-auto` | How many groups of collapsed disclosures to find, open and check, `1` or more. See [Exploring collapsed disclosures automatically](#exploring-collapsed-disclosures-automatically) | none |
+| `--explore` | A selector for the one control to open and check: a collapsed disclosure, a tab or a dialog opener. See [Exploring a control](#exploring-a-control) | none |
+| `--explore-kind` | `disclosure`, `tab` or `dialog`: what to explore the `--explore` control as, whatever its markup says | from its markup |
+| `--explore-auto` | How many groups of controls to find, open and check, `1` or more. See [Exploring controls automatically](#exploring-controls-automatically) | none |
+| `--explore-kinds` | Comma-separated kinds of control for `--explore-auto` to find: `disclosure`, `tab`, `dialog` | `disclosure` |
 | `--list-audits` | Print the id of every audit and exit | |
 
 `--browser` requires `--engine playwright`. Firefox and WebKit tab in their own order and apply their own `:focus-visible` heuristics, so results will not match Chromium's element for element.
@@ -76,9 +78,9 @@ npx @a11y-pulse/audit-runner https://who.likesdogs.nz/ --skip moving-content,dis
 
 Two audits are the usual candidates. `moving-content` watches the page for five seconds, which is most of the run on a small page (see [Order and run time](#order-and-run-time)). `disclosure-operability` presses Enter and Space on the page's own menu buttons and accordions, and closes what it opened. It leaves alone links, submit buttons, checkboxes and controls named for an action such as "Delete" or "Sign out", and stops form submissions and page loads while it runs, but it cannot know what else a handler does; skip it for a page where activating a control with `aria-expanded` has an effect you do not want.
 
-### Exploring a collapsed disclosure
+### Exploring a control
 
-axe-core skips hidden content such as fields inside a collapsed accordion. Pass `--explore` a selector that matches exactly one disclosure. After the other audits finish, the runner opens the disclosure and runs axe-core again. It then repeats the read-only audits that completed at page load: [`filename-alt-text`](../filename-alt-text-audit), [`suspicious-accessible-name`](../suspicious-accessible-name-audit) and [`orphaned-tab-roles`](../orphaned-tab-roles-audit).
+axe-core skips hidden content, such as the fields inside a collapsed accordion, the panel of a tab that is not selected, or a dialog that is not open. Pass `--explore` a selector that matches exactly one control that reveals it. After the other audits finish, the runner opens the control and runs axe-core again. It then repeats the read-only audits that completed at page load: [`filename-alt-text`](../filename-alt-text-audit), [`suspicious-accessible-name`](../suspicious-accessible-name-audit) and [`orphaned-tab-roles`](../orphaned-tab-roles-audit).
 
 ```bash
 npx @a11y-pulse/audit-runner https://shop.example/checkout --explore '#shipping-toggle' --format simple
@@ -93,15 +95,17 @@ label · critical
     why        Fix any of the following: Element does not have an implicit (wrapped) <label>
 ```
 
-Each rule or audit lists its new findings with a `reproduce` step. The runner omits targets the same rule or audit already reported at page load. The filename audit skips screenshots because scrolling to an image could close the disclosure. If a read-only audit fails, the runner warns, marks [`state-explorer`](#findings-in-an-opened-state) as `incomplete` and names the failed audit. It keeps the other findings.
+Each rule or audit lists its new findings with a `reproduce` step. The runner omits targets the same rule or audit already reported at page load. The filename audit skips screenshots because scrolling to an image could close the control. If a read-only audit fails, the runner warns, marks [`state-explorer`](#findings-in-an-opened-state) as `incomplete` and names the failed audit. It keeps the other findings.
 
-The runner uses scripted clicks to open and close the selected control. The control must be rendered, enabled and have `aria-expanded="false"`. It must neither submit a form nor link to another page. During exploration and restoration, the explorer blocks main-frame navigations and request methods other than `GET`, `HEAD` and `OPTIONS`. It also intercepts `window.open`. A successful block appears in the evidence and exploration continues.
+The runner tells the kind of control from its markup. An element whose `role` is `tab` is a tab. A control that says it opens a dialog, such as one with `aria-haspopup="dialog"`, is a dialog opener. Anything else is a disclosure. To explore a control as another kind, such as a button that opens a dialog without saying so, pass `--explore-kind`. See [Kinds of control](../state-explorer#kinds-of-control).
+
+The runner uses scripted clicks to open and close the selected control. The control must be rendered and enabled, and must neither submit a form nor link to another page. A disclosure must have `aria-expanded="false"`. A tab must not be selected, and exactly one other tab in its tablist must be, so that the runner can select that one again afterwards. A dialog opener's dialog must not be open already. To close a dialog, the runner presses Escape. If the dialog is still shown, it tries in turn a `<dialog>` element's own `close()`, the opener if it has `aria-expanded="true"`, and a button in the dialog that dismisses it, such as one named Close. See [Restoration](../state-explorer#restoration). During exploration and restoration, the explorer blocks main-frame navigations and request methods other than `GET`, `HEAD` and `OPTIONS`. It also intercepts `window.open`. A successful block appears in the evidence and exploration continues.
 
 The explorer starts no new work after 10 seconds per control (at most 30 seconds), or sooner if `--max-duration` expires first. Once the scan starts, the runner waits up to 30 seconds past `--max-duration` for the scan and restoration. If that wait expires, it reports exploration as unfinished and warns that the control may still be open with requests blocked.
 
-The CLI rejects `--explore` with `--skip axe-core` or `--skip state-explorer`. The explorer needs the page-load axe-core results for comparison. The disclosure audit lists the selected trigger as `excluded` even if that scan fails. It also applies each selector in `disclosureOperability.exclude` independently. If the disclosure audit leaves another control open or fails to finish, the runner skips exploration and marks it inconclusive. Otherwise it could attribute another control's findings to the selected one.
+The CLI rejects `--explore` with `--skip axe-core` or `--skip state-explorer`. The explorer needs the page-load axe-core results for comparison. It rejects `--explore-kind` without `--explore`, when given twice, and with a kind other than `disclosure`, `tab` or `dialog`. The disclosure audit lists the selected trigger as `excluded` even if that scan fails. It also applies each selector in `disclosureOperability.exclude` independently. If the disclosure audit leaves another control open or fails to finish, the runner skips exploration and marks it inconclusive. Otherwise it could attribute another control's findings to the selected one.
 
-### Exploring collapsed disclosures automatically
+### Exploring controls automatically
 
 With `--explore-auto <n>`, you do not name a control. The runner finds the page's collapsed disclosures itself, picks up to `n` groups, opens one control from each, and reports what each one revealed, as `--explore` does.
 
@@ -117,19 +121,23 @@ label · critical
     html       <input id="question-3-email" type="email">
 ```
 
-**What it opens.** Only controls that say they are collapsed (`aria-expanded="false"`), such as accordion headers, "show more" buttons and menu buttons.
+**What it opens.** By default, only controls that say they are collapsed (`aria-expanded="false"`), such as accordion headers, "show more" buttons and menu buttons.
 
-**What it never opens.** Links that leave the page, buttons that submit or reset a form, controls that open a dialog, controls inside a shadow root, and controls whose names suggest an action, such as delete, send or pay. These are counted in the evidence, not reported as findings, so a "Delete" button does not make every run need review. While it explores, it blocks the same requests, page loads and popups as `--explore`.
+**Tabs and dialogs.** These are opt-in. Pass `--explore-kinds` the kinds to find, such as `--explore-kinds disclosure,tab,dialog`. With `tab`, the runner also finds tabs that are not selected, and selects each one it picks, then the tab that was selected before. Up to 8 tabs of each tablist can be picked. With `dialog`, it also finds controls that say they open a dialog, and closes each dialog it opens as `--explore` does. Leave out `disclosure` to find only the other kinds.
+
+**What it never opens.** Links that leave the page, buttons that submit or reset a form, controls that open a dialog unless `--explore-kinds` includes `dialog`, controls inside a shadow root, and controls whose names suggest an action, such as delete, send or pay. These are counted in the evidence, not reported as findings, so a "Delete" button does not make every run need review. While it explores, it blocks the same requests, page loads and popups as `--explore`.
 
 **Groups.** Controls built the same way, such as the rows of an FAQ, count as one group. The runner opens one of them and reports how many there are. So `--explore-auto 5` opens at most 5 controls, however long the FAQ.
 
 **The same controls every run.** The runner picks groups by a hash of their structure, not by where they are on the page. Adding content above them, reordering them or editing their text does not change the choice. This keeps findings from appearing and disappearing between runs.
 
-**With `--explore`.** You can pass both. The named control is explored first and does not count towards `n`.
+**Dialogs last.** The runner opens the controls it picked in the order it picked them, except that dialogs go after every other kind. A dialog it cannot close leaves the page changed, so no control after it is opened. Those controls are reported as `not-reached`.
+
+**With `--explore`.** You can pass both. The named control is explored first, whatever its kind, and does not count towards `n`.
 
 **Cost.** Each control adds a full open-state scan: axe-core plus the read-only audits. By default the runner allows 10 seconds per control, and 30 seconds at most, within `--max-duration`. After that it starts no new control. Controls it did not reach are reported as `not-reached`.
 
-The CLI rejects `--explore-auto` with a value that is not a whole number of 1 or more, when given twice, and with `--skip axe-core` or `--skip state-explorer`.
+The CLI rejects `--explore-auto` with a value that is not a whole number of 1 or more, when given twice, and with `--skip axe-core` or `--skip state-explorer`. It rejects `--explore-kinds` without `--explore-auto`, when given twice, and with an empty or unknown kind in the list.
 
 From `runAllAudits`, pass `stateExplorer: { discover: { ... } }`, with or without `allow`. These options are API only:
 
@@ -140,6 +148,8 @@ From `runAllAudits`, pass `stateExplorer: { discover: { ... } }`, with or withou
 | `keep` | Group signatures always to explore. At most `max` of them; more throws a `RangeError` | none |
 | `previousRepresentatives` | Group signature to the name of the control that represented it last run. That control is tested again while it is still in the group | none |
 | `riskyNamePattern` | Replaces the default risky-name pattern. Include the default to add a language | the default |
+| `kinds` | The kinds of control to find: any of `"disclosure"`, `"tab"` and `"dialog"`. An empty list or an unknown kind throws a `RangeError` before any audit runs | `["disclosure"]` |
+| `maxTabsPerTablist` | How many tabs of one tablist can be picked. A whole number of 1 or more, or it throws a `RangeError` before any audit runs | `8` |
 
 Signatures and names come from the `state-explorer` evidence of an earlier run. Signatures that are not on the page are ignored, so you can pass one list to every page of a site. See [Exploring many controls](../state-explorer#exploring-many-controls) for how groups and selection work.
 
@@ -157,10 +167,10 @@ const results = await runAllAudits(adaptors, {
 
 **In the results.** The `state-explorer` entry has one node per control. Its evidence adds:
 
-- `coverage`: whether the control was `explored`, `not-opened`, `not-restored`, `popup-escaped`, `not-reached` or `target-changed`. Only `explored` means its panel was fully checked. See [Coverage](../state-explorer#coverage).
+- `coverage`: whether the control was `explored`, `not-opened`, `not-restored`, `popup-escaped`, `not-reached` or `target-changed`. Only `explored` means its panel or dialog was fully checked. Its `kind` is the kind the control was explored as, `disclosure`, `tab` or `dialog`, or `null` for a named control that was never found. See [Coverage](../state-explorer#coverage).
 - `blocked`: the requests blocked from this control's click until it was put back. Requests blocked outside every control's window belong to no control and are in `blockedOutsideControls`.
 - `group`: `{ signature, size }` for a found control, `null` for a named one.
-- `discovery`: how many controls were found, how many were safe, how many groups there were, how many were picked, and how many were left alone and why, with the first 10 listed.
+- `discovery`: how many controls were found, how many were safe, how many groups there were, how many were picked, and how many were left alone and why, with the first 10 listed, each with its `kind`. Tabs and dialogs add reasons of their own, such as `tablist-cap` for a tab past the first 8 of its tablist. See [Discovering controls](../state-explorer#discovering-controls).
 
 A clean control goes in `passes`, even when requests were blocked. Every other outcome goes in `incomplete`, saying why. If two controls reveal the same finding, it is reported once, with the step of the control explored first. No controls to explore gives an `inapplicable` entry.
 
@@ -251,8 +261,8 @@ const results = await runAllAudits(adaptors, {
 | `tabSession.maxDuration` | Milliseconds the shared tab pass may take before it ends with the stops it has seen. `onWarning` is told when the pass ends at a limit. | `180000` |
 | `url` | The URL being audited, reported as the result's `url` when the page is too busy to say where it is. | the page's `location.href` |
 | `tabSession.maxTabPresses` | Tab presses the shared tab pass may make. | `4096` |
-| `stateExplorer` | Pass `{ allow, timeLimit? }` to explore the disclosure matching the `allow` selector. Set `timeLimit` in milliseconds. The runner uses the smaller of this limit and the time left under `maxDuration`. It allows up to 30 extra seconds for an active scan and restoration. See [Exploring a collapsed disclosure](#exploring-a-collapsed-disclosure) for exclusions and page-load requirements. | none |
-| `stateExplorer.discover` | Find and explore controls automatically, as `--explore-auto` does. Takes `max`, `skip`, `keep`, `previousRepresentatives` and `riskyNamePattern`. With `discover`, `allow` is optional. See [Exploring collapsed disclosures automatically](#exploring-collapsed-disclosures-automatically). | none |
+| `stateExplorer` | Pass `{ allow, timeLimit? }` to explore the control matching the `allow` selector. `allow` is a selector, or `{ selector, kind }` to explore it as a `"disclosure"`, `"tab"` or `"dialog"`, as `--explore-kind` does. An unknown `kind` throws a `RangeError` before any audit runs. Set `timeLimit` in milliseconds. The runner uses the smaller of this limit and the time left under `maxDuration`. It allows up to 30 extra seconds for an active scan and restoration. See [Exploring a control](#exploring-a-control) for exclusions and page-load requirements. | none |
+| `stateExplorer.discover` | Find and explore controls automatically, as `--explore-auto` does. Takes `max`, `skip`, `keep`, `previousRepresentatives`, `riskyNamePattern`, `kinds` and `maxTabsPerTablist`. With `discover`, `allow` is optional. See [Exploring controls automatically](#exploring-controls-automatically). | none |
 | `onWarning` | Called with a message when something qualifies the results without stopping the run, such as the page navigating away mid-run. | none |
 
 ## Results
@@ -280,7 +290,7 @@ The return value is in the shape of [axe-core's results object](https://github.c
 | Moving content (WCAG 2.2.2) | `moving-content` |
 | Paste blocked on sign-in fields (WCAG 3.3.8) | `accessible-authentication` |
 | Disclosure operability (WCAG 2.1.1 and 4.1.2) | `disclosure-operability` |
-| Content revealed by opening a control, only with `stateExplorer` or `--explore` | `state-explorer` |
+| Content a control reveals, only with `stateExplorer`, `--explore` or `--explore-auto` | `state-explorer` |
 
 ### Converting results yourself
 
@@ -309,7 +319,7 @@ The audits run one after another on the one page, in an order chosen so that non
 6. **Text spacing, resize text, reflow.** Each changes the page's styles or viewport and puts them back before the next starts. Resize text is not run from a viewport narrower than 640 CSS px, where it is reported as `inapplicable`: it halves the viewport, and half of a phone-sized one is narrower than any zoom level produces.
 7. **Keyboard trap exits.** When the tab pass found a focus cycle, the standard exit keys are tried. They can dismiss an overlay, which is why everything that measures the page as loaded has already run.
 8. **Disclosure operability**, because it operates the page's own controls.
-9. **State explorer** runs last when requested. If restoration fails, later audits cannot pick up findings from the open panel.
+9. **State explorer** runs last when requested. If restoration fails, later audits cannot pick up findings from what it left open.
 
 Before each step from 5 onwards the runner checks that the page is still the document it started on, and reloads it if not.
 
@@ -361,24 +371,26 @@ The runner adds nodes to the matching entry or creates one. It combines the tags
 }
 ```
 
-This release only ever writes one step. The `ReproducibleNode` type describes such a node.
+This release only ever writes one step. The `ReproducibleNode` type describes such a node. Each step also has a `kind`, `disclosure`, `tab` or `dialog`. A step that selects a tab has the `action` `select` and text such as `Select the Specs tab.` A step that opens a disclosure or a dialog has the `action` `open`. See [Replaying a step](../state-explorer#replaying-a-step).
 
 The `state-explorer` entry identifies the control. Its `state-explorer-evidence` check contains `step`, `stopped`, `restoration`, `blocked`, `coverage`, `group` and `blockedOutsideControls`, and `discovery` when the runner found controls itself. If a read-only audit fails while the control is open, the check also includes `failedAudits`. See the [result fields](../state-explorer#result-shape).
 
 | Outcome | Bucket | Why |
 | --- | --- | --- |
 | Opened, scanned, closed and put back, even if a request, page load or popup was blocked | `passes` | What was blocked is in the evidence's `blocked`. |
-| Not collapsed, submits a form, links away, disabled or not rendered | `incomplete` | It was not opened. |
+| Not collapsed, submits a form, links away, disabled or not rendered. A tab that is already selected, or that could not be put back. A dialog that is already open | `incomplete` | It was not opened. |
 | Did not open, ran out of time, or axe-core failed while it was open | `incomplete` | What was found before it stopped is still reported. When it did not open and a request was blocked, the method and URL of the first and how many were blocked, as that may be why. |
 | Opened a window the adaptor saw but could not stop (`popup-escaped`, Puppeteer) | `incomplete` | A request the window made may have been sent. Exploring stopped there, and the control was still closed again. |
-| Not put back as it was (`aria-expanded`, the panel, focus or scrolling differed) | `incomplete` | Its findings are a partial run, and `onWarning` says the page was left changed. |
+| Not put back as it was (see the mismatches below) | `incomplete` | Its findings are a partial run, and `onWarning` says the page was left changed. Later controls are `not-reached`. |
 | An audit that only reads the page completed at load but failed while it was open | `incomplete` | The audit's id and error. What axe-core and the other audits found while it was open is still reported, and `onWarning` says which audit failed. |
 | Nothing or more than one element matches, the adaptor cannot block requests, or axe-core did not complete at page load | `incomplete`, [inconclusive](#audits-that-could-not-reach-a-conclusion) | |
 | The selector is not valid CSS | `incomplete`, [could not run](#audits-that-could-not-run) | The browser's error. |
 
+`restoration.mismatches` lists what still differed after the control was put back: `expanded` (the trigger's `aria-expanded`), `selected` (a tab, or the tab selected before it, is not back as it was), `panel` (whether the panel is shown), `dialog` (a dialog is still shown), `background` (something the dialog locked behind it, such as `inert`, `aria-hidden` or `overflow: hidden`, is still locked), `focus`, `scroll` and `url` (the page changed its URL without leaving it, as a tab that writes `#specs` does, and it could not be put back). See [Restoration](../state-explorer#restoration).
+
 Blocking covers page requests. A service worker can still send its own requests. If Puppeteer finds an existing caller's `request` listener, the explorer leaves the control closed and reports `requests-unblockable`.
 
-Restoration checks the expanded state, panel visibility, focus and scrolling. The application may retain other changes in memory. The scan covers the whole page, so new findings may come from a carousel or a change an earlier audit left elsewhere. The explorer opens only the selected disclosure, even if it contains another one.
+The application may retain changes in memory that restoration cannot check. The scan covers the whole page, so new findings may come from a carousel or a change an earlier audit left elsewhere. The explorer opens only the selected control, even if it contains another one.
 
 ## Known false positives
 
@@ -470,7 +482,7 @@ Fields an audit did not record are left out. Three names mean the same thing whe
 | `moving-content-evidence` | `motion`, `detectedBy`, `reason`, `observedMs`, `rect`, `animations`, `pauseControl`, `pausesOn`, `reducedMotion`, `screenshot`, `laterScreenshot` |
 | `paste-blocking-evidence` | `kind`, `signals`, `blocked`, `detectedBy`, `autocomplete`, `boxes`, `partialProbe`, `suppressed` |
 | `disclosure-operability-evidence` | `signals`, `expanded`, `controls`, `keysTried`, `attempts` (what each key press changed, and whether it had a request stopped), `pointer`, `openedOnFocus`, `restored`, `blockedRequest` |
-| `state-explorer-evidence` | `step` (the step that opens the control), `stopped` (why exploring stopped short, or `null`), `restoration` (`restored` and the `mismatches`), `blocked` (the `requests` stopped, up to 20, their `requestCount`, and the `popups` the page tried to open), `failedAudits` (the ids of the audits that only read the page and failed while it was open, present only when any did), `coverage` (the control's outcome), `group` (`{ signature, size }` for a discovered control, else `null`), `blockedOutsideControls` (requests blocked outside every control's window), `discovery` (counts and skips, only with `--explore-auto` or `stateExplorer.discover`) |
+| `state-explorer-evidence` | `step` (the step that opens or selects the control, with its `kind`), `stopped` (why exploring stopped short, or `null`), `restoration` (`restored` and the `mismatches`), `blocked` (the `requests` stopped, up to 20, their `requestCount`, and the `popups` the page tried to open), `failedAudits` (the ids of the audits that only read the page and failed while it was open, present only when any did), `coverage` (the control's outcome and the `kind` it was explored as), `group` (`{ signature, size }` for a discovered control, else `null`), `blockedOutsideControls` (requests blocked outside every control's window), `discovery` (counts and skips, only with `--explore-auto` or `stateExplorer.discover`) |
 
 ## Releasing
 

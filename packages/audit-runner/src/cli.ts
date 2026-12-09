@@ -2,7 +2,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { openPage, type Session } from "./browsers.js";
-import { DEFAULT_MAX_DURATION, parseArgs, USAGE } from "./cli-args.js";
+import { DEFAULT_MAX_DURATION, parseArgs, stateExplorerOptions, USAGE } from "./cli-args.js";
 import { formatSimple } from "./format-simple.js";
 import { AUDIT_IDS, runAllAudits } from "./run-audits.js";
 import { toJson } from "./serialise.js";
@@ -82,6 +82,7 @@ async function main(argv: readonly string[]): Promise<number> {
 	});
 
 	let report: string;
+	const stateExplorer = stateExplorerOptions(parsed);
 
 	try {
 		session = await openPage(parsed.url, parsed.engine, parsed.browser, {
@@ -101,13 +102,7 @@ async function main(argv: readonly string[]): Promise<number> {
 				maxDuration: parsed.maxDuration ?? DEFAULT_MAX_DURATION,
 				skip: parsed.skip,
 				url: parsed.url,
-				...(parsed.explore !== undefined && { stateExplorer: { allow: parsed.explore } }),
-				...(parsed.exploreAuto !== undefined && {
-					stateExplorer: {
-						...(parsed.explore !== undefined && { allow: parsed.explore }),
-						discover: { max: parsed.exploreAuto },
-					},
-				}),
+				...(stateExplorer !== undefined && { stateExplorer }),
 			});
 			const color = parsed.output === undefined && process.stdout.hasColors?.() === true;
 

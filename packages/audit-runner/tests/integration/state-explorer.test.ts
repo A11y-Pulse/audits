@@ -6,7 +6,9 @@ import {
 } from "@a11y-pulse/integration-harness";
 import {
 	type Discovery,
+	discoverControls,
 	discoverDisclosures,
+	selectControls,
 	selectDisclosures,
 	stableHash,
 } from "@a11y-pulse/state-explorer";
@@ -830,6 +832,166 @@ describeEachEngine<AuditAdaptors>(
 				await runAllAudits(page.adaptor, { skip: [MOVING_CONTENT_AUDIT_ID] });
 
 				expect(evaluate.mock.calls.some(([fn]) => fn.name === "discoverScript")).toBe(false);
+			} finally {
+				await page.close();
+			}
+		});
+	},
+);
+
+const TAB_STEP = expect.objectContaining({
+	action: "select",
+	kind: "tab",
+	selector: "#tab-specs",
+	name: "Specs",
+	text: "Select the Specs tab.",
+	groupSignature: expect.stringMatching(/^tg1-[0-9a-f]{14}$/),
+	role: "tab",
+	panelId: "panel-specs",
+});
+
+const DIALOG_STEP = expect.objectContaining({
+	action: "open",
+	kind: "dialog",
+	selector: "#help-opener",
+	name: "Help",
+	text: "Open Help.",
+	groupSignature: expect.stringMatching(/^dlg1-[0-9a-f]{14}$/),
+	role: "button",
+	panelId: "help",
+});
+
+function tabSelections(): number {
+	return (window as unknown as { __tabSelections: number }).__tabSelections;
+}
+
+function helpOpened(): number {
+	return (window as unknown as { __helpOpened: number }).__helpOpened;
+}
+
+function selectedTab(): string | undefined {
+	return document.querySelector("[role=tab][aria-selected=true]")?.id;
+}
+
+function helpShown(): boolean {
+	return (document.getElementById("help") as HTMLDialogElement).open;
+}
+
+describeEachEngine<AuditAdaptors>(
+	"runAllAudits exploring tabs and dialogs (integration)",
+	{ adaptor: adaptors, viewport: { width: 1280, height: 800 } },
+	(engine) => {
+		it("finds what a hidden tab panel holds, with the step that selects its tab", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/tabs.html");
+				const result = await autoExplore(page, { kinds: ["disclosure", "tab"] });
+				const explored = explorerNodes(result);
+				const specs = explored.find(({ node }) => node.target.join() === "#tab-specs");
+
+				expect(labelNodes(result, "#size-question")).toEqual([
+					expect.objectContaining({ reproduce: [TAB_STEP] }),
+				]);
+				expect(nodesWithReproduce(result)).toHaveLength(1);
+				expect(explored.map(({ data }) => data.coverage.kind).sort()).toEqual([
+					"disclosure",
+					"tab",
+				]);
+				expect(result.passes).toContain(entries(result, STATE_EXPLORER_AUDIT_ID)[0]);
+				expect(specs?.data).toMatchObject({
+					step: TAB_STEP,
+					stopped: null,
+					restoration: { restored: true, mismatches: [] },
+					coverage: { kind: "tab", outcome: "explored" },
+				});
+				expect(await page.adaptor.browser.evaluate(selectedTab)).toBe("tab-overview");
+				expect(await page.adaptor.browser.evaluate(tabSelections)).toBe(2);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("finds what a dialog holds, with the step that opens it, after the other controls", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/help-dialog.html");
+				const kinds = ["disclosure", "dialog"] as const;
+				const discovery = await discoverControls(page.adaptor.browser, { kinds });
+
+				// Selection puts the dialog first, so only the runner can have put it last.
+				expect(selectControls(discovery.candidates, { max: 5 }).map(({ kind }) => kind)).toEqual([
+					"dialog",
+					"disclosure",
+				]);
+
+				const result = await autoExplore(page, { kinds });
+				const explored = explorerNodes(result);
+
+				expect(labelNodes(result, "#question")).toEqual([
+					expect.objectContaining({ reproduce: [DIALOG_STEP] }),
+				]);
+				expect(nodesWithReproduce(result)).toHaveLength(1);
+				expect(explored.map(({ node }) => node.target.join())).toEqual([SELECTOR, "#help-opener"]);
+				expect(result.passes).toContain(entries(result, STATE_EXPLORER_AUDIT_ID)[0]);
+				expect(explored[1]?.data).toMatchObject({
+					step: DIALOG_STEP,
+					stopped: null,
+					restoration: { restored: true, mismatches: [] },
+					coverage: { kind: "dialog", outcome: "explored" },
+				});
+				expect(await page.adaptor.browser.evaluate(helpShown)).toBe(false);
+				expect(await page.adaptor.browser.evaluate(helpOpened)).toBe(1);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("opens no tab or dialog unless asked for them", async () => {
+			const page = await engine.newPage();
+
+			try {
+				for (const [fixture, hidden, opened] of [
+					["state-explorer/tabs.html", "#size-question", tabSelections],
+					["state-explorer/help-dialog.html", "#question", helpOpened],
+				] as const) {
+					await load(page, fixture);
+					const result = await autoExplore(page, {});
+					const explored = explorerNodes(result);
+
+					expect(
+						explored.map(({ node }) => node.target.join()),
+						fixture,
+					).toEqual([SELECTOR]);
+					expect(explored[0]?.data.coverage.kind, fixture).toBe("disclosure");
+					expect(explored[0]?.data.discovery, fixture).toMatchObject({ found: 1, candidates: 1 });
+					expect(labelNodes(result, hidden), fixture).toEqual([]);
+					expect(nodesWithReproduce(result), fixture).toEqual([]);
+					expect(await page.adaptor.browser.evaluate(opened), fixture).toBe(0);
+				}
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("explores a named tab as its markup says", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/tabs.html");
+				const result = await explore(page, { stateExplorer: { allow: "#tab-specs" } });
+				const [entry] = entries(result, STATE_EXPLORER_AUDIT_ID);
+
+				expect(labelNodes(result, "#size-question")).toEqual([
+					expect.objectContaining({ reproduce: [TAB_STEP] }),
+				]);
+				expect(result.passes).toContain(entry);
+				expect(entry?.nodes[0]?.any[0]?.data.coverage).toMatchObject({
+					kind: "tab",
+					outcome: "explored",
+				});
+				expect(await page.adaptor.browser.evaluate(selectedTab)).toBe("tab-overview");
 			} finally {
 				await page.close();
 			}
