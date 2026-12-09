@@ -17,8 +17,11 @@ const {
 	ariaRole,
 	DISCLOSURE_TRIGGER_HELPERS,
 	everyElement,
+	excludedElements,
 	findDisclosureTriggers,
 	getSelector,
+	isDisabledControl,
+	isShown,
 	navigatesAway,
 	nextPaintScript,
 	submitsForm,
@@ -60,6 +63,8 @@ type ExplorerStash = {
 	trigger: HTMLElement | null;
 	/** The kind the trigger was located as. */
 	kind: ControlKind;
+	/** What puts the trigger back: for a tab, the tab that was selected when it was located. */
+	restorer: HTMLElement | null;
 	focused: Element | null;
 	/** Puts back, in reverse, each thing the popup guard changed. */
 	unguard?: (() => void)[];
@@ -69,7 +74,13 @@ type ExplorerStash = {
 /** The explorer's state on `window[stashKey]`, created on first use. */
 function explorerStash(stashKey: string): ExplorerStash {
 	const store = window as unknown as Record<string, ExplorerStash | undefined>;
-	store[stashKey] ??= { trigger: null, kind: "disclosure", focused: null, popups: 0 };
+	store[stashKey] ??= {
+		trigger: null,
+		kind: "disclosure",
+		restorer: null,
+		focused: null,
+		popups: 0,
+	};
 
 	return store[stashKey];
 }
@@ -101,23 +112,112 @@ function controlledPanel(trigger: Element | null): Element | null {
 	return null;
 }
 
+/** The tab's tablist: its nearest ancestor whose explicit role is `tablist`. Calls `ariaRole`. */
+function tablistOf(tab: Element): Element | null {
+	for (let ancestor = tab.parentElement; ancestor; ancestor = ancestor.parentElement) {
+		if (ariaRole(ancestor) === "tablist") {
+			return ancestor;
+		}
+	}
+
+	return null;
+}
+
+/**
+ * The tablist's tabs in document order: the tabs inside it whose own tablist it is, so a nested
+ * tablist's tabs are left out. Calls `ariaRole` and `tablistOf`.
+ */
+function tabsOf(tablist: Element): Element[] {
+	return Array.from(tablist.querySelectorAll("[role]")).filter(
+		(element) => ariaRole(element) === "tab" && tablistOf(element) === tablist,
+	);
+}
+
+/**
+ * The one other tab of the tab's tablist with `aria-selected="true"`. Null when it has no tablist,
+ * or the tablist has no such tab or more than one. Calls `ariaRole`, `tablistOf` and `tabsOf`.
+ */
+function selectedTabOf(tab: Element): Element | null {
+	const tablist = tablistOf(tab);
+	const selected = tablist
+		? tabsOf(tablist).filter(
+				(other) => other !== tab && other.getAttribute("aria-selected") === "true",
+			)
+		: [];
+
+	return selected.length === 1 ? selected[0]! : null;
+}
+
+/**
+ * The kind the element's markup says it is, trying each of `kinds` in the order tab, dialog,
+ * disclosure. A disclosure takes anything, so null only when `kinds` leaves it out. Calls
+ * `ariaRole`.
+ */
+export function controlKind(
+	element: Element,
+	kinds: readonly ControlKind[] = ["disclosure", "tab", "dialog"],
+): ControlKind | null {
+	if (kinds.includes("tab") && ariaRole(element) === "tab") {
+		return "tab";
+	}
+
+	// No markup is taken for a dialog opener yet. Its rule goes here, ahead of the disclosure.
+
+	return kinds.includes("disclosure") ? "disclosure" : null;
+}
+
+/**
+ * What the trigger reveals: the first element its `aria-controls` names that exists in the live
+ * document, else for a tab the tab panel whose `aria-labelledby` names the tab. Calls
+ * `controlledPanel` and `ariaRole`.
+ */
+function surfaceOf(trigger: Element | null, kind: ControlKind): Element | null {
+	const controlled = controlledPanel(trigger);
+
+	if (controlled || kind !== "tab" || !trigger?.id) {
+		return controlled;
+	}
+
+	for (const panel of document.querySelectorAll("[aria-labelledby]")) {
+		const labels = (panel.getAttribute("aria-labelledby") ?? "").split(/\s+/);
+
+		if (ariaRole(panel) === "tabpanel" && labels.includes(trigger.id)) {
+			return panel;
+		}
+	}
+
+	return null;
+}
+
 /**
  * Read the trigger's state attribute, null once it has left the document, and whether the surface
  * it reveals now is rendered. The surface is resolved afresh, so one mounted on opening is found.
  */
 function readSurface(stashKey: string): Pick<PageSnapshot, "active" | "surfaceRendered"> {
-	const { trigger } = explorerStash(stashKey);
-	const surface = controlledPanel(trigger);
+	const { trigger, kind } = explorerStash(stashKey);
+	const surface = surfaceOf(trigger, kind);
+	const state = kind === "tab" ? "aria-selected" : "aria-expanded";
 
 	return {
-		active: trigger?.isConnected ? trigger.getAttribute("aria-expanded") : null,
+		active: trigger?.isConnected ? trigger.getAttribute(state) : null,
 		surfaceRendered: surface ? isRendered(surface) : null,
 	};
 }
 
+/** What `readSurface` and the other state readers need, in the order they can be declared. */
+const SURFACE_HELPERS = [
+	explorerStash,
+	isRendered,
+	controlledPanel,
+	ariaRole,
+	surfaceOf,
+	readSurface,
+];
+
 /**
- * Find the one element `selector` matches in the main document, say whether it may be opened as a
- * control of `kind`, and stash it, its kind and the focused element.
+ * Find the one element `selector` matches in the main document, say whether it may be explored as
+ * a control of `kind`, or of the kind its markup says when `kind` is null, and stash it, its kind,
+ * the focused element and, for a tab, the tab that puts it back.
  */
 export const locateScript = withHelpers(
 	[
@@ -128,12 +228,19 @@ export const locateScript = withHelpers(
 		triggerName,
 		ariaRole,
 		triggerRole,
+		keyTokens,
+		keyClasses,
 		groupKey,
+		tablistOf,
+		tabsOf,
+		selectedTabOf,
+		tabGroupKey,
+		controlKind,
 	],
 	function locateScript(
 		selector: string,
 		stashKey: string,
-		kind: ControlKind = "disclosure",
+		kind: ControlKind | null = "disclosure",
 	): Located {
 		const matches = document.querySelectorAll(selector);
 
@@ -146,32 +253,47 @@ export const locateScript = withHelpers(
 		}
 
 		const trigger = matches[0] as HTMLElement;
+		const locatedKind = kind ?? controlKind(trigger)!;
+		const restorer = locatedKind === "tab" ? (selectedTabOf(trigger) as HTMLElement | null) : null;
 		const stash = explorerStash(stashKey);
 		stash.trigger = trigger;
-		stash.kind = kind;
+		stash.kind = locatedKind;
+		stash.restorer = restorer;
 		stash.focused = document.activeElement;
 
-		const reason = (): IneligibleReason | null => {
-			if (trigger.getAttribute("aria-expanded") !== "false") {
-				return "not-collapsed";
-			}
-
-			if (!isRendered(trigger)) {
+		/** Why the explorer may not activate the element, whatever its kind, or null. */
+		const unusable = (element: HTMLElement): IneligibleReason | null => {
+			if (!isRendered(element)) {
 				return "hidden";
 			}
 
 			if (
-				typeof trigger.click !== "function" ||
-				trigger.matches(":disabled, [aria-disabled='true'], [inert], [inert] *")
+				typeof element.click !== "function" ||
+				element.matches(":disabled, [aria-disabled='true'], [inert], [inert] *")
 			) {
 				return "disabled";
 			}
 
-			if (submitsForm(trigger)) {
+			if (submitsForm(element)) {
 				return "submits-form";
 			}
 
-			return navigatesAway(trigger) ? "navigating-link" : null;
+			return navigatesAway(element) ? "navigating-link" : null;
+		};
+
+		const reason = (): IneligibleReason | null => {
+			switch (locatedKind) {
+				case "tab":
+					if (trigger.getAttribute("aria-selected") === "true") {
+						return "already-selected";
+					}
+
+					return unusable(trigger) ?? (restorer && !unusable(restorer) ? null : "no-selected-tab");
+				default:
+					return trigger.getAttribute("aria-expanded") !== "false"
+						? "not-collapsed"
+						: unusable(trigger);
+			}
 		};
 
 		return {
@@ -180,8 +302,9 @@ export const locateScript = withHelpers(
 				selector,
 				html: (trigger.cloneNode(false) as Element).outerHTML,
 				name: triggerName(trigger),
-				groupKey: groupKey(trigger),
+				groupKey: locatedKind === "tab" ? tabGroupKey(trigger) : groupKey(trigger),
 				role: triggerRole(trigger),
+				kind: locatedKind,
 			},
 			ineligible: reason(),
 		};
@@ -350,58 +473,151 @@ export const guardPopupsScript = withHelpers(
 
 /** The values restoration is checked against. */
 export const snapshotScript = withHelpers(
-	[explorerStash, isRendered, controlledPanel, readSurface],
+	SURFACE_HELPERS,
 	function snapshotScript(stashKey: string): PageSnapshot {
 		return {
 			...readSurface(stashKey),
 			scrollX: window.scrollX,
 			scrollY: window.scrollY,
+			url: location.href,
 			popups: explorerStash(stashKey).popups,
 		};
 	},
 );
 
-/** Click the stashed `target` from inside the page, if it is still in the document. */
+/**
+ * Activate the stashed `target` from inside the page, if it is still in the document. A tab gets
+ * a left-button press and release at its centre before the click, as some tabs select on
+ * `mousedown` and have no click handler. Nothing is focused and no key is sent.
+ */
 export const activateScript = withHelpers(
 	[explorerStash],
 	function activateScript(stashKey: string, target: ActivationTarget): void {
-		const { trigger } = explorerStash(stashKey);
-		const element = target === "trigger" ? trigger : null;
+		const { trigger, restorer, kind } = explorerStash(stashKey);
+		const element = target === "trigger" ? trigger : restorer;
 
-		if (element?.isConnected) {
-			element.click();
+		if (!element?.isConnected) {
+			return;
 		}
+
+		if (kind === "tab") {
+			const box = element.getBoundingClientRect();
+			const init = {
+				bubbles: true,
+				cancelable: true,
+				composed: true,
+				view: window,
+				button: 0,
+				clientX: box.left + box.width / 2,
+				clientY: box.top + box.height / 2,
+			};
+			const pointer = { pointerId: 1, pointerType: "mouse", isPrimary: true };
+			const Pointer = typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+
+			element.dispatchEvent(new Pointer("pointerdown", { ...init, ...pointer, buttons: 1 }));
+			element.dispatchEvent(new MouseEvent("mousedown", { ...init, buttons: 1 }));
+			element.dispatchEvent(new Pointer("pointerup", { ...init, ...pointer, buttons: 0 }));
+			element.dispatchEvent(new MouseEvent("mouseup", { ...init, buttons: 0 }));
+
+			if (!element.isConnected) {
+				return;
+			}
+		}
+
+		element.click();
 	},
 );
 
 /** The trigger's state now, the id of its surface and how many popups have been stopped. */
 export const stateScript = withHelpers(
-	[explorerStash, isRendered, controlledPanel, readSurface],
+	SURFACE_HELPERS,
 	function stateScript(stashKey: string): PageState {
-		const { trigger, popups } = explorerStash(stashKey);
+		const { trigger, kind, popups } = explorerStash(stashKey);
 
 		return {
 			...readSurface(stashKey),
-			surfaceId: controlledPanel(trigger)?.id ?? null,
+			surfaceId: surfaceOf(trigger, kind)?.id || null,
 			popups,
 		};
 	},
 );
 
 /**
- * Focus the stashed element again without scrolling, or blur if nothing was focused, then scroll
- * back. Scrolls back once more after the next paint, as a smooth scroll the page started can move
- * one more frame after it is cut short.
+ * Wait, a frame at a time and at most `limit` milliseconds, until the surface has content, is not
+ * `aria-busy` and has no finite animation or transition running on it or inside it. A surface
+ * scanned before its content mounts, or mid-fade, gives findings that are not there.
+ */
+export const settleSurfaceScript = withHelpers(
+	SURFACE_HELPERS,
+	async function settleSurfaceScript(stashKey: string, limit: number): Promise<void> {
+		const until = performance.now() + limit;
+
+		const settled = (): boolean => {
+			const { trigger, kind } = explorerStash(stashKey);
+			const surface = surfaceOf(trigger, kind);
+
+			if (!surface) {
+				return true;
+			}
+
+			if (
+				(surface.firstElementChild === null && (surface.textContent ?? "").trim() === "") ||
+				surface.getAttribute("aria-busy") === "true"
+			) {
+				return false;
+			}
+
+			return (
+				typeof surface.getAnimations !== "function" ||
+				!surface
+					.getAnimations({ subtree: true })
+					.some(
+						(animation) =>
+							animation.playState === "running" &&
+							Number.isFinite(animation.effect?.getComputedTiming().endTime ?? 0),
+					)
+			);
+		};
+
+		while (!settled() && performance.now() < until) {
+			// A page that is not being rendered never gets its frames.
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, until - performance.now());
+				requestAnimationFrame(() => {
+					clearTimeout(timer);
+					resolve();
+				});
+			});
+		}
+	},
+);
+
+/** Put the URL back without a navigation if the page changed it in the same document. */
+export function restoreUrlScript(url: string): void {
+	if (location.href !== url) {
+		try {
+			history.replaceState(history.state, "", url);
+		} catch {}
+	}
+}
+
+/**
+ * Put the URL back. Focus the stashed element again without scrolling, or blur if nothing was
+ * focused, then scroll back. Scrolls back once more after the next paint, as a smooth scroll the
+ * page started can move one more frame after it is cut short.
  */
 export const restoreFocusAndScrollScript = withHelpers(
-	[explorerStash, nextPaintScript],
+	[explorerStash, nextPaintScript, restoreUrlScript],
 	async function restoreFocusAndScrollScript(
 		stashKey: string,
 		scrollX: number,
 		scrollY: number,
+		url: string,
 	): Promise<void> {
 		const { focused } = explorerStash(stashKey);
 		const scrollBack = () => window.scrollTo({ left: scrollX, top: scrollY, behavior: "instant" });
+
+		restoreUrlScript(url);
 
 		if (focused && focused !== document.body && focused instanceof HTMLElement) {
 			focused.focus({ preventScroll: true });
@@ -415,19 +631,31 @@ export const restoreFocusAndScrollScript = withHelpers(
 	},
 );
 
-/** Which of the snapshot's values, and the focused element, differ from before. */
+/**
+ * Which of the snapshot's values, and the focused element, differ from before. A tab also differs
+ * when its restorer is not selected.
+ */
 export const verifyScript = withHelpers(
-	[explorerStash, isRendered, controlledPanel, readSurface],
+	SURFACE_HELPERS,
 	function verifyScript(
 		stashKey: string,
 		before: PageSnapshot,
 		tolerance: number,
 	): RestoreMismatch[] {
+		const { kind, restorer, focused } = explorerStash(stashKey);
 		const now = readSurface(stashKey);
-		const expectedFocus = explorerStash(stashKey).focused ?? document.body;
+		const expectedFocus = focused ?? document.body;
 		const mismatches: RestoreMismatch[] = [];
 
-		if (now.active !== before.active) {
+		if (kind === "tab") {
+			if (
+				now.active !== before.active ||
+				!restorer?.isConnected ||
+				restorer.getAttribute("aria-selected") !== "true"
+			) {
+				mismatches.push("selected");
+			}
+		} else if (now.active !== before.active) {
 			mismatches.push("expanded");
 		}
 
@@ -444,6 +672,10 @@ export const verifyScript = withHelpers(
 			Math.abs(window.scrollY - before.scrollY) > tolerance
 		) {
 			mismatches.push("scroll");
+		}
+
+		if (location.href !== before.url) {
+			mismatches.push("url");
 		}
 
 		return mismatches;
@@ -464,33 +696,65 @@ export const releaseScript = withHelpers(
 	},
 );
 
+/** Tokens as one field of a group key: digit runs become `#`, then deduplicated and sorted. */
+function keyTokens(tokens: readonly string[]): string {
+	const DIGIT_RUN = /\d+/g;
+	const DIGITS_PLACEHOLDER = "#";
+
+	return [...new Set(tokens.map((token) => token.replace(DIGIT_RUN, DIGITS_PLACEHOLDER)))]
+		.sort()
+		.join(" ");
+}
+
+/** The element's classes as one field of a group key, build-hash classes left out. Calls `keyTokens`. */
+function keyClasses(owner: Element | null): string {
+	const GENERATED_CLASS_PATTERN = "(^|[-_])(?=[a-z0-9]*\\d)(?=[a-z0-9]*[a-z])[a-z0-9]{5,}$";
+	const generated = new RegExp(GENERATED_CLASS_PATTERN, "i");
+
+	return owner
+		? keyTokens(Array.from(owner.classList).filter((token) => !generated.test(token)))
+		: "";
+}
+
 /**
  * The structure a control shares with the others in its group: tag, role, `aria-haspopup`, classes,
  * the parent's tag and classes, and the `aria-controls` ids, with digits and build-hash classes left
- * out. Never the name or text.
+ * out. Never the name or text. Calls `keyTokens` and `keyClasses`.
  */
 export function groupKey(element: Element): string {
-	const GENERATED_CLASS_PATTERN = "(^|[-_])(?=[a-z0-9]*\\d)(?=[a-z0-9]*[a-z])[a-z0-9]{5,}$";
-	const DIGIT_RUN = /\d+/g;
-	const DIGITS_PLACEHOLDER = "#";
-	const generated = new RegExp(GENERATED_CLASS_PATTERN, "i");
 	const lowered = (value: string | null): string => (value ?? "").trim().toLowerCase();
-	const pattern = (tokens: string[]): string =>
-		[...new Set(tokens.map((token) => token.replace(DIGIT_RUN, DIGITS_PLACEHOLDER)))]
-			.sort()
-			.join(" ");
-	const classes = (owner: Element | null): string =>
-		owner ? pattern(Array.from(owner.classList).filter((token) => !generated.test(token))) : "";
 	const parent = element.parentElement;
 
 	return [
 		element.localName,
 		lowered(element.getAttribute("role")),
 		lowered(element.getAttribute("aria-haspopup")),
-		classes(element),
+		keyClasses(element),
 		parent?.localName ?? "",
-		classes(parent),
-		pattern((element.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean)),
+		keyClasses(parent),
+		keyTokens((element.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean)),
+	].join("|");
+}
+
+/**
+ * A tab's group key: `@tab|`, then its tag and classes, its parent's, its tablist's, and its
+ * position among the tablist's tabs, -1 with no tablist. Classes follow `groupKey`. Leaves out
+ * `aria-controls`, which some libraries put on the selected tab alone. Calls `keyTokens`,
+ * `keyClasses`, `ariaRole`, `tablistOf` and `tabsOf`.
+ */
+export function tabGroupKey(tab: Element): string {
+	const parent = tab.parentElement;
+	const tablist = tablistOf(tab);
+
+	return [
+		"@tab",
+		tab.localName,
+		keyClasses(tab),
+		parent?.localName ?? "",
+		keyClasses(parent),
+		tablist?.localName ?? "",
+		keyClasses(tablist),
+		String(tablist ? tabsOf(tablist).indexOf(tab) : -1),
 	].join("|");
 }
 
@@ -577,24 +841,40 @@ export function placeOf(element: Element, headingMax: number): Place {
 }
 
 /**
- * Find every collapsed disclosure that is safe to open, group them by `groupKey` and choose each
- * group's representative. Reads only: nothing is clicked, focused or stashed.
+ * Find every control of `kinds` that is safe to explore, group them by their kind's group key and
+ * choose each group's representative. An element goes to the first of `kinds` that detects it, in
+ * the order tab, dialog, disclosure. Reads only: nothing is clicked, focused or stashed.
  */
 export const discoverScript = withHelpers(
-	[...DISCLOSURE_TRIGGER_HELPERS, getSelector, groupKey, stableHash, signatureHash, placeOf],
+	[
+		...DISCLOSURE_TRIGGER_HELPERS,
+		getSelector,
+		keyTokens,
+		keyClasses,
+		groupKey,
+		tablistOf,
+		tabsOf,
+		selectedTabOf,
+		tabGroupKey,
+		controlKind,
+		stableHash,
+		signatureHash,
+		placeOf,
+	],
 	function discoverScript(
 		skipLimit: number,
 		riskyNamePattern: string,
 		exclude: string | readonly string[],
 		previous: Record<string, string>,
 		headingMax: number,
+		kinds: readonly ControlKind[] = ["disclosure"],
+		maxTabsPerTablist = Number.POSITIVE_INFINITY,
 	): DiscoveredPage {
-		const found = findDisclosureTriggers({ includeControlsOnly: false, riskyNamePattern, exclude });
-		const reasons = new Map<Element, DiscoverySkipReason>(
-			found.skipped.map(({ element, reason }) => [element, reason]),
-		);
 		type Member = { element: Element; selector: string; name: string; hash: number };
-		const groups = new Map<string, Member[]>();
+		const groups = new Map<string, { kind: ControlKind; members: Member[] }>();
+		const reasons = new Map<Element, { kind: ControlKind; reason: DiscoverySkipReason }>();
+		const everything = everyElement(document, []);
+		let found = 0;
 
 		const uniqueSelector = (element: Element): string | null => {
 			const selector = getSelector(element);
@@ -608,48 +888,164 @@ export const discoverScript = withHelpers(
 			}
 		};
 
-		const extraReason = (element: Element): DiscoverySkipReason | null => {
-			if (element.getRootNode() !== document) {
-				return "in-shadow-root";
-			}
-
-			if (element.getAttribute("aria-expanded") !== "false") {
-				return "not-collapsed";
-			}
-
-			return element.getAttribute("aria-haspopup")?.trim().toLowerCase() === "dialog"
-				? "opens-dialog"
-				: null;
-		};
-
-		for (const element of found.eligible) {
-			const reason = extraReason(element);
+		/**
+		 * Count the element as found and give its unique selector, or leave it out for `reason`, or
+		 * for having no unique selector, and give null.
+		 */
+		const admit = (
+			element: Element,
+			kind: ControlKind,
+			reason: DiscoverySkipReason | null,
+		): string | null => {
+			found += 1;
 			const selector = reason === null ? uniqueSelector(element) : null;
 
 			if (selector === null) {
-				reasons.set(element, reason ?? "no-unique-selector");
-
-				continue;
+				reasons.set(element, { kind, reason: reason ?? "no-unique-selector" });
 			}
 
-			const key = groupKey(element);
+			return selector;
+		};
+
+		const join = (element: Element, kind: ControlKind, selector: string, key: string): void => {
 			const name = triggerName(element);
-			const members = groups.get(key) ?? [];
-			members.push({ element, selector, name, hash: stableHash(name) });
-			groups.set(key, members);
+			const group = groups.get(key) ?? { kind, members: [] };
+			group.members.push({ element, selector, name, hash: stableHash(name) });
+			groups.set(key, group);
+		};
+
+		if (kinds.includes("tab")) {
+			const excluded = excludedElements(exclude);
+			const riskyName = new RegExp(riskyNamePattern, "i");
+			const disabled = (element: Element): boolean =>
+				isDisabledControl(element) || element.hasAttribute("data-disabled");
+			const taken = new Map<Element, number>();
+
+			const tabReason = (tab: Element): DiscoverySkipReason | null => {
+				if (excluded.has(tab)) {
+					return "excluded";
+				}
+
+				if (tab.getRootNode() !== document) {
+					return "in-shadow-root";
+				}
+
+				if (!tablistOf(tab)) {
+					return "no-tablist";
+				}
+
+				if (tab.getAttribute("aria-selected") === "true") {
+					return "already-selected";
+				}
+
+				if (!isShown(tab)) {
+					return "hidden";
+				}
+
+				if (disabled(tab)) {
+					return "disabled";
+				}
+
+				if (navigatesAway(tab)) {
+					return "navigating-link";
+				}
+
+				if (submitsForm(tab)) {
+					return "submits-form";
+				}
+
+				if (riskyName.test(triggerName(tab))) {
+					return "risky-name";
+				}
+
+				const restorer = selectedTabOf(tab);
+
+				return restorer &&
+					isShown(restorer) &&
+					!disabled(restorer) &&
+					!navigatesAway(restorer) &&
+					!submitsForm(restorer)
+					? null
+					: "no-selected-tab";
+			};
+
+			for (const tab of everything) {
+				if (controlKind(tab, kinds) !== "tab") {
+					continue;
+				}
+
+				const selector = admit(tab, "tab", tabReason(tab));
+
+				if (selector === null) {
+					continue;
+				}
+
+				// Only tabs that pass every other check count towards their tablist's cap.
+				const tablist = tablistOf(tab)!;
+				const count = taken.get(tablist) ?? 0;
+
+				if (count >= maxTabsPerTablist) {
+					reasons.set(tab, { kind: "tab", reason: "tablist-cap" });
+
+					continue;
+				}
+
+				taken.set(tablist, count + 1);
+				join(tab, "tab", selector, tabGroupKey(tab));
+			}
 		}
 
-		const order = new Map(everyElement(document, []).map((element, index) => [element, index]));
+		// Dialog openers are not found yet, so `dialog` in `kinds` claims nothing.
+
+		if (kinds.includes("disclosure")) {
+			const triggers = findDisclosureTriggers({
+				includeControlsOnly: false,
+				riskyNamePattern,
+				exclude,
+			});
+			const claimed = (element: Element): boolean => controlKind(element, kinds) === "disclosure";
+
+			const disclosureReason = (element: Element): DiscoverySkipReason | null => {
+				if (element.getRootNode() !== document) {
+					return "in-shadow-root";
+				}
+
+				if (element.getAttribute("aria-expanded") !== "false") {
+					return "not-collapsed";
+				}
+
+				return element.getAttribute("aria-haspopup")?.trim().toLowerCase() === "dialog"
+					? "opens-dialog"
+					: null;
+			};
+
+			for (const { element, reason } of triggers.skipped.filter(({ element }) =>
+				claimed(element),
+			)) {
+				found += 1;
+				reasons.set(element, { kind: "disclosure", reason });
+			}
+
+			for (const element of triggers.eligible.filter(claimed)) {
+				const selector = admit(element, "disclosure", disclosureReason(element));
+
+				if (selector !== null) {
+					join(element, "disclosure", selector, groupKey(element));
+				}
+			}
+		}
+
+		const order = new Map(everything.map((element, index) => [element, index]));
 		const byOrder = (a: Element, b: Element): number => order.get(a)! - order.get(b)!;
 		const left = [...reasons.keys()].sort(byOrder);
 		const skippedCounts: Partial<Record<DiscoverySkipReason, number>> = {};
 
 		for (const element of left) {
-			const reason = reasons.get(element)!;
+			const { reason } = reasons.get(element)!;
 			skippedCounts[reason] = (skippedCounts[reason] ?? 0) + 1;
 		}
 
-		const representatives = [...groups].map(([key, members]) => {
+		const representatives = [...groups].map(([key, { kind, members }]) => {
 			const previousName = previous[signatureHash(key)];
 			// Ties go to the first member in document order: `find` and the strict `<` keep the earliest.
 			let chosen = members.find((member) => member.name === previousName);
@@ -664,7 +1060,7 @@ export const discoverScript = withHelpers(
 				}
 			}
 
-			return { key, size: members.length, chosen };
+			return { kind, key, size: members.length, chosen };
 		});
 
 		representatives.sort((a, b) => byOrder(a.chosen.element, b.chosen.element));
@@ -673,7 +1069,8 @@ export const discoverScript = withHelpers(
 			(element.cloneNode(false) as Element).outerHTML;
 
 		return {
-			groups: representatives.map(({ key, size, chosen }) => ({
+			groups: representatives.map(({ kind, key, size, chosen }) => ({
+				kind,
 				key,
 				size,
 				selector: chosen.selector,
@@ -681,13 +1078,14 @@ export const discoverScript = withHelpers(
 				name: chosen.name,
 				place: placeOf(chosen.element, headingMax),
 			})),
-			found: found.eligible.length + found.skipped.length,
-			eligible: [...groups.values()].reduce((total, members) => total + members.length, 0),
+			found,
+			eligible: [...groups.values()].reduce((total, { members }) => total + members.length, 0),
 			skippedCounts,
 			skipped: left.slice(0, skipLimit).map((element) => ({
+				kind: reasons.get(element)!.kind,
 				selector: getSelector(element),
 				html: openingTag(element),
-				reason: reasons.get(element)!,
+				reason: reasons.get(element)!.reason,
 			})),
 		};
 	},

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	excludedElements,
 	isCheckableControl,
 	isDisabledControl,
 	isTextEntryControl,
@@ -203,5 +204,25 @@ describe("isTextEntryControl", () => {
 		document.body.innerHTML = html;
 
 		expect(isTextEntryControl(byId("target"))).toBe(textEntry);
+	});
+});
+
+describe("excludedElements", () => {
+	it.each<[string | string[] | undefined, string[]]>([
+		[undefined, []],
+		["#shipping", ["shipping"]],
+		[
+			["#shipping", "#returns"],
+			["shipping", "returns"],
+		],
+		["button", []],
+		[["[", "#missing", "#returns"], ["returns"]],
+	])("for %j, gives the elements each selector matches alone", (exclude, ids) => {
+		document.body.innerHTML = `
+			<button id="shipping" type="button">Shipping</button>
+			<button id="returns" type="button">Returns</button>
+		`;
+
+		expect(Array.from(excludedElements(exclude), (element) => element.id)).toEqual(ids);
 	});
 });

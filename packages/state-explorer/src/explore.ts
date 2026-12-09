@@ -12,31 +12,33 @@ import {
 	locateScript,
 	releaseScript,
 	restoreFocusAndScrollScript,
+	restoreUrlScript,
+	settleSurfaceScript,
 	snapshotScript,
 	stateScript,
 	verifyScript,
 } from "./page-scripts.js";
 import { groupSignature } from "./signature.js";
-import {
-	type ActivationTarget,
-	type BlockedSideEffects,
-	type ControlCoverage,
-	type ControlKind,
-	type ControlOutcome,
-	type DisclosureCandidate,
-	type ExplorationResult,
-	type ExplorationStop,
-	type ExploreControl,
-	type ExploreDisclosureOptions,
-	type ExploreDisclosuresOptions,
-	type ExploreDisclosuresResult,
-	type ExploredControl,
-	type Located,
-	type PageSnapshot,
-	type PageState,
-	RESTORE_CHECKS,
-	type ReproductionStep,
-	type TriggerInfo,
+import type {
+	ActivationTarget,
+	BlockedSideEffects,
+	ControlCandidate,
+	ControlCoverage,
+	ControlKind,
+	ControlOutcome,
+	ExplorationResult,
+	ExplorationStop,
+	ExploreControl,
+	ExploreControlOptions,
+	ExploreControlsOptions,
+	ExploreControlsResult,
+	ExploredControl,
+	Located,
+	PageSnapshot,
+	PageState,
+	ReproductionStep,
+	RestoreMismatch,
+	TriggerInfo,
 } from "./types.js";
 
 export const DEFAULT_TIME_LIMIT_MS = 10_000;
@@ -47,6 +49,9 @@ export const MAX_BLOCKED_REQUESTS = 20;
 /** Keep blocking requests from delayed click handlers during restoration. */
 export const QUIET_AFTER_CLOSE_MS = 100;
 
+/** The longest wait for a tab's panel to settle once it is open. */
+export const SETTLE_SURFACE_MS = 500;
+
 const OPEN_TIMEOUT_MS = 1_000;
 const SCROLL_TOLERANCE_PX = 1;
 const STASH_KEY = "__a11yPulseStateExplorer";
@@ -55,7 +60,10 @@ const activeExplorations = new WeakSet<BrowserAdaptor>();
 type Surface = Pick<PageState, "active" | "surfaceRendered">;
 
 /** The loop's result, with every request and popup recorded during the run, in or out of a window. */
-type HeldResult<T> = ExploreDisclosuresResult<T> & { all: BlockedSideEffects };
+type HeldResult<T> = ExploreControlsResult<T> & { all: BlockedSideEffects };
+
+/** The kind a control without one is explored as, or null to take the kind its markup says. */
+type DefaultKind = ControlKind | null;
 
 /** One way of putting a control back. Resolves to whether it acted: one that did not is not polled. */
 type CloseStep = (adaptor: BrowserAdaptor) => Promise<boolean>;
@@ -70,19 +78,31 @@ function activate(target: ActivationTarget): CloseStep {
 }
 
 /**
- * How each kind is put back: steps tried in order while the control is not settled. Only
- * disclosures are explored so far, so the other kinds have none, are never open and never settled.
+ * How each kind is put back: steps tried in order while the control is not settled. A tab is put
+ * back by activating the tab that was selected before. Dialogs are not explored yet, so they have
+ * none, are never open and never settled.
  */
 const CLOSE_STEPS: Readonly<Record<ControlKind, readonly CloseStep[]>> = {
 	disclosure: [activate("trigger")],
-	tab: [],
+	tab: [activate("restorer")],
 	dialog: [],
+};
+
+/** The kinds `exploreControls` takes. */
+const EXPLORABLE_KINDS: readonly ControlKind[] = ["disclosure", "tab"];
+
+/** The checks each kind's restoration is verified by, in report order, all reported when verifying throws. */
+const CHECKS_BY_KIND: Readonly<Record<ControlKind, readonly RestoreMismatch[]>> = {
+	disclosure: ["expanded", "panel", "focus", "scroll", "url"],
+	tab: ["selected", "panel", "focus", "scroll", "url"],
+	dialog: ["expanded", "focus", "scroll", "url"],
 };
 
 /** Whether the control shows its surface. */
 function isOpen(kind: ControlKind, state: Surface): boolean {
 	switch (kind) {
 		case "disclosure":
+		case "tab":
 			return state.active === "true" && state.surfaceRendered !== false;
 		default:
 			return false;
@@ -93,10 +113,16 @@ function isOpen(kind: ControlKind, state: Surface): boolean {
 function isSettled(kind: ControlKind, state: Surface, before: Surface): boolean {
 	switch (kind) {
 		case "disclosure":
+		case "tab":
 			return state.active === before.active && state.surfaceRendered === before.surfaceRendered;
 		default:
 			return false;
 	}
+}
+
+/** Whether the kind's surface is let settle before the scan. A disclosure's is scanned at once. */
+function settlesBeforeScan(kind: ControlKind): boolean {
+	return kind !== "disclosure";
 }
 
 function sleep(ms: number): Promise<void> {
@@ -131,10 +157,11 @@ export function defaultTimeLimit(controlCount: number): number {
 	return Math.min(controlCount * DEFAULT_TIME_LIMIT_MS, MAX_DEFAULT_TIME_LIMIT_MS);
 }
 
-/** A selected candidate as a control to explore, carrying what it was selected by. */
-export function controlFromCandidate(candidate: DisclosureCandidate): ExploreControl {
+/** A selected candidate as a control to explore, carrying its kind and what it was selected by. */
+export function controlFromCandidate(candidate: ControlCandidate): ExploreControl {
 	return {
 		selector: candidate.selector,
+		kind: candidate.kind,
 		expect: { groupSignature: candidate.groupSignature, name: candidate.name },
 	};
 }
@@ -170,13 +197,19 @@ function locatedStop(located: Located): ExplorationStop | null {
 
 /** The step a person follows to reach the open state, before its window has closed. */
 function reproductionStep(trigger: TriggerInfo, role: string | null): ReproductionStep {
-	const { selector, name } = trigger;
+	const { selector, name, kind } = trigger;
+	const select = kind === "tab";
 
 	return {
-		action: "open",
+		action: select ? "select" : "open",
+		kind,
 		selector,
 		name,
-		text: `Open ${name || selector}.`,
+		text: select
+			? name
+				? `Select the ${name} tab.`
+				: `Select ${selector}.`
+			: `Open ${name || selector}.`,
 		groupSignature: trigger.groupSignature,
 		role,
 		panelId: null,
@@ -211,11 +244,16 @@ function outcomeOf(result: ExplorationResult<unknown>): ControlOutcome {
 	return result.scan !== null ? "explored" : "not-opened";
 }
 
-function coverageOf(control: ExploreControl, result: ExplorationResult<unknown>): ControlCoverage {
+function coverageOf(
+	control: ExploreControl,
+	result: ExplorationResult<unknown>,
+	defaultKind: DefaultKind,
+): ControlCoverage {
 	return {
 		selector: control.selector,
 		groupSignature: control.expect?.groupSignature ?? result.trigger?.groupSignature ?? null,
 		name: control.expect?.name ?? result.trigger?.name ?? null,
+		kind: result.trigger?.kind ?? control.kind ?? defaultKind,
 		outcome: outcomeOf(result),
 		stopped: result.stopped,
 	};
@@ -236,22 +274,35 @@ function haltedBy(entries: readonly ExploredControl<unknown>[]): ExplorationStop
 	return null;
 }
 
-function refuseAll<T>(controls: readonly ExploreControl[]): HeldResult<T> {
+function refuseAll<T>(
+	controls: readonly ExploreControl[],
+	defaultKind: DefaultKind,
+): HeldResult<T> {
 	return {
 		controls: controls.map((control) => {
 			const result = emptyResult<T>();
 			result.stopped = { reason: "requests-unblockable" };
 
-			return { control, result, coverage: coverageOf(control, result) };
+			return { control, result, coverage: coverageOf(control, result, defaultKind) };
 		}),
 		blocked: nothingBlocked(),
 		all: nothingBlocked(),
 	};
 }
 
+/** Refuse, before touching the page, a control whose kind cannot be explored. */
+function checkKinds(controls: readonly ExploreControl[]): void {
+	for (const { kind } of controls) {
+		if (kind !== undefined && !EXPLORABLE_KINDS.includes(kind)) {
+			throw new RangeError(`kind must be one of ${EXPLORABLE_KINDS.join(", ")}, not ${kind}.`);
+		}
+	}
+}
+
 async function exploreHeld<T>(
 	adaptor: BrowserAdaptor,
-	options: ExploreDisclosuresOptions<T>,
+	options: ExploreControlsOptions<T>,
+	defaultKind: DefaultKind,
 ): Promise<HeldResult<T>> {
 	const { controls } = options;
 	const deadline = performance.now() + (options.timeLimit ?? defaultTimeLimit(controls.length));
@@ -263,7 +314,7 @@ async function exploreHeld<T>(
 	let inWindow: ExplorationResult<T> | null = null;
 
 	if (!adaptor.blockRequests) {
-		return refuseAll(controls);
+		return refuseAll(controls, defaultKind);
 	}
 
 	const exploreOne = async (control: ExploreControl, result: ExplorationResult<T>) => {
@@ -271,8 +322,8 @@ async function exploreHeld<T>(
 			result.stopped ??= reason;
 		};
 		const escaped = (): boolean => result.stopped?.reason === "popup-escaped";
-		// Every control is explored as a disclosure until the other kinds can be.
-		const kind: ControlKind = "disclosure";
+		// The kind it is located as. Restoration only runs once it has been.
+		let kind: ControlKind = control.kind ?? defaultKind ?? "disclosure";
 		let before: PageSnapshot | null = null;
 		let clicked = false;
 
@@ -284,12 +335,18 @@ async function exploreHeld<T>(
 		};
 
 		const openAndScan = async (): Promise<void> => {
-			const located = await adaptor.evaluate(locateScript, control.selector, STASH_KEY, kind);
+			const located = await adaptor.evaluate(
+				locateScript,
+				control.selector,
+				STASH_KEY,
+				control.kind ?? defaultKind,
+			);
 
 			if (located.found === "one") {
 				const { selector, html, name, role } = located.trigger;
+				kind = located.trigger.kind;
 				const signature = groupSignature(located.trigger.groupKey, kind);
-				const trigger = { selector, html, name, groupSignature: signature };
+				const trigger = { selector, html, name, groupSignature: signature, kind };
 				result.trigger = { ...trigger, html: truncateHtml(html) };
 				result.step = reproductionStep(trigger, role);
 
@@ -329,12 +386,28 @@ async function exploreHeld<T>(
 				return;
 			}
 
-			const opened = await readState();
+			let opened = await readState();
 
 			if (!isOpen(kind, opened)) {
 				stop({ reason: "did-not-open" });
 
 				return;
+			}
+
+			if (settlesBeforeScan(kind)) {
+				await adaptor.evaluate(settleSurfaceScript, STASH_KEY, SETTLE_SURFACE_MS);
+
+				if (escaped()) {
+					return;
+				}
+
+				opened = await readState();
+
+				if (!isOpen(kind, opened)) {
+					stop({ reason: "did-not-open" });
+
+					return;
+				}
 			}
 
 			if (result.step) {
@@ -382,12 +455,18 @@ async function exploreHeld<T>(
 					STASH_KEY,
 					snapshot.scrollX,
 					snapshot.scrollY,
+					snapshot.url,
 				);
 				await adaptor.evaluate(nextPaintScript);
 			} catch {}
 
 			// Closing the panel can schedule focus or scroll changes after the next paint.
 			await sleep(QUIET_AFTER_CLOSE_MS);
+
+			// A page can also write its URL in that time, after it was put back.
+			try {
+				await adaptor.evaluate(restoreUrlScript, snapshot.url);
+			} catch {}
 
 			try {
 				const mismatches = await adaptor.evaluate(
@@ -398,7 +477,7 @@ async function exploreHeld<T>(
 				);
 				result.restoration = { restored: mismatches.length === 0, mismatches };
 			} catch {
-				result.restoration = { restored: false, mismatches: [...RESTORE_CHECKS] };
+				result.restoration = { restored: false, mismatches: [...CHECKS_BY_KIND[kind]] };
 			}
 
 			try {
@@ -446,7 +525,7 @@ async function exploreHeld<T>(
 			throw error;
 		}
 
-		return refuseAll(controls);
+		return refuseAll(controls, defaultKind);
 	}
 
 	let guarded = false;
@@ -467,7 +546,7 @@ async function exploreHeld<T>(
 				await exploreOne(control, result);
 			}
 
-			entries.push({ control, result, coverage: coverageOf(control, result) });
+			entries.push({ control, result, coverage: coverageOf(control, result, defaultKind) });
 		}
 	} finally {
 		try {
@@ -499,41 +578,80 @@ async function holding<R>(adaptor: BrowserAdaptor, explore: () => Promise<R>): P
 	}
 }
 
-/**
- * Explore each control in the order given, under one request block and popup guard, and give each
- * a coverage record. A request blocked in a control's window, from its click until its restoration
- * ends, belongs to that control; one blocked outside every window goes in the result's `blocked`.
- * A control that was not put back, or let a popup escape, stops the loop: no later control is
- * located or clicked.
- */
-export async function exploreDisclosures<T>(
+/** `exploreControls` with `defaultKind` for a control that gives none. */
+async function exploreMany<T>(
 	adaptor: BrowserAdaptor,
-	options: ExploreDisclosuresOptions<T>,
-): Promise<ExploreDisclosuresResult<T>> {
-	const { controls, blocked } = await holding(adaptor, () => exploreHeld(adaptor, options));
+	options: ExploreControlsOptions<T>,
+	defaultKind: DefaultKind,
+): Promise<ExploreControlsResult<T>> {
+	checkKinds(options.controls);
+	const { controls, blocked } = await holding(adaptor, () =>
+		exploreHeld(adaptor, options, defaultKind),
+	);
 
 	return { controls, blocked };
 }
 
-/**
- * Open the disclosure matching `selector`, run `scan` while it is open, then restore and
- * check the page state. Request and popup guards remain active through restoration.
- * An escaped popup stops exploration because its first request may have reached the server.
- * The explorer records successful blocks and continues scanning.
- *
- * If the adaptor cannot block requests, the explorer returns before interacting with the page.
- * It attempts restoration only if it clicked the trigger. Concurrent explorations on the
- * same adaptor or page throw.
- */
-export async function exploreDisclosure<T>(
+/** `exploreControl` with `defaultKind` when the options give no kind. */
+async function exploreOnly<T>(
 	adaptor: BrowserAdaptor,
-	options: ExploreDisclosureOptions<T>,
+	options: ExploreControlOptions<T>,
+	defaultKind: DefaultKind,
 ): Promise<ExplorationResult<T>> {
-	const { selector, scan, timeLimit } = options;
+	const { selector, kind, scan, timeLimit } = options;
+	const control: ExploreControl = kind === undefined ? { selector } : { selector, kind };
+	checkKinds([control]);
 	const { controls, all } = await holding(adaptor, () =>
-		exploreHeld(adaptor, { controls: [{ selector }], scan, timeLimit }),
+		exploreHeld(adaptor, { controls: [control], scan, timeLimit }, defaultKind),
 	);
 	const [only] = controls;
 
 	return { ...only!.result, blocked: all };
+}
+
+/**
+ * Explore each control in the order given, under one request block and popup guard, and give each
+ * a coverage record. A control without a `kind` is explored as the kind its markup says. A request
+ * blocked in a control's window, from its activation until its restoration ends, belongs to that
+ * control; one blocked outside every window goes in the result's `blocked`. A control that was not
+ * put back, or let a popup escape, stops the loop: no later control is located or activated.
+ */
+export function exploreControls<T>(
+	adaptor: BrowserAdaptor,
+	options: ExploreControlsOptions<T>,
+): Promise<ExploreControlsResult<T>> {
+	return exploreMany(adaptor, options, null);
+}
+
+/** `exploreControls`, exploring a control without a `kind` as a disclosure. */
+export function exploreDisclosures<T>(
+	adaptor: BrowserAdaptor,
+	options: ExploreControlsOptions<T>,
+): Promise<ExploreControlsResult<T>> {
+	return exploreMany(adaptor, options, "disclosure");
+}
+
+/**
+ * Open the control matching `selector`, as `kind` or else the kind its markup says, run `scan`
+ * while it is open, then restore and check the page state. Request and popup guards remain active
+ * through restoration. An escaped popup stops exploration because its first request may have
+ * reached the server. The explorer records successful blocks and continues scanning.
+ *
+ * If the adaptor cannot block requests, the explorer returns before interacting with the page.
+ * It attempts restoration only if it activated the trigger. Concurrent explorations on the
+ * same adaptor or page throw.
+ */
+export function exploreControl<T>(
+	adaptor: BrowserAdaptor,
+	options: ExploreControlOptions<T>,
+): Promise<ExplorationResult<T>> {
+	return exploreOnly(adaptor, options, null);
+}
+
+/** `exploreControl`, exploring the control as a disclosure unless `kind` says otherwise. */
+export function exploreDisclosure<T>(
+	adaptor: BrowserAdaptor,
+	options: ExploreControlOptions<T>,
+): Promise<ExplorationResult<T>> {
+	return exploreOnly(adaptor, options, "disclosure");
 }

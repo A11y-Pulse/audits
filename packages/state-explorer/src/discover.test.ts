@@ -3,13 +3,16 @@ import { DEFAULT_RISKY_NAME_PATTERN, truncateHtml } from "@a11y-pulse/browser-ad
 import { asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
 import { describe, expect, it, vi } from "vitest";
 import {
+	DEFAULT_MAX_TABS_PER_TABLIST,
 	DISCOVERY_SKIP_LIMIT,
+	discoverControls,
 	discoverDisclosures,
 	PLACE_HEADING_MAX,
+	selectControls,
 	selectDisclosures,
 } from "./discover.js";
 import { groupSignature, signatureHash, stableHash } from "./signature.js";
-import type { DisclosureCandidate, DiscoveredPage } from "./types.js";
+import type { DisclosureCandidate, DiscoveredPage, DiscoverOptions } from "./types.js";
 
 const LONG_HTML = `<button data-x="${"a".repeat(400)}">`;
 const EXTRA_SKIPS = 5;
@@ -33,6 +36,7 @@ function fakeAdaptor(page: Partial<DiscoveredPage> = {}) {
 describe("discoverDisclosures", () => {
 	it("adds signatures, truncates only the skips' html and passes the options to the page", async () => {
 		const skipped = Array.from({ length: DISCOVERY_SKIP_LIMIT }, (_, i) => ({
+			kind: "disclosure" as const,
 			selector: `#s${i}`,
 			html: LONG_HTML,
 			reason: "risky-name" as const,
@@ -40,6 +44,7 @@ describe("discoverDisclosures", () => {
 		const { adaptor, evaluate } = fakeAdaptor({
 			groups: [
 				{
+					kind: "disclosure",
 					key: "button||||ul||",
 					size: 2,
 					selector: "#a",
@@ -57,6 +62,7 @@ describe("discoverDisclosures", () => {
 
 		expect(discovery.candidates).toEqual([
 			{
+				kind: "disclosure",
 				selector: "#a",
 				html: LONG_HTML,
 				name: "A",
@@ -75,6 +81,8 @@ describe("discoverDisclosures", () => {
 			"#mine",
 			{},
 			PLACE_HEADING_MAX,
+			["disclosure"],
+			DEFAULT_MAX_TABS_PER_TABLIST,
 		]);
 	});
 
@@ -103,10 +111,108 @@ describe("discoverDisclosures", () => {
 	});
 });
 
+describe("discoverControls", () => {
+	const TAB_KEY = "@tab|button||div||div||1";
+
+	it("finds every kind by default, giving each candidate its kind's signature", async () => {
+		const { adaptor, evaluate } = fakeAdaptor({
+			groups: [
+				{
+					kind: "tab",
+					key: TAB_KEY,
+					size: 3,
+					selector: "#t",
+					html: "<button>",
+					name: "T",
+					place: PLACE,
+				},
+			],
+			skipped: [{ kind: "tab", selector: "#s", html: "<button>", reason: "tablist-cap" }],
+		});
+		const discovery = await discoverControls(adaptor);
+
+		expect(discovery.candidates).toEqual([
+			{
+				kind: "tab",
+				selector: "#t",
+				html: "<button>",
+				name: "T",
+				groupKey: TAB_KEY,
+				groupSignature: groupSignature(TAB_KEY, "tab"),
+				groupSize: 3,
+				place: PLACE,
+			},
+		]);
+		expect(discovery.skipped).toEqual([
+			{ kind: "tab", selector: "#s", html: "<button>", reason: "tablist-cap" },
+		]);
+		expect(evaluate.mock.calls[0]?.slice(6)).toEqual([
+			["disclosure", "tab", "dialog"],
+			DEFAULT_MAX_TABS_PER_TABLIST,
+		]);
+	});
+
+	it("passes the kinds and the cap it is given, once each", async () => {
+		const { adaptor, evaluate } = fakeAdaptor();
+		await discoverControls(adaptor, { kinds: ["tab", "tab", "dialog"], maxTabsPerTablist: 2 });
+
+		expect(evaluate.mock.calls[0]?.slice(6)).toEqual([["tab", "dialog"], 2]);
+	});
+
+	it("finds disclosures only from discoverDisclosures, whatever kinds it is given", async () => {
+		const { adaptor, evaluate } = fakeAdaptor();
+		await discoverDisclosures(adaptor, { kinds: ["tab"] });
+
+		expect(evaluate.mock.calls[0]?.[6]).toEqual(["disclosure"]);
+	});
+
+	it.each<[string, unknown]>([
+		["no kinds", []],
+		["an unknown kind", ["disclosure", "menu"]],
+		["kinds that are not a list", "tab"],
+	])("refuses %s before reading the page", async (_name, kinds) => {
+		const { adaptor, evaluate } = fakeAdaptor();
+
+		await expect(
+			discoverControls(adaptor, { kinds: kinds as DiscoverOptions["kinds"] }),
+		).rejects.toThrow(RangeError);
+		expect(evaluate).not.toHaveBeenCalled();
+	});
+
+	it.each([[0], [-1], [1.5], [Number.NaN], [Number.POSITIVE_INFINITY]])(
+		"refuses maxTabsPerTablist %j before reading the page",
+		async (maxTabsPerTablist) => {
+			const { adaptor, evaluate } = fakeAdaptor();
+
+			await expect(discoverControls(adaptor, { maxTabsPerTablist })).rejects.toThrow(RangeError);
+			expect(evaluate).not.toHaveBeenCalled();
+		},
+	);
+
+	it("passes previous representatives of every kind keyed by hash", async () => {
+		const { adaptor, evaluate } = fakeAdaptor();
+		await discoverControls(adaptor, {
+			previousRepresentatives: {
+				[groupSignature("k")]: "Question 3",
+				[groupSignature(TAB_KEY, "tab")]: "Specs",
+				[groupSignature("d", "dialog")]: "Help",
+				"tg0-00000000000001": "Old",
+			},
+		});
+
+		expect(evaluate.mock.calls[0]?.[4]).toEqual({
+			[signatureHash("k")]: "Question 3",
+			[signatureHash(TAB_KEY)]: "Specs",
+			[signatureHash("d")]: "Help",
+		});
+	});
+});
+
 function candidate(index: number): DisclosureCandidate {
 	const groupKey = `key-${index}`;
 
 	return {
+		kind: "disclosure",
 		selector: `#c${index}`,
 		html: "<button>",
 		name: `C${index}`,
@@ -258,5 +364,11 @@ describe("selectDisclosures", () => {
 				]);
 			}
 		}
+	});
+});
+
+describe("selectControls", () => {
+	it("is selectDisclosures", () => {
+		expect(selectControls).toBe(selectDisclosures);
 	});
 });

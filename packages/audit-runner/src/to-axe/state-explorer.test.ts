@@ -21,6 +21,7 @@ import {
 
 const STEP: ReproductionStep = {
 	action: "open",
+	kind: "disclosure",
 	selector: "#ship-toggle",
 	name: "Shipping",
 	text: "Open Shipping.",
@@ -43,6 +44,7 @@ const TRIGGER = {
 	html: '<button id="ship-toggle" aria-expanded="false">',
 	name: "Shipping",
 	groupSignature: "dg1-0",
+	kind: "disclosure" as const,
 };
 
 function node(...target: NodeResult["target"]): NodeResult {
@@ -271,6 +273,7 @@ function explored(
 			selector: result.trigger?.selector ?? "#ship-toggle",
 			groupSignature: result.trigger?.groupSignature ?? null,
 			name: result.trigger?.name ?? null,
+			kind: result.trigger?.kind ?? null,
 			outcome,
 			stopped: result.stopped,
 		},
@@ -516,6 +519,7 @@ describe("folding several open states", () => {
 });
 
 const FAQ_CANDIDATE: DisclosureCandidate = {
+	kind: "disclosure",
 	selector: "#faq-q",
 	html: `<button id="faq-q" class="faq-q" data-long="${"x".repeat(300)}">`,
 	name: "Question 3",
@@ -531,7 +535,9 @@ const DISCOVERY: DiscoveryEvidence = {
 	candidates: 2,
 	selected: 1,
 	skipped: { "risky-name": 1 },
-	skippedList: [{ selector: "#delete", html: '<button id="delete">', reason: "risky-name" }],
+	skippedList: [
+		{ kind: "disclosure", selector: "#delete", html: '<button id="delete">', reason: "risky-name" },
+	],
 };
 
 /** The FAQ representative as a discovered control. */
@@ -545,6 +551,7 @@ function discovered(
 		html: "<button>",
 		name: "Question 3",
 		groupSignature: "dg1-1",
+		kind: "disclosure" as const,
 	};
 	const entry = explored(
 		{ ...exploration({ trigger, step: SECOND_STEP }), ...overrides },

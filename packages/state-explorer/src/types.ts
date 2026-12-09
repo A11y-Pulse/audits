@@ -1,7 +1,7 @@
 import type { InterceptedRequest } from "@a11y-pulse/browser-adaptor";
 import type { DisclosureSkipReason } from "@a11y-pulse/browser-adaptor/dom";
 
-/** The kinds of control the explorer knows. Only disclosures are explored so far. */
+/** The kinds of control the explorer knows. Disclosures and tabs are explored so far. */
 export const CONTROL_KINDS = ["disclosure", "tab", "dialog"] as const;
 
 export type ControlKind = (typeof CONTROL_KINDS)[number];
@@ -11,19 +11,32 @@ export type IneligibleReason =
 	| "submits-form"
 	| "navigating-link"
 	| "disabled"
-	| "hidden";
+	| "hidden"
+	/** A tab that is already selected. */
+	| "already-selected"
+	/** A tab that could not be put back: its tablist has no one other usable selected tab. */
+	| "no-selected-tab";
 
-export type TriggerInfo = { selector: string; html: string; name: string; groupSignature: string };
+export type TriggerInfo = {
+	selector: string;
+	html: string;
+	name: string;
+	groupSignature: string;
+	/** The kind the control was explored as. */
+	kind: ControlKind;
+};
 
 export type ReproductionStep = {
-	action: "open";
+	/** `select` for a tab, `open` for the other kinds. */
+	action: "open" | "select";
+	kind: ControlKind;
 	selector: string;
 	name: string;
 	text: string;
 	groupSignature: string;
 	/** The trigger's explicit role, else its implicit one (`button`, `link`), else null. For a replayer's role-and-name fallback. */
 	role: string | null;
-	/** The first `aria-controls` id that resolved when the open state was verified, else null. */
+	/** The id of the surface when the open state was verified, else null. */
 	panelId: string | null;
 	/** Requests blocked in this control's window, popup reports included. Replaying without blocking would send them. */
 	requestsBlocked: {
@@ -37,8 +50,11 @@ export type LocatedTrigger = {
 	selector: string;
 	html: string;
 	name: string;
+	/** The kind's group key: a tab's is `tabGroupKey`, every other kind's `groupKey`. */
 	groupKey: string;
 	role: string | null;
+	/** The kind it was asked to locate, else the kind detected. */
+	kind: ControlKind;
 };
 
 export type Located =
@@ -47,12 +63,14 @@ export type Located =
 	| { found: "one"; trigger: LocatedTrigger; ineligible: IneligibleReason | null };
 
 export type PageSnapshot = {
-	/** The trigger's state attribute, `aria-expanded` for a disclosure. Null once it is gone. */
+	/** The trigger's state attribute: `aria-selected` for a tab, else `aria-expanded`. Null once it is gone. */
 	active: string | null;
 	/** Whether the content the trigger reveals is rendered. Null when none resolves. */
 	surfaceRendered: boolean | null;
 	scrollX: number;
 	scrollY: number;
+	/** `location.href`. */
+	url: string;
 	/** Popups the in-page guard has stopped so far. */
 	popups: number;
 };
@@ -60,15 +78,19 @@ export type PageSnapshot = {
 export type PageState = {
 	active: string | null;
 	surfaceRendered: boolean | null;
-	/** The surface's id or null. A disclosure's is its first `aria-controls` id that resolves. */
+	/**
+	 * The surface's id or null. The surface is the first `aria-controls` id that resolves, else for a
+	 * tab the tab panel `aria-labelledby` names it in.
+	 */
 	surfaceId: string | null;
 	popups: number;
 };
 
-/** Which stashed element `activateScript` activates. Nothing is stashed as a restorer yet. */
+/** Which stashed element `activateScript` activates. A tab's restorer is the tab selected before. */
 export type ActivationTarget = "trigger" | "restorer";
 
-export const RESTORE_CHECKS = ["expanded", "panel", "focus", "scroll"] as const;
+/** Every restoration check, in the order mismatches are reported. */
+export const RESTORE_CHECKS = ["expanded", "selected", "panel", "focus", "scroll", "url"] as const;
 
 export type RestoreMismatch = (typeof RESTORE_CHECKS)[number];
 
@@ -100,13 +122,22 @@ export type BlockedSideEffects = {
 
 export type ExploreDisclosureOptions<T> = {
 	selector: string;
+	/** Explore it as this kind, whatever its markup says. */
+	kind?: ControlKind;
 	scan: () => Promise<T>;
 	/** Deadline in milliseconds for starting work. An active scan can finish after the deadline. */
 	timeLimit?: number;
 };
 
+export type ExploreControlOptions<T> = ExploreDisclosureOptions<T>;
+
 export type ExploreControl = {
 	selector: string;
+	/**
+	 * Explore it as this kind, whatever its markup says. Without one, `exploreControls` detects it
+	 * and `exploreDisclosures` takes a disclosure.
+	 */
+	kind?: ControlKind;
 	/** What selection saw. An element at `selector` with another signature or name is not touched. */
 	expect?: { groupSignature: string; name: string };
 };
@@ -125,6 +156,8 @@ export type ControlCoverage = {
 	groupSignature: string | null;
 	/** The expected name, else the located element's, else null. */
 	name: string | null;
+	/** The kind it was explored as, else the kind it was given, else null. */
+	kind: ControlKind | null;
 	outcome: ControlOutcome;
 	stopped: ExplorationStop | null;
 };
@@ -135,6 +168,8 @@ export type ExploreDisclosuresOptions<T> = {
 	/** Milliseconds for the whole loop before no new work starts. A scan already running is let finish. */
 	timeLimit?: number;
 };
+
+export type ExploreControlsOptions<T> = ExploreDisclosuresOptions<T>;
 
 export type ExploredControl<T> = {
 	control: ExploreControl;
@@ -148,6 +183,8 @@ export type ExploreDisclosuresResult<T> = {
 	/** Requests and popups blocked outside every control's window. They belong to no control. */
 	blocked: BlockedSideEffects;
 };
+
+export type ExploreControlsResult<T> = ExploreDisclosuresResult<T>;
 
 export type ExplorationResult<T> = {
 	trigger: TriggerInfo | null;
@@ -170,16 +207,25 @@ export type DiscoverySkipReason =
 	| "not-collapsed"
 	| "in-shadow-root"
 	| "opens-dialog"
-	| "no-unique-selector";
+	| "no-unique-selector"
+	/** A tab that is already selected. */
+	| "already-selected"
+	/** A tab with no ancestor whose role is `tablist`. */
+	| "no-tablist"
+	/** A tab whose tablist has no one other usable selected tab to put it back with. */
+	| "no-selected-tab"
+	/** A tab past the first `maxTabsPerTablist` of its tablist. */
+	| "tablist-cap";
 
 /** Where a control sits, for a person-facing label. Never part of the group key. */
 export type Place = { landmark: string | null; heading: string | null };
 
 /**
- * One structural group of collapsed disclosures, represented by the caller's previous
+ * One structural group of controls of one kind, represented by the caller's previous
  * representative while it is still a member, else by the member whose name hashes lowest.
  */
-export type DisclosureCandidate = {
+export type ControlCandidate = {
+	kind: ControlKind;
 	selector: string;
 	/** The representative's untruncated opening tag. */
 	html: string;
@@ -192,11 +238,19 @@ export type DisclosureCandidate = {
 	place: Place;
 };
 
-export type DiscoverySkip = { selector: string; html: string; reason: DiscoverySkipReason };
+/** The name candidates had when only disclosures were found. */
+export type DisclosureCandidate = ControlCandidate;
+
+export type DiscoverySkip = {
+	kind: ControlKind;
+	selector: string;
+	html: string;
+	reason: DiscoverySkipReason;
+};
 
 export type Discovery = {
 	/** Every eligible group, in document order of its representative. No cut-off. */
-	candidates: DisclosureCandidate[];
+	candidates: ControlCandidate[];
 	/** Triggers found, eligible or not. */
 	found: number;
 	/** Eligible triggers, before grouping. */
@@ -210,6 +264,7 @@ export type Discovery = {
 /** What the discovery script returns: groups by key, before the host adds signatures. */
 export type DiscoveredPage = Omit<Discovery, "candidates"> & {
 	groups: {
+		kind: ControlKind;
 		key: string;
 		size: number;
 		selector: string;
@@ -229,12 +284,16 @@ export type DiscoverOptions = {
 	 * representative while it is in the group.
 	 */
 	previousRepresentatives?: Readonly<Record<string, string>>;
+	/** The kinds to find. All of them by default. Empty or unknown throws a `RangeError`. */
+	kinds?: readonly ControlKind[];
+	/** How many tabs of one tablist may be candidates. A whole number of 1 or more. */
+	maxTabsPerTablist?: number;
 };
 
 export type SelectOptions = {
 	max: number;
 	/** Group signatures never to select. Wins over `keep`. */
 	skip?: readonly string[];
-	/** Group signatures always selected. At most `max` of them, or `selectDisclosures` throws a `RangeError`. */
+	/** Group signatures always selected. At most `max` of them, or `selectControls` throws a `RangeError`. */
 	keep?: readonly string[];
 };

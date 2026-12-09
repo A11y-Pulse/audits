@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Panels found by their labels</title><script src="tabs.js"></script></head><body>
+<div role="tablist" aria-label="Sections">
+	<button id="tab-1" type="button" role="tab" aria-selected="true">First</button>
+	<button id="tab-2" type="button" role="tab" aria-selected="false" tabindex="-1">Second</button>
+</div>
+<section id="section-1" role="tabpanel" aria-labelledby="tab-1"><input name="first"></section>
+<section id="section-2" role="tabpanel" aria-labelledby="tab-2" hidden><input name="second"></section>
+<script>
+	// No tab has aria-controls: each panel names its tab with aria-labelledby.
+	document.addEventListener("click", (event) => {
+		const tab = event.target.closest("[role=tab]");
+
+		if (tab) {
+			for (const panel of document.querySelectorAll("[role=tabpanel]")) {
+				panel.hidden = panel.getAttribute("aria-labelledby") !== tab.id;
+			}
+		}
+	});
+</script>
+</body></html>

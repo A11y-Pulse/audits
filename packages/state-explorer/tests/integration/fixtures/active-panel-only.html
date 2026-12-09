@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Only the active panel</title></head><body>
+<div role="tablist" aria-label="Plans">
+	<button id="tab-1" type="button" role="tab" aria-selected="true" aria-controls="panel-1">Monthly</button>
+	<button id="tab-2" type="button" role="tab" aria-selected="false" tabindex="-1">Yearly</button>
+</div>
+<div id="panels"><div id="panel-1" role="tabpanel" aria-labelledby="tab-1"><p>Monthly</p></div></div>
+<script>
+	// Only the selected tab's panel is in the document, and only the selected tab has aria-controls.
+	for (const tab of document.querySelectorAll("[role=tab]")) {
+		tab.addEventListener("click", () => {
+			for (const other of document.querySelectorAll("[role=tab]")) {
+				const selected = other === tab;
+				other.setAttribute("aria-selected", String(selected));
+
+				if (selected) {
+					other.setAttribute("aria-controls", other.id.replace("tab", "panel"));
+				} else {
+					other.removeAttribute("aria-controls");
+				}
+			}
+
+			const panel = document.createElement("div");
+			panel.id = tab.id.replace("tab", "panel");
+			panel.setAttribute("role", "tabpanel");
+			panel.setAttribute("aria-labelledby", tab.id);
+			panel.innerHTML = `<p>${tab.textContent}</p><input name="${tab.textContent.toLowerCase()}">`;
+			document.getElementById("panels").replaceChildren(panel);
+		});
+	}
+</script>
+</body></html>

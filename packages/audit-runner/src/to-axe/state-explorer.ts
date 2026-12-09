@@ -129,13 +129,18 @@ const INELIGIBLE: Record<IneligibleReason, string> = {
 	"navigating-link": "This control is a link to another page, so it was not opened.",
 	disabled: "This control is disabled, so it was not opened.",
 	hidden: "This control is not rendered, so it was not opened.",
+	"already-selected": "This tab is already selected, so it was not opened.",
+	"no-selected-tab":
+		"This tab could not be put back, as its tablist has no one other selected tab to select again, so it was not opened.",
 };
 
 const MISMATCHES: Record<RestoreMismatch, string> = {
 	expanded: "aria-expanded",
+	selected: "aria-selected",
 	panel: "panel visibility",
 	focus: "focus",
 	scroll: "the scroll position",
+	url: "the URL",
 };
 
 /** What a blocked request tried to do, as a phrase. */

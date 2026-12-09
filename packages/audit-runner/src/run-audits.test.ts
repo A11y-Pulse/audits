@@ -95,9 +95,16 @@ const AXE_RESULTS = {
 } as unknown as AxeResults;
 
 const EXPLORATION: ExplorationResult<AxeResults> = {
-	trigger: { selector: SELECTOR, html: "<button>", name: "Shipping", groupSignature: "dg1-0" },
+	trigger: {
+		selector: SELECTOR,
+		html: "<button>",
+		name: "Shipping",
+		groupSignature: "dg1-0",
+		kind: "disclosure",
+	},
 	step: {
 		action: "open",
+		kind: "disclosure",
 		selector: SELECTOR,
 		name: "Shipping",
 		text: "Open Shipping.",

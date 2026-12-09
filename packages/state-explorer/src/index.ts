@@ -1,19 +1,25 @@
 export {
 	DEFAULT_DISCOVER_MAX,
+	DEFAULT_MAX_TABS_PER_TABLIST,
 	DISCOVERY_SKIP_LIMIT,
+	discoverControls,
 	discoverDisclosures,
 	PLACE_HEADING_MAX,
+	selectControls,
 	selectDisclosures,
 } from "./discover.js";
 export {
 	controlFromCandidate,
 	DEFAULT_TIME_LIMIT_MS,
 	defaultTimeLimit,
+	exploreControl,
+	exploreControls,
 	exploreDisclosure,
 	exploreDisclosures,
 	MAX_BLOCKED_REQUESTS,
 	MAX_DEFAULT_TIME_LIMIT_MS,
 	QUIET_AFTER_CLOSE_MS,
+	SETTLE_SURFACE_MS,
 } from "./explore.js";
 export {
 	GROUP_SIGNATURE_PREFIX,
@@ -24,6 +30,7 @@ export {
 } from "./signature.js";
 export type {
 	BlockedSideEffects,
+	ControlCandidate,
 	ControlCoverage,
 	ControlKind,
 	ControlOutcome,
@@ -35,6 +42,9 @@ export type {
 	ExplorationResult,
 	ExplorationStop,
 	ExploreControl,
+	ExploreControlOptions,
+	ExploreControlsOptions,
+	ExploreControlsResult,
 	ExploreDisclosureOptions,
 	ExploreDisclosuresOptions,
 	ExploreDisclosuresResult,

@@ -4,9 +4,9 @@
 [![CI](https://github.com/A11y-Pulse/audits/actions/workflows/ci.yml/badge.svg)](https://github.com/A11y-Pulse/audits/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE.md)
 
-Use `exploreDisclosure` to scan content inside a collapsed disclosure. It opens the control you select, runs your scan, closes the control and checks the page state. It blocks main-frame navigations and unsafe request methods throughout.
+Use `exploreControl` to scan content that a control hides: the panel of a collapsed disclosure, or the panel of a tab that is not selected. It opens the control you select, runs your scan, puts the control back and checks the page state. It blocks main-frame navigations and unsafe request methods throughout.
 
-To find a page's collapsed disclosures for you and explore several in one run, see [Exploring many controls](#exploring-many-controls).
+To find a page's controls for you and explore several in one run, see [Exploring many controls](#exploring-many-controls).
 
 This package was developed by [A11y Pulse](https://www.a11ypulse.com/) for its accessibility monitoring service. It is released under the [MIT License](#license).
 
@@ -19,7 +19,7 @@ npm install @a11y-pulse/state-explorer
 ## Quickstart
 
 ```js
-import { exploreDisclosure } from "@a11y-pulse/state-explorer";
+import { exploreControl } from "@a11y-pulse/state-explorer";
 import { PuppeteerAdaptor } from "@a11y-pulse/browser-adaptor/puppeteer";
 import puppeteer from "puppeteer";
 
@@ -28,7 +28,7 @@ const page = await browser.newPage();
 await page.goto("https://example.com/checkout");
 
 const adaptor = new PuppeteerAdaptor(page);
-const result = await exploreDisclosure(adaptor, {
+const result = await exploreControl(adaptor, {
   selector: "#ship-toggle",
   scan: () => adaptor.evaluate(() => document.querySelectorAll("#ship input:not([aria-label])").length),
 });
@@ -39,10 +39,12 @@ console.log(result);
 //     selector: "#ship-toggle",
 //     html: '<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">',
 //     name: "Shipping",
-//     groupSignature: "dg1-1e91e21275e48a"
+//     groupSignature: "dg1-1e91e21275e48a",
+//     kind: "disclosure"
 //   },
 //   step: {
 //     action: "open",
+//     kind: "disclosure",
 //     selector: "#ship-toggle",
 //     name: "Shipping",
 //     text: "Open Shipping.",
@@ -60,23 +62,39 @@ console.log(result);
 await browser.close();
 ```
 
-The explorer calls your `scan` function once while the disclosure is open and returns its value in `result.scan`.
+The explorer calls your `scan` function once while the control is open and returns its value in `result.scan`.
+
+`exploreDisclosure` takes the same options. It explores a control as a disclosure unless you pass `kind`, so it explores the same controls as before tabs were added.
+
+## Kinds of control
+
+The explorer knows two kinds of control:
+
+- `disclosure`: a control with `aria-expanded`, such as an accordion header or a menu button
+- `tab`: an element whose `role` is `tab`
+
+An element whose `role` is `tab` is a tab. Anything else is a disclosure. `exploreControl` and `exploreControls` decide the kind this way. To explore a control as another kind, pass `kind`. `CONTROL_KINDS` also lists `dialog`, which cannot be explored yet: passing it as a `kind` throws a `RangeError` before the page is touched.
 
 ## Which controls it opens
 
-The selector must match exactly one element in the main document. The element must meet these conditions:
+The selector must match exactly one element in the main document. Every kind must meet these conditions:
 
-- have `aria-expanded="false"`
 - be rendered
 - support scripted clicks and be enabled, with no applicable `disabled`, `aria-disabled="true"` or `inert` state. SVG elements are ineligible
 - not submit or reset a form, including a `<button>` in a form with no `type`
 - have no enclosing or direct link that leaves the page. Empty, fragment and `javascript:` links are eligible
 
+A disclosure must have `aria-expanded="false"`.
+
+A tab must not have `aria-selected="true"`, and the explorer must be able to put it back. Its tablist is its nearest ancestor whose `role` is `tablist`. Exactly one other tab of that tablist must have `aria-selected="true"`, and that tab must meet the conditions above. The explorer selects it again afterwards.
+
 The disclosure audit uses the same link and form checks. The explorer skips the audit's risky-name check because you select the control explicitly.
 
-The explorer opens and closes the control with `element.click()`. It sends no key presses and does not focus the trigger. Use the disclosure audit to check keyboard operation.
+The explorer opens and closes a disclosure with `element.click()`. To select a tab, it sends `pointerdown`, `mousedown`, `pointerup` and `mouseup` for the left button at the tab's centre, then calls `element.click()`. Some libraries select a tab on `mousedown` and have no click handler, such as Radix. The explorer sends no key presses and does not focus the trigger. Use the disclosure audit to check keyboard operation.
 
-The explorer considers the control open when `aria-expanded` is `"true"` and its panel, if present, is rendered. On each check it uses the first ID in `aria-controls` that resolves in the live document. This also finds a replacement panel with the same ID.
+The explorer considers a disclosure open when `aria-expanded` is `"true"` and its panel, if present, is rendered. It considers a tab open when `aria-selected` is `"true"` and its panel, if present, is rendered. On each check it uses the first ID in `aria-controls` that resolves in the live document. This also finds a replacement panel with the same ID. For a tab with no such ID, it uses the element whose `role` is `tabpanel` and whose `aria-labelledby` names the tab.
+
+Once a tab is open, the explorer waits up to 500ms (`SETTLE_SURFACE_MS`) for its panel to settle before the scan. A settled panel has content, does not have `aria-busy="true"`, and has no finite animation or transition running on it or inside it. A panel scanned before its content mounts gives no findings, and one scanned mid-fade gives false ones. Disclosures are scanned without this wait.
 
 ## Side effects
 
@@ -90,44 +108,65 @@ The explorer requires an adaptor with `blockRequests`. Before interacting with t
 
 A successful block allows exploration to continue. An escaped popup may have sent a request, so the explorer stops with `popup-escaped` and attempts restoration.
 
-From `exploreDisclosure`, the `blocked` field covers the entire run, including restoration. It lists the first 20 request reports in order (`MAX_BLOCKED_REQUESTS`). `requestCount` counts all reports, and `popups` counts attempts the in-page guard stopped. If the result is `did-not-open`, check this field. For example, a panel may need a response to a blocked `POST` before it opens.
+From `exploreControl` and `exploreDisclosure`, the `blocked` field covers the entire run, including restoration. It lists the first 20 request reports in order (`MAX_BLOCKED_REQUESTS`). `requestCount` counts all reports, and `popups` counts attempts the in-page guard stopped. If the result is `did-not-open`, check this field. For example, a panel may need a response to a blocked `POST` before it opens.
 
 If the adaptor lacks `blockRequests` or throws `RequestBlockingUnavailableError`, the explorer returns `requests-unblockable` before interacting with the page. Puppeteer declines when the caller has a `request` listener because that listener could allow the request first. It preserves the caller's handlers. To keep your own request handler and still explore, install it through `RequestInterception` and pass that to the adaptor: see [Request interception](../browser-adaptor#request-interception).
 
 ## Time limit
 
-The explorer checks `timeLimit` before the click and before the scan. The default is 10 seconds (`DEFAULT_TIME_LIMIT_MS`). If the limit expires, the explorer starts no new work and records `time-limit`.
+The explorer checks `timeLimit` before activating the control and before the scan. The default is 10 seconds (`DEFAULT_TIME_LIMIT_MS`). If the limit expires, the explorer starts no new work and records `time-limit`.
 
 Once a scan starts, the explorer waits for it to finish before closing the control. This keeps the page stable for scans such as axe-core that cannot be cancelled. If the scan finishes late, the explorer keeps its result and records `time-limit`.
 
 ## Restoration
 
-The explorer never reloads. Before the click it records:
+The explorer never reloads. Before activating the control it records:
 
-- the trigger's `aria-expanded`
-- whether the panel named by `aria-controls` is rendered
+- the trigger's `aria-expanded`, or a tab's `aria-selected`
+- whether the panel is rendered
 - the focused element
 - the window's scroll position
+- the URL
 
-If the trigger or panel state changed, the explorer clicks to close and waits up to one second for both values to match. It restores focus with `preventScroll`, or blurs the active element if nothing had focus. It restores the scroll position even on pages that use smooth scrolling.
+If the trigger or panel state changed, the explorer puts the control back and waits up to one second for both values to match. It clicks a disclosure again. For a tab, it selects the tab that was selected before, the same way it selected the tab. If the page changed the URL without leaving the document, such as a tab that writes `#specs` or `?tab=specs` with `history`, the explorer puts the URL back with `history.replaceState`. It restores focus with `preventScroll`, or blurs the active element if nothing had focus. It restores the scroll position even on pages that use smooth scrolling.
 
-After the next paint, the explorer keeps blocking requests for another 100ms to catch delayed work such as a form submission. It then checks all four recorded values. If any differ, it lists them in `restoration.mismatches` and sets `restoration.restored` to `false`. Treat the findings as partial. If the check throws, all four values appear as mismatches. The explorer then releases request blocking and removes the popup guard even if release fails.
+After the next paint, the explorer keeps blocking requests for another 100ms to catch delayed work such as a form submission. It then puts the URL back once more, because a page can write it in that time, and checks the recorded values. If any differ, it lists them in `restoration.mismatches` and sets `restoration.restored` to `false`. Treat the findings as partial.
 
-If exploration stops before the first click, the explorer skips restoration and returns `restoration.restored: true`.
+| Mismatch | Kind | What still differs |
+| --- | --- | --- |
+| `expanded` | disclosure | The trigger's `aria-expanded` |
+| `selected` | tab | The tab's `aria-selected`, or the tab selected before is no longer selected |
+| `panel` | both | Whether the panel is rendered |
+| `focus` | both | The focused element |
+| `scroll` | both | The scroll position, by more than 1 pixel |
+| `url` | both | The URL |
+
+Mismatches are listed in this order. If the check throws, every check of the control's kind appears as a mismatch. The explorer then releases request blocking and removes the popup guard even if release fails.
+
+If exploration stops before the control is activated, the explorer skips restoration and returns `restoration.restored: true`.
 
 ## Result shape
 
 ```ts
 type ExplorationResult<T> = {
-  /** The matched trigger, its truncated opening tag, its accessible name and its group's signature, or null. */
-  trigger: { selector: string; html: string; name: string; groupSignature: string } | null;
+  /** The matched trigger, its truncated opening tag, its accessible name, its group's signature and its kind, or null. */
+  trigger: {
+    selector: string;
+    html: string;
+    name: string;
+    groupSignature: string;
+    kind: "disclosure" | "tab";
+  } | null;
   /** How a person reaches the open state, set once the trigger is found. See below. */
   step: ReproductionStep | null;
   /** The return value of a completed scan, even if it finished after the deadline. */
   scan: T | null;
   /** The first stop reason, or null. An escaped popup takes precedence. */
   stopped: ExplorationStop | null;
-  restoration: { restored: boolean; mismatches: ("expanded" | "panel" | "focus" | "scroll")[] };
+  restoration: {
+    restored: boolean;
+    mismatches: ("expanded" | "selected" | "panel" | "focus" | "scroll" | "url")[];
+  };
   /** Request reports and popup attempts recorded through restoration. */
   blocked: {
     /** `{ method, url, navigation, popup?, prevented? }`, in order, up to `MAX_BLOCKED_REQUESTS`. */
@@ -142,18 +181,23 @@ type ExplorationResult<T> = {
 
 ```ts
 type ReproductionStep = {
-  action: "open";
+  /** `select` for a tab, `open` for a disclosure. */
+  action: "open" | "select";
+  kind: "disclosure" | "tab";
   selector: string;
   name: string;
-  /** `Open <name>.`, or `Open <selector>.` when the trigger has no accessible name. */
+  /**
+   * `Open <name>.`, or `Open <selector>.` when the trigger has no accessible name. For a tab,
+   * `Select the <name> tab.`, or `Select <selector>.`.
+   */
   text: string;
   /** Joins a finding to its group's coverage record. */
   groupSignature: string;
   /** The trigger's role, such as `button` or `link`, or null. For finding it by role and name. */
   role: string | null;
-  /** The first id in `aria-controls` that was found when the control opened, or null. */
+  /** The id of the panel that was found when the control opened, or null. */
   panelId: string | null;
-  /** Requests blocked while this control was being explored, from its click through restoration. */
+  /** Requests blocked while this control was being explored, from its activation through restoration. */
   requestsBlocked: {
     count: number;
     first: { method: string; url: string; navigation: boolean } | null;
@@ -167,37 +211,37 @@ type ReproductionStep = {
 | --- | --- | --- |
 | `not-found` | | Nothing matches the selector |
 | `ambiguous` | `count` | More than one element matches |
-| `not-eligible` | `detail` | The trigger is `not-collapsed`, `hidden`, `disabled`, `submits-form` or a `navigating-link` |
+| `not-eligible` | `detail` | The trigger is `not-collapsed`, `hidden`, `disabled`, `submits-form` or a `navigating-link`. A tab can also be `already-selected`, or `no-selected-tab` when its tablist has no one other usable selected tab to put it back with |
 | `requests-unblockable` | | The adaptor has no `blockRequests`, or declined to block |
-| `did-not-open` | | The trigger and panel did not reach the open state within one second, or the panel closed by the next paint. Check `blocked` for a request the panel needs |
+| `did-not-open` | | The trigger and panel did not reach the open state within one second, or the panel closed by the next paint or while a tab's panel settled. Check `blocked` for a request the panel needs |
 | `popup-escaped` | | Puppeteer detected a popup whose first request may have reached the server. The explorer stops scanning and attempts restoration |
-| `time-limit` | | The limit was spent before the click or the scan, or the scan finished past it |
+| `time-limit` | | The limit was spent before the control was activated or before the scan, or the scan finished past it |
 | `scan-failed` | `message` | The scan threw |
-| `target-changed` | | The element at the selector has a different signature or name from the one selected. It was not clicked. See [Many controls](#many-controls) |
+| `target-changed` | | The element at the selector has a different signature or name from the one selected. It was not activated. See [Many controls](#many-controls) |
 | `page-left-changed` | `by` | The control named in `by` was not put back, so this one was not touched |
 | `after-popup-escaped` | `by` | The control named in `by` let a popup escape, so this one was not touched |
 
-The explorer returns the first four reasons, and `target-changed`, before clicking. If the selector is invalid CSS, the explorer releases both guards and throws.
+The explorer returns the first four reasons, and `target-changed`, before activating the control. If the selector is invalid CSS, the explorer releases both guards and throws.
 
 ## Exploring many controls
 
-`exploreDisclosure` opens one control you name. Three more functions find controls for you and explore them. Call them in order:
+`exploreControl` opens one control you name. Three more functions find controls for you and explore them. Call them in order:
 
-1. `discoverDisclosures` finds every collapsed disclosure that is safe to open. It puts controls that are built the same way into one group. It only reads the page.
-2. `selectDisclosures` picks up to `max` groups. For the same page and the same inputs, it picks the same groups every time.
-3. `exploreDisclosures` opens one control from each picked group, one after another. It runs your scan while each one is open, then closes it.
+1. `discoverControls` finds every collapsed disclosure and unselected tab that is safe to open. It puts controls that are built the same way into one group. It only reads the page.
+2. `selectControls` picks up to `max` groups. For the same page and the same inputs, it picks the same groups every time.
+3. `exploreControls` opens one control from each picked group, one after another. It runs your scan while each one is open, then puts it back.
 
 ```js
 import {
   controlFromCandidate,
-  discoverDisclosures,
-  exploreDisclosures,
-  selectDisclosures,
+  discoverControls,
+  exploreControls,
+  selectControls,
 } from "@a11y-pulse/state-explorer";
 
-const discovery = await discoverDisclosures(adaptor);
-const selected = selectDisclosures(discovery.candidates, { max: 5 });
-const { controls } = await exploreDisclosures(adaptor, {
+const discovery = await discoverControls(adaptor);
+const selected = selectControls(discovery.candidates, { max: 5 });
+const { controls } = await exploreControls(adaptor, {
   controls: selected.map(controlFromCandidate),
   scan: () => adaptor.evaluate(() => document.querySelectorAll("input:not([aria-label])").length),
 });
@@ -206,16 +250,19 @@ for (const { coverage } of controls) {
   console.log(coverage.name, coverage.outcome);
 }
 // Shipping explored
+// Specs explored
 // Question 3 explored
 ```
 
-`exploreDisclosure` is the one-control case of `exploreDisclosures`.
+`exploreControl` is the one-control case of `exploreControls`. Each function has a disclosure-only form from before tabs were added: `discoverDisclosures` finds disclosures only, `selectDisclosures` is `selectControls`, and `exploreDisclosures` explores a control that gives no `kind` as a disclosure.
 
 ### Discovering controls
 
-`discoverDisclosures` looks for controls that tell assistive technology they are collapsed. It clicks nothing, focuses nothing and changes nothing.
+`discoverControls` looks for controls that tell assistive technology they are collapsed, and tabs that are not selected. It clicks nothing, focuses nothing and changes nothing.
 
-A control is a candidate when it passes the checks in [Which controls it opens](#which-controls-it-opens) and also:
+Pass `kinds` to choose what it looks for. By default it looks for every kind in `CONTROL_KINDS`. `dialog` is accepted but finds nothing yet. An empty list or an unknown kind throws a `RangeError` before the page is read. An element whose `role` is `tab` goes to the tab checks when `tab` is in `kinds`, and to the disclosure checks otherwise. `discoverDisclosures` is `discoverControls` with `kinds: ["disclosure"]`.
+
+A disclosure is a candidate when it passes the checks in [Which controls it opens](#which-controls-it-opens) and also:
 
 - has `aria-expanded="false"`
 - is in the main document, not in a shadow root
@@ -223,26 +270,41 @@ A control is a candidate when it passes the checks in [Which controls it opens](
 - has a selector that matches only it
 - does not have a name that suggests an action, such as delete, send or pay
 
+A tab is a candidate when it passes the checks in [Which controls it opens](#which-controls-it-opens) and also:
+
+- is in the main document, not in a shadow root
+- is in a tablist
+- does not have `data-disabled`
+- has a selector that matches only it
+- does not have a name that suggests an action
+- is one of the first 8 candidates of its tablist, in page order (`maxTabsPerTablist`, `DEFAULT_MAX_TABS_PER_TABLIST`)
+
 The name check always applies here, because nobody chose these controls. Menu buttons, such as `aria-haspopup="menu"`, are candidates: assistive technology treats them as disclosures.
 
-Every control left alone is counted by reason in `skippedCounts`. The first 10 (`DISCOVERY_SKIP_LIMIT`) are listed in `skipped`.
+Every control left alone is counted by reason in `skippedCounts`. The first 10 (`DISCOVERY_SKIP_LIMIT`) are listed in `skipped`, each with its `kind`.
 
 | Reason | Meaning |
 | --- | --- |
 | `excluded` | It matches a selector in your `exclude` option |
 | `risky-name` | Its name matches the risky-name pattern |
-| `not-collapsed` | It does not have `aria-expanded="false"` |
-| `opens-dialog` | It has `aria-haspopup="dialog"` |
+| `not-collapsed` | A disclosure that does not have `aria-expanded="false"` |
+| `opens-dialog` | A disclosure that has `aria-haspopup="dialog"` |
+| `already-selected` | A tab that has `aria-selected="true"` |
+| `no-tablist` | A tab with no ancestor whose `role` is `tablist` |
+| `no-selected-tab` | A tab whose tablist has no one other usable selected tab, so it could not be put back |
+| `tablist-cap` | A tab past the first `maxTabsPerTablist` candidates of its tablist |
 | `in-shadow-root` | It is inside a shadow root |
 | `no-unique-selector` | No selector matches only this element |
 | `hidden`, `disabled`, `navigating-link`, `submits-form`, `checkable`, `text-entry`, `composite-item`, `state-on-container` | The same checks the disclosure audit uses |
+
+`maxTabsPerTablist` must be a whole number of 1 or more, or `discoverControls` throws a `RangeError` before the page is read.
 
 The default name pattern is English. To add a language, pass `riskyNamePattern`. It replaces the default, so include the default too:
 
 ```js
 import { DEFAULT_RISKY_NAME_PATTERN } from "@a11y-pulse/browser-adaptor/dom";
 
-await discoverDisclosures(adaptor, {
+await discoverControls(adaptor, {
   riskyNamePattern: `(?:${DEFAULT_RISKY_NAME_PATTERN})|\\b(radera|ta bort|logga ut)\\b`,
 });
 ```
@@ -253,23 +315,32 @@ An empty pattern, `null`, or a pattern that does not compile throws a `RangeErro
 
 Controls built the same way form one group. The rows of an FAQ are the usual example: twelve rows, one group. The explorer opens one member of each group, called its representative. This keeps the cost down, but a problem that is only in another member's panel is missed.
 
-Two controls are in the same group when these match:
+Two disclosures are in the same group when these match:
 
 - the tag, the `role` and the `aria-haspopup` value
 - the classes
 - the parent's tag and classes
 - the ids in `aria-controls`
 
-Digits are ignored, so `faq-panel-3` and `faq-panel-12` match. Classes that look like build hashes, such as `css-1q2w3e`, are dropped, so a redeploy does not move a control to a new group. The control's name and text are never used.
+Two tabs are in the same group when these match:
+
+- the tag and the classes
+- the parent's tag and classes
+- the tablist's tag and classes
+- the tab's position among its tablist's tabs
+
+So each tab of a tablist is its own group, and every hidden panel can be explored. The same tablist repeated on three cards gives groups of 3. A tab's `aria-controls` is not used, because some libraries put it on the selected tab alone.
+
+Digits are ignored, so `faq-panel-3` and `faq-panel-12` match. Classes that look like build hashes, such as `css-1q2w3e`, are dropped, so a redeploy does not move a control to a new group. The control's name and text are never used. A disclosure never shares a group with a tab.
 
 #### Representatives
 
 The representative is the same control as last time while it's still in the group, otherwise the one whose name has the lowest hash.
 
-To tell discovery which control that was, pass `previousRepresentatives`. It maps a group's signature to the name of the member that represented it last time. You get that name from the coverage record. Adding rows, reordering them or editing other rows then never changes the representative.
+To tell discovery which control that was, pass `previousRepresentatives`. It maps a group's signature, of any kind, to the name of the member that represented it last time. You get that name from the coverage record. Adding rows, reordering them or editing other rows then never changes the representative.
 
 ```js
-await discoverDisclosures(adaptor, {
+await discoverControls(adaptor, {
   previousRepresentatives: { "dg1-0a3d70b7cc9b52": "Question 3" },
 });
 ```
@@ -279,7 +350,8 @@ await discoverDisclosures(adaptor, {
 Each candidate has a `place`: the landmark it is in (such as `banner` or `main`) and the nearest heading before it. Use it with `name` and `groupSize` to label a group for people, as in "Menu (header)" or "FAQ (12 similar)". `place` is only a label. It never changes the group.
 
 ```ts
-type DisclosureCandidate = {
+type ControlCandidate = {
+  kind: "disclosure" | "tab";
   selector: string;
   /** The representative's opening tag, untruncated. */
   html: string;
@@ -294,22 +366,24 @@ type DisclosureCandidate = {
 
 type Discovery = {
   /** Every group, with no cut-off, in page order of the representatives. */
-  candidates: DisclosureCandidate[];
-  /** Controls with `aria-expanded` that were found, safe or not. */
+  candidates: ControlCandidate[];
+  /** Controls of the kinds asked for that were found, safe or not. */
   found: number;
   /** Safe controls, before grouping. */
   eligible: number;
   skippedCounts: Partial<Record<DiscoverySkipReason, number>>;
   /** The first `DISCOVERY_SKIP_LIMIT` controls left alone, with truncated html. */
-  skipped: { selector: string; html: string; reason: DiscoverySkipReason }[];
+  skipped: { kind: "disclosure" | "tab"; selector: string; html: string; reason: DiscoverySkipReason }[];
 };
 ```
+
+`DisclosureCandidate` is another name for `ControlCandidate`.
 
 ### Choosing controls
 
 Each group has a signature, such as `dg1-0a3d70b7cc9b52`. It is built from the group's structure only, never from where the group sits on the page. The same component gives the same signature on every page of a site and on every run.
 
-`selectDisclosures(candidates, { max, skip, keep })` picks up to `max` groups:
+`selectControls(candidates, { max, skip, keep })` picks up to `max` groups of any kind:
 
 1. It drops every group whose signature is in `skip`.
 2. It always picks the groups whose signatures are in `keep`.
@@ -323,9 +397,9 @@ Why not just take the first 5 on the page? Because adding content above them wou
 - removing a group that was not picked changes nothing
 - adding a group changes the choice only if its hash is lower than a picked one, and then it replaces exactly one
 
-You can also skip `selectDisclosures` and apply your own budget. `exploreDisclosures` takes any list.
+You can also skip `selectControls` and apply your own budget. `exploreControls` takes any list.
 
-The signature is `GROUP_SIGNATURE_PREFIX` (`"dg1-"`) followed by `stableHash(groupKey)` as 14 hex digits. `stableHash` is the 53-bit cyrb53 hash over UTF-16 code units, exported so other code can match it. Use these values to check a port:
+The signature is its kind's prefix followed by `stableHash(groupKey)` as 14 hex digits. `GROUP_SIGNATURE_PREFIXES` maps each kind to its prefix: `"dg1-"` for a disclosure (also `GROUP_SIGNATURE_PREFIX`), `"tg1-"` for a tab and `"dlg1-"` for a dialog. `groupSignature(groupKey, kind)` builds one. `stableHash` is the 53-bit cyrb53 hash over UTF-16 code units, exported so other code can match it. Use these values to check a port:
 
 | Input | `stableHash` |
 | --- | --- |
@@ -337,22 +411,22 @@ If the grouping rule or the hash ever changes, the prefix changes too. Every gro
 
 ### Many controls
 
-`exploreDisclosures(adaptor, { controls, scan, timeLimit })` explores a list of controls in the order given. Each control is a `selector` and, optionally, `expect`: the signature and name that selection saw. `controlFromCandidate` builds one from a candidate.
+`exploreControls(adaptor, { controls, scan, timeLimit })` explores a list of controls in the order given. Each control is a `selector` and, optionally, a `kind` and `expect`: the signature and name that selection saw. `controlFromCandidate` builds one from a candidate, kind included.
 
-Before clicking, the explorer checks that the element at the selector still has the expected signature and name. If not, it leaves it alone and stops that control with `target-changed`. This catches a selector that now finds another element, for example because an earlier panel added content. A control without `expect` is never `target-changed`.
+Before activating a control, the explorer checks that the element at the selector still has the expected signature and name. The signature is computed for the kind the control is explored as. If either differs, it leaves the element alone and stops that control with `target-changed`. This catches a selector that now finds another element, for example because an earlier panel added content. A control without `expect` is never `target-changed`.
 
 Request blocking and the popup guard are installed once, before the first control, and removed once, after the last. They are not lifted between controls, so delayed work from one control cannot get out while the next one starts.
 
-Each control has a window: from its click until its restoration finishes, 100ms after it is closed (`QUIET_AFTER_CLOSE_MS`). A request blocked in that window belongs to that control. A request blocked outside every window, for example between two controls, goes in the result's own `blocked` list and belongs to no control. A blocked request never stops a control. Only a popup that escaped does.
+Each control has a window: from its activation until its restoration finishes, 100ms after it is put back (`QUIET_AFTER_CLOSE_MS`). A request blocked in that window belongs to that control. A request blocked outside every window, for example between two controls, goes in the result's own `blocked` list and belongs to no control. A blocked request never stops a control. Only a popup that escaped does.
 
 Two things stop the loop:
 
-- **A control was not put back.** Later findings could come from the leftover state, so each later control is `not-reached`, with reason `page-left-changed`, and is never found or clicked.
+- **A control was not put back.** Later findings could come from the leftover state, so each later control is `not-reached`, with reason `page-left-changed`, and is never found or activated.
 - **A popup escaped.** A request may have been sent. The control is still closed again, and each later control is `not-reached`, with reason `after-popup-escaped`.
 
 The whole loop has one time limit. By default it is 10 seconds per control, and at most 30 seconds (`defaultTimeLimit(count)`, `MAX_DEFAULT_TIME_LIMIT_MS`). Pass `timeLimit` to change it. A control that is due after the limit is not touched. A scan that has started is always allowed to finish.
 
-The result is `{ controls, blocked }`. `controls` has one entry per control, in the order given: `{ control, result, coverage }`. `result` is the same `ExplorationResult` that `exploreDisclosure` returns, except that its `blocked` holds only the requests and popups from that control's window. The result's own `blocked` lists those outside every window, in the same shape.
+The result is `{ controls, blocked }`. `controls` has one entry per control, in the order given: `{ control, result, coverage }`. `result` is the same `ExplorationResult` that `exploreControl` returns, except that its `blocked` holds only the requests and popups from that control's window. The result's own `blocked` lists those outside every window, in the same shape.
 
 ### Coverage
 
@@ -365,7 +439,7 @@ Every control you pass gets a coverage record, whatever happens to it:
 | `not-restored` | It was opened and scanned, but the page did not go back exactly as it was. Its findings are kept, and later controls are `not-reached` |
 | `popup-escaped` | Opening it opened a window that could not be stopped in time, so a request may have reached the server. It was closed again, and later controls are `not-reached` |
 | `not-reached` | It was not touched, because the time limit ran out or an earlier control was `not-restored` or `popup-escaped`. `stopped.reason` says which |
-| `target-changed` | The element at the selector was not the one selected. It was not clicked |
+| `target-changed` | The element at the selector was not the one selected. It was not activated |
 
 ```ts
 type ControlCoverage = {
@@ -374,6 +448,11 @@ type ControlCoverage = {
   groupSignature: string | null;
   /** Pass this back as `previousRepresentatives` next time. */
   name: string | null;
+  /**
+   * The kind it was explored as, else the kind it was given, else null. From `exploreDisclosures`,
+   * a control that gives no kind is a disclosure.
+   */
+  kind: "disclosure" | "tab" | null;
   outcome: "explored" | "not-opened" | "not-restored" | "popup-escaped" | "not-reached" | "target-changed";
   stopped: ExplorationStop | null;
 };
@@ -388,8 +467,8 @@ Each finding from an open state carries a `step`. To see it yourself, or to let 
 1. Load the URL with the same viewport, browser profile (user agent, locale, colour scheme, reduced motion) and setup script the scan used. These are not in the step. They are in the run's own settings.
 2. Find the element at `step.selector`. If it matches nothing, more than one element, or an element whose accessible name is not `step.name`, find the element with that accessible name and `step.role` instead. If `role` is `null`, do not guess: the step cannot be replayed.
 3. If `step.requestsBlocked.count` is above 0, block requests other than `GET`, `HEAD` and `OPTIONS` while you replay, or do not replay on a live site. Without blocking, the page would send them for real.
-4. Click it.
-5. Wait until it has `aria-expanded="true"`. If `step.panelId` is set, also wait until the element with that id is shown. Then wait one paint.
+4. Click it. If `step.action` is `select`, press the left mouse button down on it and release it first.
+5. Wait until it has `aria-expanded="true"`, or `aria-selected="true"` if `step.action` is `select`. If `step.panelId` is set, also wait until the element with that id is shown. Then wait one paint.
 6. Look at the finding's target.
 
 A control the time limit reached before it was found gets `time-limit`, with coverage `not-reached`.
@@ -397,7 +476,9 @@ A control the time limit reached before it was found gets `time-limit`, with cov
 ## Limits
 
 - A service worker can send its own requests during exploration, including background sync requests.
-- The four restoration checks cannot verify the application's in-memory state.
+- The restoration checks cannot verify the application's in-memory state, or state the page stored, such as the selected tab saved in `localStorage`.
+- A tab that pushed a history entry leaves it behind. Only the URL is put back.
+- Tablists joined with `aria-owns` are not supported: a tab's tablist must be its ancestor.
 - The scan covers the whole page. A carousel or late-loading widget can produce findings while the panel is open.
 - The explorer leaves nested disclosures alone.
 - A second exploration on the same adaptor or page throws before clicking.

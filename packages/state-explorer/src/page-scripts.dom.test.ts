@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as signature from "./page-scripts.js";
 import {
 	activateScript,
+	controlKind,
 	discoverScript,
 	groupKey,
 	guardPopupsScript,
@@ -11,11 +12,19 @@ import {
 	placeOf,
 	releaseScript,
 	restoreFocusAndScrollScript,
+	restoreUrlScript,
+	settleSurfaceScript,
 	snapshotScript,
 	stateScript,
+	tabGroupKey,
 	verifyScript,
 } from "./page-scripts.js";
-import type { DiscoveredPage, IneligibleReason } from "./types.js";
+import type {
+	ControlKind,
+	DiscoveredPage,
+	DiscoverySkipReason,
+	IneligibleReason,
+} from "./types.js";
 
 vi.mock("@a11y-pulse/browser-adaptor/dom", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@a11y-pulse/browser-adaptor/dom")>();
@@ -84,6 +93,7 @@ describe("locateScript", () => {
 				name: "Shipping",
 				groupKey: "button||||body||ship",
 				role: "button",
+				kind: "disclosure",
 			},
 			ineligible: null,
 		});
@@ -160,6 +170,7 @@ describe("snapshotScript", () => {
 			surfaceRendered: false,
 			scrollX: 0,
 			scrollY: 0,
+			url: location.href,
 			popups: 0,
 		});
 	});
@@ -509,7 +520,7 @@ describe("restoreFocusAndScrollScript", () => {
 		byId("t").focus();
 		window.scrollTo(0, SCROLLED_PX);
 
-		await restoreFocusAndScrollScript(STASH_KEY, before.scrollX, before.scrollY);
+		await restoreFocusAndScrollScript(STASH_KEY, before.scrollX, before.scrollY, before.url);
 
 		expect(document.activeElement?.id).toBe("search");
 		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
@@ -520,7 +531,7 @@ describe("restoreFocusAndScrollScript", () => {
 		locateScript("#t", STASH_KEY);
 		byId("t").focus();
 
-		await restoreFocusAndScrollScript(STASH_KEY, 0, 0);
+		await restoreFocusAndScrollScript(STASH_KEY, 0, 0, location.href);
 
 		expect(document.activeElement).toBe(document.body);
 	});
@@ -549,7 +560,7 @@ describe("serialised", () => {
 		const before = snapshot(STASH_KEY);
 		activate(STASH_KEY, "trigger");
 		expect(state(STASH_KEY).popups).toBe(0);
-		await restore(STASH_KEY, 0, 0);
+		await restore(STASH_KEY, 0, 0, location.href);
 		expect(verify(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
 		release(STASH_KEY);
 	});
@@ -944,5 +955,664 @@ describe("stableHash in the page", () => {
 		for (const text of ["", "a", "Fråga", FAQ_KEY]) {
 			expect(page(text)).toEqual([stableHash(text), signatureHash(text)]);
 		}
+	});
+});
+
+const TABLIST = `
+	<div role="tablist" class="tab-list">
+		<button id="one" type="button" role="tab" class="tab" aria-selected="true" aria-controls="panel-1">One</button>
+		<button id="two" type="button" role="tab" class="tab" aria-selected="false" aria-controls="panel-2">Two</button>
+		<button id="three" type="button" role="tab" class="tab" aria-selected="false">Three</button>
+	</div>
+	<div id="panel-1" role="tabpanel">One</div>
+	<div id="panel-2" role="tabpanel" hidden>Two</div>
+	<div id="panel-3" role="tabpanel" aria-labelledby="label three" hidden>Three</div>`;
+
+/** Select `id` among its tablist's tabs, showing only its panel, as a page's tabs would. */
+function selectTab(id: string): void {
+	for (const tab of document.querySelectorAll("[role=tab]")) {
+		tab.setAttribute("aria-selected", String(tab.id === id));
+	}
+
+	for (const panel of document.querySelectorAll<HTMLElement>("[role=tabpanel]")) {
+		panel.hidden = panel.id !== `panel-${{ one: 1, two: 2, three: 3 }[id]}`;
+	}
+}
+
+describe("controlKind", () => {
+	it.each<[string, ControlKind | null, readonly ControlKind[] | undefined]>([
+		['<button role="tab">x</button>', "tab", undefined],
+		['<button role=" Tab ">x</button>', "tab", undefined],
+		['<button aria-expanded="false">x</button>', "disclosure", undefined],
+		['<button aria-haspopup="dialog" aria-expanded="false">x</button>', "disclosure", undefined],
+		['<button role="tab" aria-expanded="false">x</button>', "tab", undefined],
+		['<button role="tab" aria-expanded="false">x</button>', "disclosure", ["disclosure"]],
+		['<button role="tab">x</button>', "tab", ["tab"]],
+		['<button aria-expanded="false">x</button>', null, ["tab", "dialog"]],
+	])("takes %s for a %s with kinds %j", (html, kind, kinds) => {
+		document.body.innerHTML = html;
+
+		expect(controlKind(document.querySelector("button")!, kinds)).toBe(kind);
+	});
+});
+
+describe("tabGroupKey", () => {
+	function keyOf(html: string, selector: string): string {
+		document.body.innerHTML = html;
+
+		return tabGroupKey(document.querySelector(selector)!);
+	}
+
+	it("joins the tab's, its parent's and its tablist's tags and classes, and its position", () => {
+		expect(
+			keyOf(
+				'<nav role="tablist" class="tabs-3 css-1q2w3e"><span class="wrap"><button role="tab" class="tab tab b x1n2onr6">x</button></span></nav>',
+				"button",
+			),
+		).toBe("@tab|button|b tab|span|wrap|nav|tabs-#|0");
+	});
+
+	it("gives each tab of a tablist its own key", () => {
+		document.body.innerHTML = TABLIST;
+		const keys = Array.from(document.querySelectorAll("[role=tab]"), tabGroupKey);
+
+		expect(new Set(keys).size).toBe(3);
+		expect(keys[1]).toBe("@tab|button|tab|div|tab-list|div|tab-list|1");
+	});
+
+	it("is the same for the same tab of a repeated tablist, whatever its id, text or aria-controls", () => {
+		const card = (id: string, controls: string) =>
+			`<div role="tablist"><button role="tab">A</button><button id="${id}" role="tab" aria-controls="${controls}">${id}</button></div>`;
+
+		expect(keyOf(card("first", "panel-1"), "#first")).toBe(
+			keyOf(card("second", "other-22"), "#second"),
+		);
+	});
+
+	it("counts only the tabs whose own tablist it is", () => {
+		const html = `<div role="tablist" id="outer"><button role="tab">A</button><div role="tablist"><button role="tab">Inner</button></div><button id="last" role="tab">B</button></div>`;
+
+		expect(keyOf(html, "#last")).toMatch(/\|1$/);
+	});
+
+	it("gives position -1 and no tablist for a tab outside one", () => {
+		expect(keyOf('<div><button role="tab">x</button></div>', "button")).toBe(
+			"@tab|button||div||||-1",
+		);
+	});
+
+	it("never collides with a disclosure's group key", () => {
+		document.body.innerHTML = TABLIST;
+		const tab = document.getElementById("two")!;
+
+		expect(tabGroupKey(tab)).not.toBe(groupKey(tab));
+		expect(tabGroupKey(tab).startsWith("@")).toBe(true);
+	});
+});
+
+describe("locateScript with tabs", () => {
+	function locateTab(html: string, selector: string, kind: ControlKind | null = null) {
+		document.body.innerHTML = html;
+
+		return locateScript(selector, STASH_KEY, kind);
+	}
+
+	it("detects a tab when no kind is asked for, with the tab's group key", () => {
+		const located = locateTab(TABLIST, "#two");
+
+		expect(located).toEqual({
+			found: "one",
+			trigger: {
+				selector: "#two",
+				html: expect.stringContaining('id="two"'),
+				name: "Two",
+				groupKey: tabGroupKey(byId("two")),
+				role: "tab",
+				kind: "tab",
+			},
+			ineligible: null,
+		});
+	});
+
+	it("takes the kind it is asked for over the markup", () => {
+		expect(locateTab(TABLIST, "#two", "disclosure")).toMatchObject({
+			trigger: { kind: "disclosure", groupKey: groupKey(byId("two")) },
+			ineligible: "not-collapsed",
+		});
+		expect(locateTab(TABLIST, "#two", "tab")).toMatchObject({
+			trigger: { kind: "tab" },
+			ineligible: null,
+		});
+		expect(locate(TABLIST, "#two")).toMatchObject({
+			trigger: { kind: "disclosure" },
+			ineligible: "not-collapsed",
+		});
+	});
+
+	const tablist = (tabs: string) => `<div role="tablist">${tabs}</div>`;
+	const tab = (id: string, selected: boolean, extra = "") =>
+		`<button id="${id}" type="button" role="tab" aria-selected="${selected}" ${extra}>${id}</button>`;
+
+	it.each<[string, string, IneligibleReason | null]>([
+		["the trigger is selected", tablist(tab("t", true) + tab("r", false)), "already-selected"],
+		["no tab is selected", tablist(tab("t", false) + tab("r", false)), "no-selected-tab"],
+		["it has no tablist", tab("t", false) + tab("r", true), "no-selected-tab"],
+		[
+			"two other tabs are selected",
+			tablist(tab("t", false) + tab("r", true) + tab("s", true)),
+			"no-selected-tab",
+		],
+		[
+			"the selected tab is disabled",
+			tablist(tab("t", false) + tab("r", true, "disabled")),
+			"no-selected-tab",
+		],
+		[
+			"the selected tab is hidden",
+			tablist(tab("t", false) + tab("r", true, "hidden")),
+			"no-selected-tab",
+		],
+		[
+			"the selected tab is a link away",
+			tablist(`${tab("t", false)}<a id="r" role="tab" aria-selected="true" href="/x">r</a>`),
+			"no-selected-tab",
+		],
+		[
+			"the selected tab is in a nested tablist",
+			tablist(`${tab("t", false)}<div role="tablist">${tab("r", true)}</div>`),
+			"no-selected-tab",
+		],
+		["the trigger is hidden", tablist(tab("t", false, "hidden") + tab("r", true)), "hidden"],
+		["the trigger is disabled", tablist(tab("t", false, "disabled") + tab("r", true)), "disabled"],
+		["it can be put back", tablist(tab("t", false) + tab("r", true)), null],
+		[
+			"it has no aria-selected",
+			tablist(`<button id="t" role="tab">t</button>${tab("r", true)}`),
+			null,
+		],
+	])("gives a tab %s %s", (_name, html, reason) => {
+		expect(locateTab(html, "#t")).toMatchObject({ ineligible: reason });
+	});
+});
+
+describe("tab state and activation", () => {
+	it("reads aria-selected and finds the panel by aria-controls, else by aria-labelledby", () => {
+		document.body.innerHTML = TABLIST;
+		locateScript("#two", STASH_KEY, null);
+
+		expect(stateScript(STASH_KEY)).toEqual({
+			active: "false",
+			surfaceRendered: false,
+			surfaceId: "panel-2",
+			popups: 0,
+		});
+
+		locateScript("#three", STASH_KEY, null);
+
+		expect(stateScript(STASH_KEY)).toEqual({
+			active: "false",
+			surfaceRendered: false,
+			surfaceId: "panel-3",
+			popups: 0,
+		});
+
+		selectTab("three");
+
+		expect(stateScript(STASH_KEY)).toMatchObject({ active: "true", surfaceRendered: true });
+	});
+
+	it("presses and releases the left button at the tab's centre, then clicks, without focusing it", () => {
+		document.body.innerHTML = TABLIST;
+		locateScript("#two", STASH_KEY, null);
+		const seen: Record<string, unknown>[] = [];
+
+		for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+			byId("two").addEventListener(type, (event) => {
+				const mouse = event as MouseEvent;
+				seen.push({
+					type,
+					button: mouse.button,
+					buttons: mouse.buttons,
+					clientX: mouse.clientX,
+					clientY: mouse.clientY,
+					bubbles: event.bubbles,
+					cancelable: event.cancelable,
+					composed: event.composed,
+					pointerType: (event as PointerEvent).pointerType,
+				});
+			});
+		}
+
+		activateScript(STASH_KEY, "trigger");
+		const centre = RENDERED_SIZE_PX / 2;
+		const pressed = { button: 0, clientX: centre, clientY: centre, bubbles: true };
+
+		expect(seen).toEqual([
+			{
+				type: "pointerdown",
+				...pressed,
+				buttons: 1,
+				cancelable: true,
+				composed: true,
+				pointerType: "mouse",
+			},
+			{
+				type: "mousedown",
+				...pressed,
+				buttons: 1,
+				cancelable: true,
+				composed: true,
+				pointerType: undefined,
+			},
+			{
+				type: "pointerup",
+				...pressed,
+				buttons: 0,
+				cancelable: true,
+				composed: true,
+				pointerType: "mouse",
+			},
+			{
+				type: "mouseup",
+				...pressed,
+				buttons: 0,
+				cancelable: true,
+				composed: true,
+				pointerType: undefined,
+			},
+			expect.objectContaining({ type: "click", button: 0 }),
+		]);
+		expect(document.activeElement).toBe(document.body);
+	});
+
+	it("activates the tab that was selected as the restorer, and nothing for a disclosure", () => {
+		document.body.innerHTML = TABLIST;
+		const clicked: string[] = [];
+		document.addEventListener("click", (event) => clicked.push((event.target as Element).id));
+
+		locateScript("#two", STASH_KEY, null);
+		activateScript(STASH_KEY, "restorer");
+		locateScript("#two", STASH_KEY, "disclosure");
+		activateScript(STASH_KEY, "restorer");
+
+		expect(clicked).toEqual(["one"]);
+	});
+
+	it("clicks a disclosure without pressing a button", () => {
+		locate(TOGGLE_PAGE);
+		const pressed = vi.fn();
+		document.querySelector("button")!.addEventListener("mousedown", pressed);
+
+		activateScript(STASH_KEY, "trigger");
+
+		expect(pressed).not.toHaveBeenCalled();
+	});
+});
+
+describe("settleSurfaceScript", () => {
+	const LIMIT_MS = 300;
+	const LATE_MS = 50;
+
+	beforeEach(() => {
+		document.body.innerHTML = `
+			<div role="tablist">
+				<button id="one" role="tab" aria-selected="true">One</button>
+				<button id="two" role="tab" aria-selected="false" aria-controls="panel">Two</button>
+			</div>
+			<div id="panel" role="tabpanel"></div>`;
+		locateScript("#two", STASH_KEY, null);
+	});
+
+	it("waits for content to mount", async () => {
+		setTimeout(() => {
+			byId("panel").innerHTML = "<input>";
+		}, LATE_MS);
+		const startedAt = performance.now();
+		await settleSurfaceScript(STASH_KEY, LIMIT_MS);
+
+		expect(byId("panel").innerHTML).toBe("<input>");
+		expect(performance.now() - startedAt).toBeLessThan(LIMIT_MS);
+	});
+
+	it("waits until the panel is no longer busy", async () => {
+		byId("panel").textContent = "Loading";
+		byId("panel").setAttribute("aria-busy", "true");
+		setTimeout(() => byId("panel").removeAttribute("aria-busy"), LATE_MS);
+		await settleSurfaceScript(STASH_KEY, LIMIT_MS);
+
+		expect(byId("panel").hasAttribute("aria-busy")).toBe(false);
+	});
+
+	it("gives up at the limit", async () => {
+		const startedAt = performance.now();
+		await settleSurfaceScript(STASH_KEY, LATE_MS);
+
+		expect(performance.now() - startedAt).toBeGreaterThanOrEqual(LATE_MS - 1);
+		expect(byId("panel").innerHTML).toBe("");
+	});
+
+	it.each<[string, number, boolean]>([
+		["a finite animation", 1, false],
+		["an infinite animation", Number.POSITIVE_INFINITY, true],
+	])("waits for %s on the panel or in it", async (_name, iterations, atOnce) => {
+		byId("panel").innerHTML = "<p>Text</p>";
+		const running = {
+			playState: "running",
+			effect: { getComputedTiming: () => ({ endTime: 100 * iterations }) },
+		};
+		const getAnimations = vi
+			.spyOn(byId("panel"), "getAnimations")
+			.mockReturnValue([running as unknown as Animation]);
+		setTimeout(() => getAnimations.mockReturnValue([]), LATE_MS);
+		const startedAt = performance.now();
+		await settleSurfaceScript(STASH_KEY, LIMIT_MS);
+		const waited = performance.now() - startedAt;
+
+		expect(getAnimations).toHaveBeenCalledWith({ subtree: true });
+		expect(waited < LATE_MS / 2).toBe(atOnce);
+	});
+});
+
+describe("verifyScript for a tab", () => {
+	function prepare() {
+		document.body.innerHTML = `<input id="search">${TABLIST}`;
+		byId("search").focus();
+		locateScript("#two", STASH_KEY, null);
+
+		return snapshotScript(STASH_KEY);
+	}
+
+	it("finds nothing changed once the first tab is selected again", () => {
+		const before = prepare();
+		selectTab("two");
+		selectTab("one");
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+	});
+
+	it("notices the tab still selected", () => {
+		const before = prepare();
+		selectTab("two");
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["selected", "panel"]);
+	});
+
+	it("notices another tab selected in place of the restorer", () => {
+		const before = prepare();
+		selectTab("three");
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["selected"]);
+	});
+
+	it("notices a restorer no longer in the document", () => {
+		const before = prepare();
+		byId("one").remove();
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["selected"]);
+	});
+
+	it("reports in order, the URL last", () => {
+		const before = prepare();
+		selectTab("two");
+		byId("two").focus();
+		window.scrollTo(0, SCROLLED_PX);
+		history.pushState(null, "", "#two");
+
+		try {
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([
+				"selected",
+				"panel",
+				"focus",
+				"scroll",
+				"url",
+			]);
+		} finally {
+			history.replaceState(null, "", before.url);
+		}
+	});
+});
+
+describe("the URL", () => {
+	it("is put back when the page changed it in the same document", async () => {
+		document.body.innerHTML = '<button id="t" aria-expanded="false">x</button>';
+		locateScript("#t", STASH_KEY);
+		const before = snapshotScript(STASH_KEY);
+		history.pushState({ page: 2 }, "", "?tab=specs#specs");
+
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["url"]);
+
+		await restoreFocusAndScrollScript(STASH_KEY, 0, 0, before.url);
+
+		expect(location.href).toBe(before.url);
+		expect(history.state).toEqual({ page: 2 });
+		expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+	});
+
+	it("is put back on its own, keeping the history state, and left alone when it has not changed", () => {
+		const url = location.href;
+		const replace = vi.spyOn(history, "replaceState");
+
+		restoreUrlScript(url);
+
+		expect(replace).not.toHaveBeenCalled();
+
+		history.pushState({ page: 2 }, "", "#late");
+		restoreUrlScript(url);
+
+		expect(location.href).toBe(url);
+		expect(history.state).toEqual({ page: 2 });
+	});
+
+	it("is left alone, focus and scroll still put back, when putting it back throws", async () => {
+		document.body.innerHTML = '<input id="search"><button id="t" aria-expanded="false">x</button>';
+		byId("search").focus();
+		locateScript("#t", STASH_KEY);
+		const replace = vi.spyOn(history, "replaceState").mockImplementation(() => {
+			throw new DOMException("refused", "SecurityError");
+		});
+		byId("t").focus();
+
+		await restoreFocusAndScrollScript(STASH_KEY, 0, 0, "http://elsewhere.test/");
+
+		expect(replace).toHaveBeenCalledTimes(1);
+		expect(document.activeElement?.id).toBe("search");
+	});
+});
+
+describe("discoverScript with tabs", () => {
+	const ALL: readonly ControlKind[] = ["disclosure", "tab", "dialog"];
+
+	function discoverKinds(
+		html: string,
+		kinds: readonly ControlKind[] = ALL,
+		options: { previous?: Record<string, string>; exclude?: string; max?: number } = {},
+	): DiscoveredPage {
+		document.body.innerHTML = html;
+
+		return discoverScript(
+			SKIP_LIMIT,
+			DEFAULT_RISKY_NAME_PATTERN,
+			options.exclude ?? [],
+			options.previous ?? {},
+			HEADING_MAX,
+			kinds,
+			options.max ?? 8,
+		);
+	}
+
+	const strip = (tabs: string) => `<div role="tablist" class="strip">${tabs}</div>`;
+	const tab = (id: string, selected: boolean, extra = "", name = id) =>
+		`<button id="${id}" type="button" role="tab" aria-selected="${selected}" ${extra}>${name}</button>`;
+
+	it("leaves tabs out for each reason, in order of the checks", () => {
+		const page = discoverKinds(
+			`${strip(tab("excluded", false) + tab("base", true))}
+			<div id="host"></div>
+			${tab("loose", false)}
+			${strip(tab("selected", true) + tab("hidden", false, "hidden"))}
+			${strip(`${tab("disabled", false, "data-disabled")}<a id="link" role="tab" aria-selected="false" href="/x">Link</a>${tab("base-2", true)}`)}
+			<form>${strip(`<button id="submit" role="tab" aria-selected="false">Submit</button>${tab("base-3", true)}`)}</form>
+			${strip(tab("risky", false, "", "Delete account") + tab("base-4", true))}
+			${strip(tab("unselected", false) + tab("also-unselected", false))}`,
+			ALL,
+			{ exclude: "#excluded" },
+		);
+
+		expect(page.skipped.map(({ reason }) => reason)).toEqual<DiscoverySkipReason[]>([
+			"excluded",
+			"already-selected",
+			"no-tablist",
+			"already-selected",
+			"hidden",
+			"disabled",
+			"navigating-link",
+			"already-selected",
+			"submits-form",
+			"already-selected",
+		]);
+		expect(page.skippedCounts).toEqual({
+			excluded: 1,
+			"already-selected": 5,
+			"no-tablist": 1,
+			hidden: 1,
+			disabled: 1,
+			"navigating-link": 1,
+			"submits-form": 1,
+			"risky-name": 1,
+			"no-selected-tab": 2,
+		});
+		expect(page.skipped.every(({ kind }) => kind === "tab")).toBe(true);
+		expect(page.groups).toEqual([]);
+	});
+
+	it("leaves out a tab in a shadow root and one with no unique selector", () => {
+		vi.mocked(getSelector).mockImplementation((element) =>
+			element instanceof Element && element.id === "shared" ? "button" : realGetSelector(element),
+		);
+		document.body.innerHTML = `${strip(tab("shared", false) + tab("base", true))}<div id="host"></div>`;
+		byId("host").attachShadow({ mode: "open" }).innerHTML = strip(
+			tab("shadow", false) + tab("shadow-base", true),
+		);
+		const page = discoverScript(
+			SKIP_LIMIT,
+			DEFAULT_RISKY_NAME_PATTERN,
+			[],
+			{},
+			HEADING_MAX,
+			ALL,
+			8,
+		);
+
+		expect(page.skippedCounts).toEqual({
+			"no-unique-selector": 1,
+			"already-selected": 1,
+			"in-shadow-root": 2,
+		});
+	});
+
+	it("caps each tablist, counting only the tabs that pass every other check", () => {
+		const tabs = Array.from({ length: 5 }, (_, i) => tab(`t${i}`, false)).join("");
+		const page = discoverKinds(
+			strip(tab("first", true) + tab("hidden", false, "hidden") + tabs) +
+				strip(tab("other", true) + tab("other-1", false)),
+			ALL,
+			{ max: 3 },
+		);
+
+		expect(page.groups.map(({ name, kind }) => [name, kind])).toEqual([
+			["t0", "tab"],
+			["t1", "tab"],
+			["t2", "tab"],
+			["other-1", "tab"],
+		]);
+		expect(page.skippedCounts).toEqual({ "already-selected": 2, hidden: 1, "tablist-cap": 2 });
+		expect(page.found).toBe(9);
+		expect(page.eligible).toBe(4);
+	});
+
+	it("groups a tab by its tab key, the same tab of repeated strips together", () => {
+		const card = (n: number) =>
+			`<article>${strip(tab(`d${n}`, true, "", "Details") + tab(`p${n}`, false, "", "Price"))}</article>`;
+		const page = discoverKinds(card(1) + card(2) + card(3));
+
+		expect(page.groups).toEqual([
+			expect.objectContaining({
+				kind: "tab",
+				key: tabGroupKey(byId("p1")),
+				size: 3,
+				name: "Price",
+				selector: realGetSelector(byId("p1")),
+			}),
+		]);
+	});
+
+	it("keeps a tab group's previous representative", () => {
+		const card = (n: number) =>
+			`<article>${strip(tab(`d${n}`, true) + tab(`p${n}`, false, "", `Price ${n}`))}</article>`;
+		const html = card(1) + card(2) + card(3);
+		const names = ["Price 1", "Price 2", "Price 3"];
+		const kept = names.find((name) => name !== lowestHash(names))!;
+		const fresh = discoverKinds(html);
+		const key = tabGroupKey(byId("p1"));
+
+		expect(fresh.groups[0]?.name).toBe(lowestHash(names));
+		expect(
+			discoverKinds(html, ALL, { previous: { [signatureHash(key)]: kept } }).groups[0]?.name,
+		).toBe(kept);
+	});
+
+	it("gives a tab with aria-expanded to the tab pass only, and to the disclosure pass without tabs", () => {
+		const html = strip(tab("base", true) + tab("expands", false, 'aria-expanded="false"'));
+		const withTabs = discoverKinds(html);
+
+		expect(withTabs.groups.map(({ kind, name }) => [kind, name])).toEqual([["tab", "expands"]]);
+		expect(withTabs.found).toBe(2);
+		expect(withTabs.skippedCounts).toEqual({ "already-selected": 1 });
+
+		const disclosuresOnly = discoverKinds(html, ["disclosure"]);
+
+		expect(disclosuresOnly.groups).toEqual([]);
+		expect(disclosuresOnly.found).toBe(1);
+		expect(disclosuresOnly.skipped).toEqual([
+			expect.objectContaining({ kind: "disclosure", reason: "composite-item" }),
+		]);
+	});
+
+	it("finds no disclosure without disclosure, and the same as before with only disclosure", () => {
+		document.body.innerHTML = DISCOVERY_PAGE;
+		withShadowTrigger();
+		const before = discoverScript(SKIP_LIMIT, DEFAULT_RISKY_NAME_PATTERN, [], {}, HEADING_MAX);
+
+		expect(
+			discoverScript(SKIP_LIMIT, DEFAULT_RISKY_NAME_PATTERN, [], {}, HEADING_MAX, ALL, 8),
+		).toEqual(before);
+		expect(
+			discoverScript(SKIP_LIMIT, DEFAULT_RISKY_NAME_PATTERN, [], {}, HEADING_MAX, ["tab"], 8),
+		).toEqual({ groups: [], found: 0, eligible: 0, skippedCounts: {}, skipped: [] });
+		expect(before.groups.every(({ kind }) => kind === "disclosure")).toBe(true);
+		expect(before.skipped.every(({ kind }) => kind === "disclosure")).toBe(true);
+	});
+});
+
+describe("serialised tab scripts", () => {
+	it("run from their own source, as the page receives them", async () => {
+		const [locate, activate, settle, state, verify] = [
+			locateScript,
+			activateScript,
+			settleSurfaceScript,
+			stateScript,
+			verifyScript,
+		].map((script) => new Function(`return (${script.toString()});`)());
+		document.body.innerHTML = TABLIST;
+		byId("two").addEventListener("mousedown", () => selectTab("two"));
+		byId("one").addEventListener("mousedown", () => selectTab("one"));
+
+		expect(locate("#two", STASH_KEY, null).trigger.kind).toBe("tab");
+		const before = snapshotScript(STASH_KEY);
+		activate(STASH_KEY, "trigger");
+		await settle(STASH_KEY, 0);
+		expect(state(STASH_KEY)).toMatchObject({ active: "true", surfaceRendered: true });
+		activate(STASH_KEY, "restorer");
+		expect(verify(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
 	});
 });

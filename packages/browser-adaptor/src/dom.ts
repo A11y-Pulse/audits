@@ -9,6 +9,7 @@ export {
 	type DisclosureSkipReason,
 	type DisclosureTriggerOptions,
 	everyElement,
+	excludedElements,
 	type FoundDisclosureTriggers,
 	findDisclosureTriggers,
 	isCheckableControl,

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tabs that cannot be explored</title><script src="tabs.js"></script></head><body>
+<div role="tablist" aria-label="Linked">
+	<button id="selected" type="button" role="tab" aria-selected="true" aria-controls="selected-panel">Selected</button>
+	<a id="away" role="tab" href="/other" aria-selected="false" aria-controls="away-panel">Elsewhere</a>
+</div>
+<div id="selected-panel" role="tabpanel" aria-labelledby="selected"></div>
+<div id="away-panel" role="tabpanel" aria-labelledby="away" hidden></div>
+<div role="tablist" aria-label="Unselected">
+	<button id="unselected" type="button" role="tab" aria-selected="false" aria-controls="unselected-panel">Unselected</button>
+	<button id="also-unselected" type="button" role="tab" aria-selected="false">Also unselected</button>
+</div>
+<div id="unselected-panel" role="tabpanel" aria-labelledby="unselected" hidden></div>
+<button id="loose" type="button" role="tab" aria-selected="false" aria-controls="loose-panel">Loose</button>
+<div id="loose-panel" role="tabpanel" aria-labelledby="loose" hidden></div>
+</body></html>

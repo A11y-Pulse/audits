@@ -244,6 +244,32 @@ export function isTextEntryControl(element: Element): boolean {
 }
 
 /**
+ * The elements `exclude` names. Each selector is resolved on its own and only counts when it matches
+ * exactly one element in the main document; one the page cannot parse names nothing.
+ */
+export function excludedElements(exclude: string | readonly string[] | undefined): Set<Element> {
+	const selectors: readonly (string | undefined)[] =
+		typeof exclude === "string" ? [exclude] : (exclude ?? []);
+	const excluded = new Set<Element>();
+
+	for (const selector of selectors) {
+		if (selector === undefined) {
+			continue;
+		}
+
+		try {
+			const matches = document.querySelectorAll(selector);
+
+			if (matches.length === 1) {
+				excluded.add(matches[0]!);
+			}
+		} catch {}
+	}
+
+	return excluded;
+}
+
+/**
  * Find the page's disclosure triggers, in document order, and sort them into those that are safe
  * to operate and those to leave alone, with the reason.
  *
@@ -331,31 +357,7 @@ export function findDisclosureTriggers(
 		return targets.length > 0 && targets.every((target) => !isShown(target));
 	}
 
-	function uniqueMatch(selector: string | undefined): Element | null {
-		if (selector === undefined) {
-			return null;
-		}
-
-		try {
-			const matches = document.querySelectorAll(selector);
-
-			return matches.length === 1 ? matches[0]! : null;
-		} catch {
-			return null;
-		}
-	}
-
-	const excludeSelectors =
-		typeof options.exclude === "string" ? [options.exclude] : options.exclude;
-	const excluded = new Set<Element>();
-
-	for (const selector of excludeSelectors ?? []) {
-		const match = uniqueMatch(selector);
-
-		if (match) {
-			excluded.add(match);
-		}
-	}
+	const excluded = excludedElements(options.exclude);
 
 	function skipReason(element: Element): DisclosureSkipReason | null {
 		if (excluded.has(element)) {
@@ -437,5 +439,6 @@ export const DISCLOSURE_TRIGGER_HELPERS: PageFunction[] = [
 	isDisabledControl,
 	isCheckableControl,
 	isTextEntryControl,
+	excludedElements,
 	findDisclosureTriggers,
 ];

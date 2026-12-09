@@ -10,6 +10,8 @@ import {
 	controlFromCandidate,
 	DEFAULT_TIME_LIMIT_MS,
 	defaultTimeLimit,
+	exploreControl,
+	exploreControls,
 	exploreDisclosure,
 	exploreDisclosures,
 	MAX_BLOCKED_REQUESTS,
@@ -19,6 +21,8 @@ import {
 } from "./explore.js";
 import { groupSignature } from "./signature.js";
 import type {
+	ActivationTarget,
+	ControlKind,
 	ExplorationResult,
 	ExploreControl,
 	ExploreDisclosureOptions,
@@ -35,15 +39,18 @@ const LOCATED = {
 	name: "Shipping",
 	groupKey: GROUP_KEY,
 	role: "button",
+	kind: "disclosure" as const,
 };
 const TRIGGER = {
 	selector: SELECTOR,
 	html: LOCATED.html,
 	name: "Shipping",
 	groupSignature: groupSignature(GROUP_KEY),
+	kind: "disclosure" as const,
 };
 const STEP = {
 	action: "open",
+	kind: "disclosure",
 	selector: SELECTOR,
 	name: "Shipping",
 	text: "Open Shipping.",
@@ -79,8 +86,11 @@ type FakePage = PageState & {
 };
 
 type FakeOptions = {
-	/** What locating a selector finds. Defaults to the Shipping trigger at that selector. */
-	located?: Located | ((selector: string) => Located);
+	/**
+	 * What locating a selector finds, given the kind asked for or null to detect one. Defaults to
+	 * the Shipping trigger at that selector.
+	 */
+	located?: Located | ((selector: string, kind: ControlKind | null) => Located);
 	/** Runs when a selector is located. */
 	onLocate?: (page: FakePage, selector: string) => void;
 	/** Runs when the request block is released, before it resolves. */
@@ -95,6 +105,8 @@ type FakeOptions = {
 	onSnapshot?: (page: FakePage) => void;
 	/** Runs on each wait for a paint, with how many there have been. */
 	onPaint?: (page: FakePage, paints: number) => void;
+	/** Runs on each wait for the surface to settle. */
+	onSettle?: (page: FakePage) => void;
 	verify?: RestoreMismatch[] | ((page: FakePage) => RestoreMismatch[]);
 	unblockable?: boolean;
 	releaseThrows?: boolean;
@@ -114,6 +126,10 @@ function toggle(page: FakePage): void {
 /** Simulate page scripts by name and record the call order. */
 function fakeAdaptor(options: FakeOptions = {}) {
 	const calls: string[] = [];
+	/** What each activation activated, in order. */
+	const targets: ActivationTarget[] = [];
+	/** The kind each locate asked for, in order. */
+	const kinds: (ControlKind | null)[] = [];
 	let onBlocked: (request: InterceptedRequest) => void = () => {};
 	let clicks = 0;
 	let reads = 0;
@@ -133,16 +149,17 @@ function fakeAdaptor(options: FakeOptions = {}) {
 				throw new Error("A disclosure exploration is already active on this page");
 			}
 		},
-		locateScript: (selector) => {
+		locateScript: (selector, _stashKey, kind) => {
 			if (options.locateThrows) {
 				throw new Error("not a valid selector");
 			}
 
 			page.selector = selector as string;
+			kinds.push(kind as ControlKind | null);
 			options.onLocate?.(page, page.selector);
 
 			if (typeof options.located === "function") {
-				return options.located(page.selector);
+				return options.located(page.selector, kind as ControlKind | null);
 			}
 
 			return (
@@ -165,7 +182,8 @@ function fakeAdaptor(options: FakeOptions = {}) {
 
 			return snapshot;
 		},
-		activateScript: () => {
+		activateScript: (_stashKey, target) => {
+			targets.push(target as ActivationTarget);
 			clicks += 1;
 			(options.onClick ?? toggle)(page, clicks);
 		},
@@ -181,6 +199,7 @@ function fakeAdaptor(options: FakeOptions = {}) {
 			};
 		},
 		restoreFocusAndScrollScript: () => options.onRestore?.(page),
+		settleSurfaceScript: () => options.onSettle?.(page),
 		nextPaintScript: () => {
 			paints += 1;
 			options.onPaint?.(page, paints);
@@ -234,6 +253,8 @@ function fakeAdaptor(options: FakeOptions = {}) {
 	return {
 		adaptor,
 		calls,
+		targets,
+		kinds,
 		page,
 		declined: !!options.declines,
 		guarded: !options.guardThrows,
@@ -757,7 +778,7 @@ describe("exploreDisclosure", () => {
 		expect(result.scan).toEqual(SCAN_RESULT);
 		expect(result.restoration).toEqual({
 			restored: false,
-			mismatches: ["expanded", "panel", "focus", "scroll"],
+			mismatches: ["expanded", "panel", "focus", "scroll", "url"],
 		});
 	});
 
@@ -767,7 +788,7 @@ describe("exploreDisclosure", () => {
 		await expect(explore(fake)).rejects.toThrow("unroute failed");
 	});
 
-	it("waits for a paint after opening and after putting focus back", async () => {
+	it("waits for a paint after opening and after putting focus back, then puts the URL back again", async () => {
 		const fake = fakeAdaptor();
 		await explore(fake);
 		const restoredAt = fake.calls.indexOf("restoreFocusAndScrollScript");
@@ -775,9 +796,10 @@ describe("exploreDisclosure", () => {
 		expect(fake.calls.indexOf("nextPaintScript")).toBeGreaterThan(
 			fake.calls.indexOf("activateScript"),
 		);
-		expect(fake.calls.slice(restoredAt, restoredAt + 3)).toEqual([
+		expect(fake.calls.slice(restoredAt, restoredAt + 4)).toEqual([
 			"restoreFocusAndScrollScript",
 			"nextPaintScript",
+			"restoreUrlScript",
 			"verifyScript",
 		]);
 	});
@@ -867,6 +889,7 @@ describe("exploreDisclosures", () => {
 			selector: SECOND,
 			groupSignature: TRIGGER.groupSignature,
 			name: "Shipping",
+			kind: "disclosure",
 			outcome: "explored",
 			stopped: null,
 		});
@@ -1092,6 +1115,7 @@ describe("controlFromCandidate", () => {
 	it("carries the selector, signature and name", () => {
 		expect(
 			controlFromCandidate({
+				kind: "disclosure",
 				selector: "#q3",
 				html: "<button>",
 				name: "Question 3",
@@ -1102,7 +1126,234 @@ describe("controlFromCandidate", () => {
 			}),
 		).toEqual({
 			selector: "#q3",
+			kind: "disclosure",
 			expect: { groupSignature: groupSignature("k"), name: "Question 3" },
 		});
+	});
+});
+
+const TAB_SELECTOR = "#specs";
+const TAB_KEY = "@tab|button||div|tablist|div||1";
+const LOCATED_TAB = {
+	selector: TAB_SELECTOR,
+	html: '<button id="specs" role="tab" aria-selected="false">',
+	name: "Specs",
+	groupKey: TAB_KEY,
+	role: "tab",
+	kind: "tab" as const,
+};
+
+/** The page as a tab's markup would be read: a tab detected, else whatever kind was asked for. */
+function tabPage(selector: string, kind: ControlKind | null): Located {
+	if (kind === null || kind === "tab") {
+		return { found: "one", trigger: { ...LOCATED_TAB, selector }, ineligible: null };
+	}
+
+	return {
+		found: "one",
+		trigger: { ...LOCATED_TAB, selector, groupKey: "button|tab||||div||", kind },
+		ineligible: "not-collapsed",
+	};
+}
+
+/** Run `exploreControl` on the tab to completion under fake timers. */
+async function exploreTab<T>(
+	fake: ReturnType<typeof fakeAdaptor>,
+	options: Partial<ExploreDisclosureOptions<T>> = {},
+): Promise<ExplorationResult<T>> {
+	const pending = exploreControl(fake.adaptor, {
+		selector: TAB_SELECTOR,
+		scan: async () => SCAN_RESULT as T,
+		...options,
+	});
+	await vi.runAllTimersAsync();
+
+	return pending;
+}
+
+describe("kinds", () => {
+	it("explores a tab: settles its panel before the scan and selects the restorer to put it back", async () => {
+		const fake = fakeAdaptor({ located: tabPage });
+		const result = await exploreTab(fake);
+		const settledAt = fake.calls.indexOf("settleSurfaceScript");
+
+		expect(result.scan).toEqual(SCAN_RESULT);
+		expect(result.restoration).toEqual({ restored: true, mismatches: [] });
+		expect(fake.targets).toEqual(["trigger", "restorer"]);
+		expect(settledAt).toBeGreaterThan(fake.calls.indexOf("nextPaintScript"));
+		expect(fake.calls[settledAt + 1]).toBe("stateScript");
+		expect(result.trigger).toEqual({
+			selector: TAB_SELECTOR,
+			html: LOCATED_TAB.html,
+			name: "Specs",
+			groupSignature: groupSignature(TAB_KEY, "tab"),
+			kind: "tab",
+		});
+		expect(result.step).toMatchObject({
+			action: "select",
+			kind: "tab",
+			text: "Select the Specs tab.",
+			groupSignature: groupSignature(TAB_KEY, "tab"),
+			role: "tab",
+		});
+	});
+
+	it("never settles a disclosure", async () => {
+		const fake = fakeAdaptor();
+		await explore(fake);
+
+		expect(count(fake.calls, "settleSurfaceScript")).toBe(0);
+		expect(fake.targets).toEqual(["trigger", "trigger"]);
+	});
+
+	it("does not scan a tab whose panel closes while it settles", async () => {
+		const fake = fakeAdaptor({ located: tabPage, onSettle: toggle });
+		const scan = vi.fn(async () => SCAN_RESULT);
+		const result = await exploreTab(fake, { scan });
+
+		expect(scan).not.toHaveBeenCalled();
+		expect(result.stopped).toEqual({ reason: "did-not-open" });
+		expect(fake.targets).toEqual(["trigger"]);
+	});
+
+	it("does not select the restorer when the tab was put back already", async () => {
+		const fake = fakeAdaptor({ located: tabPage });
+		const result = await exploreTab(fake, {
+			scan: async () => {
+				toggle(fake.page);
+
+				return SCAN_RESULT;
+			},
+		});
+
+		expect(result.restoration.restored).toBe(true);
+		expect(fake.targets).toEqual(["trigger"]);
+	});
+
+	it("names the selector in a tab's step when the tab has no name", async () => {
+		const fake = fakeAdaptor({
+			located: (selector) => ({
+				found: "one",
+				trigger: { ...LOCATED_TAB, selector, name: "" },
+				ineligible: null,
+			}),
+		});
+		const result = await exploreTab(fake);
+
+		expect(result.step?.text).toBe(`Select ${TAB_SELECTOR}.`);
+	});
+
+	it("reports every tab check when verifying throws", async () => {
+		const fake = fakeAdaptor({ located: tabPage, verifyThrows: true });
+		const result = await exploreTab(fake);
+
+		expect(result.restoration).toEqual({
+			restored: false,
+			mismatches: ["selected", "panel", "focus", "scroll", "url"],
+		});
+	});
+
+	it("explores a tab without a kind as a disclosure from exploreDisclosure, and detects it from exploreControl", async () => {
+		const asDisclosure = fakeAdaptor({ located: tabPage });
+		const disclosure = await explore(asDisclosure, { selector: TAB_SELECTOR });
+
+		expect(asDisclosure.kinds).toEqual(["disclosure"]);
+		expect(disclosure.stopped).toEqual({ reason: "not-eligible", detail: "not-collapsed" });
+		expect(disclosure.trigger?.kind).toBe("disclosure");
+		expect(asDisclosure.targets).toEqual([]);
+
+		const detected = fakeAdaptor({ located: tabPage });
+		const tab = await exploreTab(detected);
+
+		expect(detected.kinds).toEqual([null]);
+		expect(tab.stopped).toBeNull();
+		expect(tab.trigger?.kind).toBe("tab");
+	});
+
+	it("explores a control as the kind it gives, whichever function is used", async () => {
+		const fake = fakeAdaptor({ located: tabPage });
+		const { controls } = await exploreMany(fake, [
+			{ selector: TAB_SELECTOR, kind: "tab" },
+			{ selector: SECOND, kind: "disclosure" },
+		]);
+
+		expect(fake.kinds).toEqual(["tab", "disclosure"]);
+		expect(controls.map(({ coverage }) => coverage.kind)).toEqual(["tab", "disclosure"]);
+
+		const single = fakeAdaptor({ located: tabPage });
+		await explore(single, { selector: TAB_SELECTOR, kind: "tab" });
+
+		expect(single.kinds).toEqual(["tab"]);
+	});
+
+	it("checks the expected signature against the located kind's", async () => {
+		const tabSignature = groupSignature(TAB_KEY, "tab");
+		const fake = fakeAdaptor({ located: tabPage });
+		const pending = exploreControls(fake.adaptor, {
+			controls: [
+				{ selector: TAB_SELECTOR, expect: { groupSignature: tabSignature, name: "Specs" } },
+				{
+					selector: TAB_SELECTOR,
+					expect: { groupSignature: groupSignature(TAB_KEY), name: "Specs" },
+				},
+			],
+			scan: async () => SCAN_RESULT,
+		});
+		await vi.runAllTimersAsync();
+		const { controls } = await pending;
+
+		expect(controls.map(({ coverage }) => coverage.outcome)).toEqual([
+			"explored",
+			"target-changed",
+		]);
+	});
+
+	it("gives coverage the located kind, else the control's, else the default", async () => {
+		const notFound = () => fakeAdaptor({ located: { found: "none" } });
+		const detecting = notFound();
+		const pending = exploreControls(detecting.adaptor, {
+			controls: [{ selector: FIRST }, { selector: SECOND, kind: "tab" }],
+			scan: async () => SCAN_RESULT,
+		});
+		await vi.runAllTimersAsync();
+
+		expect((await pending).controls.map(({ coverage }) => coverage.kind)).toEqual([null, "tab"]);
+
+		const { controls } = await exploreMany(notFound(), [{ selector: FIRST }]);
+
+		expect(controls[0]?.coverage.kind).toBe("disclosure");
+	});
+
+	it.each<[string, unknown]>([
+		["dialog", "dialog"],
+		["an unknown kind", "menu"],
+	])("refuses %s before touching the page", async (_name, kind) => {
+		const fake = fakeAdaptor();
+		const control = { selector: FIRST, kind } as ExploreControl;
+
+		await expect(
+			exploreControls(fake.adaptor, { controls: [control], scan: async () => SCAN_RESULT }),
+		).rejects.toThrow(RangeError);
+		await expect(
+			exploreControl(fake.adaptor, { ...control, scan: async () => SCAN_RESULT }),
+		).rejects.toThrow(RangeError);
+		expect(fake.calls).toEqual([]);
+	});
+});
+
+describe("controlFromCandidate with a tab", () => {
+	it("carries the candidate's kind", () => {
+		expect(
+			controlFromCandidate({
+				kind: "tab",
+				selector: TAB_SELECTOR,
+				html: "<button>",
+				name: "Specs",
+				groupKey: TAB_KEY,
+				groupSignature: groupSignature(TAB_KEY, "tab"),
+				groupSize: 1,
+				place: { landmark: null, heading: null },
+			}).kind,
+		).toBe("tab");
 	});
 });
