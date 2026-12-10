@@ -16,6 +16,7 @@ import type {
 // Use local names so the test runner preserves helper references in the serialized script.
 const {
 	ariaRole,
+	controlledElements,
 	DISCLOSURE_TRIGGER_HELPERS,
 	everyElement,
 	excludedElements,
@@ -101,6 +102,13 @@ type ExplorerStash = {
 	dialogSeen: boolean;
 	/** For a dialog, whether its opener sat in a modal dialog at the snapshot, which Escape could close. */
 	modalShown: boolean;
+	/**
+	 * The main document's elements other than the trigger that had `aria-expanded="true"` and were
+	 * rendered at the snapshot. Opening the control can collapse one, as a one-open accordion does.
+	 */
+	others: Element[];
+	/** Those of `others` clicked to expand them again. */
+	reopened: HTMLElement[];
 	/** Puts back, in reverse, each thing the popup guard changed. */
 	unguard?: (() => void)[];
 	popups: number;
@@ -124,6 +132,8 @@ function explorerStash(stashKey: string): ExplorerStash {
 		dialogRoot: null,
 		dialogSeen: false,
 		modalShown: false,
+		others: [],
+		reopened: [],
 		popups: 0,
 	};
 
@@ -354,6 +364,50 @@ function blocksPage(modal: ShownModal, element: Element): boolean {
 function behindModal(element: Element, modals: readonly ShownModal[] = shownModals()): boolean {
 	return modals.some(
 		(modal) => !renderedInside(modal.dialog, element) && blocksPage(modal, element),
+	);
+}
+
+/**
+ * Why the explorer may not click the element, or null: it is not rendered, is behind a modal
+ * dialog, has no `click` or is disabled, submits or resets a form, or has a link that leaves the
+ * page. With `tab`, one that has `data-disabled`, is checkable or takes text counts as disabled.
+ * Calls `isRendered`, `behindModal` and what it calls, `dataDisabled`, `isCheckableControl`,
+ * `isTextEntryControl`, `submitsForm` and `navigatesAway`.
+ */
+function clickBlocker(element: Element, tab = false): IneligibleReason | null {
+	if (!isRendered(element)) {
+		return "hidden";
+	}
+
+	if (behindModal(element)) {
+		return "behind-modal";
+	}
+
+	if (
+		typeof (element as HTMLElement).click !== "function" ||
+		element.matches(":disabled, [aria-disabled='true'], [inert], [inert] *") ||
+		(tab && (dataDisabled(element) || isCheckableControl(element) || isTextEntryControl(element)))
+	) {
+		return "disabled";
+	}
+
+	if (submitsForm(element)) {
+		return "submits-form";
+	}
+
+	return navigatesAway(element) ? "navigating-link" : null;
+}
+
+/**
+ * Those of `elements` still in the document and rendered that no longer have
+ * `aria-expanded="true"`. Calls `isRendered`.
+ */
+function collapsedSince(elements: readonly Element[]): Element[] {
+	return elements.filter(
+		(element) =>
+			element.isConnected &&
+			element.getAttribute("aria-expanded") !== "true" &&
+			isRendered(element),
 	);
 }
 
@@ -651,6 +705,7 @@ export const locateScript = withHelpers(
 		topLevelOf,
 		blocksPage,
 		behindModal,
+		clickBlocker,
 		referencedDialog,
 		opensDialog,
 		dialogOpenAlready,
@@ -696,35 +751,12 @@ export const locateScript = withHelpers(
 		stash.dialogRoot = null;
 		stash.dialogSeen = false;
 		stash.modalShown = false;
+		stash.others = [];
+		stash.reopened = [];
 
-		/**
-		 * Why the explorer may not activate the element, whatever its kind, or null. A tab that is
-		 * checkable, takes text or has `data-disabled` counts as disabled.
-		 */
-		const unusable = (element: HTMLElement): IneligibleReason | null => {
-			if (!isRendered(element)) {
-				return "hidden";
-			}
-
-			if (behindModal(element)) {
-				return "behind-modal";
-			}
-
-			if (
-				typeof element.click !== "function" ||
-				element.matches(":disabled, [aria-disabled='true'], [inert], [inert] *") ||
-				(locatedKind === "tab" &&
-					(dataDisabled(element) || isCheckableControl(element) || isTextEntryControl(element)))
-			) {
-				return "disabled";
-			}
-
-			if (submitsForm(element)) {
-				return "submits-form";
-			}
-
-			return navigatesAway(element) ? "navigating-link" : null;
-		};
+		/** Why the explorer may not activate the element, whatever its kind, or null. */
+		const unusable = (element: HTMLElement): IneligibleReason | null =>
+			clickBlocker(element, locatedKind === "tab");
 
 		const reason = (): IneligibleReason | null => {
 			switch (locatedKind) {
@@ -925,9 +957,10 @@ export const guardPopupsScript = withHelpers(
 );
 
 /**
- * The values restoration is checked against. For a dialog, also stash the dialog elements shown now,
- * the open popovers and what it could lock, by reference, and whether its opener sits in a modal
- * dialog. For a tab, stash whether the restorer's panel is rendered.
+ * The values restoration is checked against. Also stash, by reference, the rendered elements of the
+ * main document other than the trigger that have `aria-expanded="true"`. For a dialog, also stash
+ * the dialog elements shown now, the open popovers and what it could lock, by reference, and whether
+ * its opener sits in a modal dialog. For a tab, stash whether the restorer's panel is rendered.
  */
 export const snapshotScript = withHelpers(
 	[
@@ -943,6 +976,13 @@ export const snapshotScript = withHelpers(
 	function snapshotScript(stashKey: string): PageSnapshot {
 		const stash = explorerStash(stashKey);
 		const { trigger } = stash;
+		stash.others = Array.from(document.querySelectorAll("[aria-expanded]")).filter(
+			(element) =>
+				element !== trigger &&
+				element.getAttribute("aria-expanded") === "true" &&
+				isRendered(element),
+		);
+		stash.reopened = [];
 
 		if (stash.kind === "dialog") {
 			stash.shownDialogs = dialogElements().filter((element) => dialogShown(element));
@@ -1248,6 +1288,121 @@ export const prepareCloseScript = withHelpers(
 );
 
 /**
+ * Wait, a frame at a time until `until`, while a finite animation or transition runs on any of the
+ * elements `watched` gives, or inside one. Calls `animating` and `nextFrame`.
+ */
+async function whileAnimating(
+	watched: () => readonly (Element | null)[],
+	until: number,
+): Promise<void> {
+	while (watched().some((element) => animating(element)) && performance.now() < until) {
+		await nextFrame(until);
+	}
+}
+
+/**
+ * Expand again each of the elements expanded at the snapshot that the exploration collapsed: one
+ * still in the document and rendered that no longer has `aria-expanded="true"`. One is clicked,
+ * once, only when the explorer may click it as it may a trigger and its name does not match
+ * `riskyNamePattern`, as nobody chose it. Before the clicks, wait at most `limit` milliseconds while
+ * a finite animation or transition runs on the control's surface or on what those elements control,
+ * then one frame more: Bootstrap's collapse ignores a click while its panel moves. Resolves to how
+ * many it clicked, at once when there are none to click.
+ */
+export const reopenOthersScript = withHelpers(
+	[
+		...SURFACE_HELPERS,
+		dataDisabled,
+		isCheckableControl,
+		isTextEntryControl,
+		submitsForm,
+		navigatesAway,
+		triggerName,
+		everyElement,
+		shownModals,
+		renderedInside,
+		topLevelOf,
+		blocksPage,
+		behindModal,
+		clickBlocker,
+		collapsedSince,
+		controlledElements,
+		animating,
+		nextFrame,
+		whileAnimating,
+	],
+	async function reopenOthersScript(
+		stashKey: string,
+		limit: number,
+		riskyNamePattern: string,
+	): Promise<number> {
+		const until = performance.now() + limit;
+		const stash = explorerStash(stashKey);
+		const riskyName = new RegExp(riskyNamePattern, "i");
+		const clickable = (element: Element): element is HTMLElement =>
+			collapsedSince([element]).length === 1 &&
+			clickBlocker(element) === null &&
+			!riskyName.test(triggerName(element));
+		const collapsed = stash.others.filter(clickable);
+		stash.reopened = [];
+
+		if (collapsed.length === 0) {
+			return 0;
+		}
+
+		await whileAnimating(
+			() => [
+				surfaceOf(stashedElement(stash, "trigger"), stash.kind, stash.shownDialogs),
+				...collapsed.flatMap((element) => controlledElements(element)),
+			],
+			until,
+		);
+		// A library learns that a transition has ended from `transitionend`, which Chromium can fire
+		// after a page call has seen the transition stop, as when the control's panel just closed.
+		await nextFrame(performance.now() + limit);
+
+		// Looked at again, as the page, or the click before, can have expanded or changed it since.
+		for (const element of collapsed) {
+			if (clickable(element)) {
+				element.click();
+				stash.reopened.push(element);
+			}
+		}
+
+		return stash.reopened.length;
+	},
+);
+
+/**
+ * Whether each element clicked to expand again has `aria-expanded="true"`, or has left the document
+ * or is not rendered, which the check ignores.
+ */
+export const reopenedScript = withHelpers(
+	[explorerStash, isRendered, collapsedSince],
+	function reopenedScript(stashKey: string): boolean {
+		return collapsedSince(explorerStash(stashKey).reopened).length === 0;
+	},
+);
+
+/**
+ * Wait at most `limit` milliseconds while a finite animation or transition runs on an element
+ * clicked to expand again or on what it controls. The next control's scan would see a panel still
+ * growing, and a library can ignore the next control's click while a sibling moves.
+ */
+export const settleReopenedScript = withHelpers(
+	[explorerStash, controlledElements, animating, nextFrame, whileAnimating],
+	async function settleReopenedScript(stashKey: string, limit: number): Promise<void> {
+		const until = performance.now() + limit;
+		const { reopened } = explorerStash(stashKey);
+
+		await whileAnimating(
+			() => reopened.flatMap((element) => [element, ...controlledElements(element)]),
+			until,
+		);
+	},
+);
+
+/**
  * Try `step` to close the stashed dialog and say whether it did anything. `native-close` closes the
  * surface if it is a shown, open `<dialog>`, and hides each popover opened since the snapshot.
  * `expanded-trigger` clicks the trigger if it is still in
@@ -1444,11 +1599,21 @@ export const focusMovedScript = withHelpers(
  * A dialog has no `panel` check: it differs when its surface is shown, when any dialog element not
  * shown at the snapshot is shown, or one still shown before the first close step is not, when a
  * popover opened since the snapshot is still open, or when what it could lock behind it is locked
- * differently, leaving out the child of `body` that held it. After a tab or dialog, a focused
- * element that has left the document is expected to have left focus on `body`.
+ * differently, leaving out the child of `body` that held it. Every kind differs in `others` when an
+ * element expanded at the snapshot is in the document and rendered without `aria-expanded="true"`.
+ * After a tab or dialog, a focused element that has left the document is expected to have left
+ * focus on `body`.
  */
 export const verifyScript = withHelpers(
-	[...SURFACE_HELPERS, lockOf, rootLocks, backgroundChanged, expectedFocus, openPopovers],
+	[
+		...SURFACE_HELPERS,
+		lockOf,
+		rootLocks,
+		backgroundChanged,
+		expectedFocus,
+		openPopovers,
+		collapsedSince,
+	],
 	function verifyScript(
 		stashKey: string,
 		before: PageSnapshot,
@@ -1506,6 +1671,10 @@ export const verifyScript = withHelpers(
 			if (!background || backgroundChanged(background, dialogRoot)) {
 				mismatches.push("background");
 			}
+		}
+
+		if (collapsedSince(stash.others).length > 0) {
+			mismatches.push("others");
 		}
 
 		if ((document.activeElement ?? document.body) !== expectedFocus(stash)) {

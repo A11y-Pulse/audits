@@ -184,6 +184,7 @@ const MISMATCHES: Record<RestoreMismatch, string> = {
 	panel: "panel visibility",
 	dialog: "whether a dialog is shown",
 	background: "the page behind the dialog (inert, aria-hidden, overflow or pointer-events)",
+	others: "aria-expanded on other controls it collapsed (such as another accordion item)",
 	focus: "focus",
 	scroll: "the scroll position",
 	url: "the URL",

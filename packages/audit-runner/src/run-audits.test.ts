@@ -21,6 +21,7 @@ import {
 	type AuditRunnerResult,
 	runAllAudits,
 } from "./run-audits.js";
+import { AUDIT_INCONCLUSIVE_TAG } from "./to-axe/audit-output.js";
 import { DISCLOSURE_OPERABILITY_AUDIT_ID } from "./to-axe/disclosure-operability.js";
 import { FILENAME_ALT_TEXT_AUDIT_ID } from "./to-axe/filename-alt-text.js";
 import { ORPHANED_TAB_ROLES_AUDIT_ID } from "./to-axe/orphaned-tab-roles.js";
@@ -1051,6 +1052,28 @@ describe("runAllAudits telling what a control revealed from what was there at lo
 
 		expect(explore).not.toHaveBeenCalled();
 		expect(scriptsRun(adaptors)).toContain("releaseLoadStateScript");
+	});
+
+	it("names the control left collapsed when the disclosure audit put back the one it operated", async () => {
+		disclosureOperability.mockResolvedValue({
+			...NOTHING_OPERATED,
+			passed: [
+				{ selector: "#delivery-toggle", restored: false, leftCollapsed: ["#basket-toggle"] },
+				{ selector: "#gift-toggle", restored: false },
+			],
+		});
+
+		const result = await runAllAudits(spied(), {
+			skip: EXPLORER_ONLY.filter((id) => id !== DISCLOSURE_OPERABILITY_AUDIT_ID),
+			stateExplorer: { allow: SELECTOR },
+		});
+		const entry = explorerEntry(result);
+
+		expect(explore).not.toHaveBeenCalled();
+		expect(entry?.tags).toContain(AUDIT_INCONCLUSIVE_TAG);
+		expect(entry?.description).toContain(
+			"disclosure-operability could not put back #basket-toggle (collapsed by #delivery-toggle), #gift-toggle, so the page was left changed",
+		);
 	});
 
 	it("releases the load state once an exploration the runner stopped waiting for ends", async () => {

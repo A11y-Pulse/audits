@@ -5,6 +5,7 @@ import {
 	type PageFunction,
 	RequestBlockingUnavailableError,
 } from "@a11y-pulse/browser-adaptor";
+import { DEFAULT_RISKY_NAME_PATTERN } from "@a11y-pulse/browser-adaptor/dom";
 import { asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -20,6 +21,7 @@ import {
 	MAX_DEFAULT_TIME_LIMIT_MS,
 	POLL_INTERVAL_MS,
 	QUIET_AFTER_CLOSE_MS,
+	SETTLE_SURFACE_MS,
 } from "./explore.js";
 import { groupSignature } from "./signature.js";
 import type {
@@ -89,6 +91,8 @@ type FakePage = PageState & {
 	selector: string;
 	/** Something a dialog changed behind it, or a tab around it, is not put back yet. */
 	locked?: boolean;
+	/** Another control expanded at the snapshot is collapsed. */
+	othersCollapsed?: boolean;
 };
 
 type FakeOptions = {
@@ -121,6 +125,11 @@ type FakeOptions = {
 	onKey?: (page: FakePage, key: KeyName) => void;
 	/** Runs on each in-page close step for a dialog, and says whether it did anything. None does by default. */
 	onDismiss?: (page: FakePage, step: DismissStep) => boolean;
+	/**
+	 * Runs when the controls the exploration collapsed are to be expanded again, and gives how many
+	 * it clicked. By default it clicks one, expanding it, when one is collapsed.
+	 */
+	onReopen?: (page: FakePage) => number;
 	verify?: RestoreMismatch[] | ((page: FakePage) => RestoreMismatch[]);
 	unblockable?: boolean;
 	releaseThrows?: boolean;
@@ -152,6 +161,8 @@ function fakeAdaptor(options: FakeOptions = {}) {
 	const dismissed: [DismissStep, string][] = [];
 	/** Whose surface each wait to settle was for, in order. */
 	const settled: ActivationTarget[] = [];
+	/** The settle limit and name pattern each attempt to expand the others again was given. */
+	const reopens: [number, string][] = [];
 	let onBlocked: (request: InterceptedRequest) => void = () => {};
 	let clicks = 0;
 	let reads = 0;
@@ -236,6 +247,19 @@ function fakeAdaptor(options: FakeOptions = {}) {
 
 			return options.onDismiss?.(page, step as DismissStep) ?? false;
 		},
+		reopenOthersScript: (_stashKey, limit, pattern) => {
+			reopens.push([limit as number, pattern as string]);
+
+			if (options.onReopen) {
+				return options.onReopen(page);
+			}
+
+			const clicked = page.othersCollapsed ? 1 : 0;
+			page.othersCollapsed = false;
+
+			return clicked;
+		},
+		reopenedScript: () => !page.othersCollapsed,
 		restoreFocusAndScrollScript: () => options.onRestore?.(page),
 		settleSurfaceScript: (_stashKey, _limit, target) => {
 			settled.push(target as ActivationTarget);
@@ -250,7 +274,11 @@ function fakeAdaptor(options: FakeOptions = {}) {
 				throw new Error("page crashed");
 			}
 
-			return typeof options.verify === "function" ? options.verify(page) : (options.verify ?? []);
+			if (typeof options.verify === "function") {
+				return options.verify(page);
+			}
+
+			return options.verify ?? (page.othersCollapsed ? ["others"] : []);
 		},
 		releaseScript: () => page.popups,
 	};
@@ -303,6 +331,7 @@ function fakeAdaptor(options: FakeOptions = {}) {
 		keys,
 		dismissed,
 		settled,
+		reopens,
 		page,
 		declined: !!options.declines,
 		guarded: !options.guardThrows,
@@ -826,7 +855,7 @@ describe("exploreDisclosure", () => {
 		expect(result.scan).toEqual(SCAN_RESULT);
 		expect(result.restoration).toEqual({
 			restored: false,
-			mismatches: ["expanded", "panel", "focus", "scroll", "url"],
+			mismatches: ["expanded", "panel", "others", "focus", "scroll", "url"],
 		});
 	});
 
@@ -1308,7 +1337,7 @@ describe("kinds", () => {
 
 		expect(result.restoration).toEqual({
 			restored: false,
-			mismatches: ["selected", "panel", "focus", "scroll", "url"],
+			mismatches: ["selected", "panel", "others", "focus", "scroll", "url"],
 		});
 	});
 
@@ -1431,6 +1460,7 @@ const DIALOG_CHECKS: RestoreMismatch[] = [
 	"expanded",
 	"dialog",
 	"background",
+	"others",
 	"focus",
 	"scroll",
 	"url",
@@ -2062,5 +2092,182 @@ describe("a dialog explored that opens a popover", () => {
 
 		expect(result.stopped).toEqual({ reason: "did-not-open" });
 		expect(fake.dismissed).toEqual([]);
+	});
+});
+
+describe("other controls the exploration collapsed", () => {
+	/** How long the page takes to expand one again once it is clicked. */
+	const LATE_REOPEN_MS = 300;
+
+	/** Toggle the control with `open`, and with `collapses` collapse another on the first click. */
+	function collapsingOther(open: (page: FakePage) => void, collapses = true) {
+		return (page: FakePage, clicks: number) => {
+			open(page);
+
+			if (collapses && clicks === 1) {
+				page.othersCollapsed = true;
+			}
+		};
+	}
+
+	const KINDS: [string, (collapses?: boolean) => ReturnType<typeof fakeAdaptor>, typeof explore][] =
+		[
+			[
+				"a disclosure",
+				(collapses) => fakeAdaptor({ onClick: collapsingOther(toggle, collapses) }),
+				explore,
+			],
+			[
+				"a tab",
+				(collapses) =>
+					fakeAdaptor({ located: tabPage, onClick: collapsingOther(toggle, collapses) }),
+				exploreTab,
+			],
+			[
+				"a dialog",
+				(collapses) => dialogFake({ onClick: collapsingOther(showDialog, collapses) }),
+				exploreDialog,
+			],
+		];
+
+	/** Where the last of a kind's own close steps and waits is in `calls`. */
+	function lastOwnStep(calls: readonly string[]): number {
+		return Math.max(
+			...[
+				"activateScript",
+				"pressKey",
+				"dismissScript",
+				"putBackScript",
+				"settleSurfaceScript",
+			].map((name) => calls.lastIndexOf(name)),
+		);
+	}
+
+	it.each(KINDS)(
+		"expands them again once %s is put back, after its own steps and before focus",
+		async (_name, make, run) => {
+			const fake = make();
+			const result = await run(fake);
+			const reopenedAt = fake.calls.indexOf("reopenOthersScript");
+
+			expect(result.restoration).toEqual({ restored: true, mismatches: [] });
+			expect(fake.reopens).toEqual([[SETTLE_SURFACE_MS, DEFAULT_RISKY_NAME_PATTERN]]);
+			expect(reopenedAt).toBeGreaterThan(lastOwnStep(fake.calls));
+			expect(
+				fake.calls.slice(reopenedAt, fake.calls.indexOf("restoreFocusAndScrollScript")),
+			).toEqual(["reopenOthersScript", "reopenedScript", "settleReopenedScript"]);
+		},
+	);
+
+	it.each(KINDS)(
+		"costs one page call and no wait after %s when none was collapsed",
+		async (_name, make, run) => {
+			const fake = make(false);
+			const result = await run(fake);
+			const reopenedAt = fake.calls.indexOf("reopenOthersScript");
+
+			expect(result.restoration).toEqual({ restored: true, mismatches: [] });
+			expect(count(fake.calls, "reopenOthersScript")).toBe(1);
+			expect(fake.calls[reopenedAt + 1]).toBe("restoreFocusAndScrollScript");
+			expect(count(fake.calls, "reopenedScript")).toBe(0);
+			expect(count(fake.calls, "settleReopenedScript")).toBe(0);
+		},
+	);
+
+	it("polls after a click until each one clicked is expanded, as a page can expand one late", async () => {
+		const fake = fakeAdaptor({
+			onClick: collapsingOther(toggle),
+			onReopen: (page) => {
+				setTimeout(() => {
+					page.othersCollapsed = false;
+				}, LATE_REOPEN_MS);
+
+				return 1;
+			},
+		});
+		const result = await explore(fake);
+
+		expect(result.restoration).toEqual({ restored: true, mismatches: [] });
+		expect(count(fake.calls, "reopenedScript")).toBeGreaterThanOrEqual(
+			LATE_REOPEN_MS / POLL_INTERVAL_MS,
+		);
+		expect(count(fake.calls, "reopenedScript")).toBeLessThan(1_000 / POLL_INTERVAL_MS);
+		expect(fake.calls.lastIndexOf("reopenedScript")).toBeLessThan(
+			fake.calls.indexOf("settleReopenedScript"),
+		);
+	});
+
+	it("polls for one second at most, then reports others", async () => {
+		const fake = fakeAdaptor({ onClick: collapsingOther(toggle), onReopen: () => 1 });
+		const result = await explore(fake);
+
+		expect(result.restoration).toEqual({ restored: false, mismatches: ["others"] });
+		expect(count(fake.calls, "reopenedScript")).toBeGreaterThanOrEqual(1_000 / POLL_INTERVAL_MS);
+		expect(count(fake.calls, "restoreFocusAndScrollScript")).toBe(1);
+	});
+
+	it("reports others when none could be clicked, and stops the loop", async () => {
+		const fake = fakeAdaptor({ onClick: collapsingOther(toggle), onReopen: () => 0 });
+		const { controls } = await exploreMany(fake);
+
+		expect(controls[0]?.result.restoration).toEqual({ restored: false, mismatches: ["others"] });
+		expect(controls[0]?.coverage.outcome).toBe("not-restored");
+		expect(controls[1]?.result.stopped).toEqual({ reason: "page-left-changed", by: FIRST });
+		expect(count(fake.calls, "reopenedScript")).toBe(0);
+	});
+
+	it.each<[string, () => ReturnType<typeof fakeAdaptor>, typeof explore]>([
+		[
+			"a disclosure",
+			() =>
+				fakeAdaptor({
+					onClick: collapsingOther((page) => {
+						page.active = "true";
+						page.surfaceRendered = true;
+					}),
+				}),
+			explore,
+		],
+		[
+			"a dialog",
+			() => dialogFake({ onClick: collapsingOther(showDialog), onKey: () => {} }),
+			exploreDialog,
+		],
+	])("expands none again while %s is left open", async (_name, make, run) => {
+		const fake = make();
+		const result = await run(fake);
+
+		expect(result.restoration.restored).toBe(false);
+		expect(count(fake.calls, "reopenOthersScript")).toBe(0);
+	});
+
+	it("counts a request a click that expands one again sends in the window of the control that collapsed it", async () => {
+		const fake = fakeAdaptor({
+			onClick: collapsingOther(toggle),
+			onReopen: (page) => {
+				if (!page.othersCollapsed) {
+					return 0;
+				}
+
+				page.block(POST);
+				page.othersCollapsed = false;
+
+				return 1;
+			},
+		});
+		const { controls, blocked } = await exploreMany(fake);
+
+		expect(controls.map(({ coverage }) => coverage.outcome)).toEqual([
+			"explored",
+			"explored",
+			"explored",
+		]);
+		expect(controls[0]?.result.blocked).toEqual({ requests: [POST], requestCount: 1, popups: 0 });
+		expect(controls[0]?.result.step?.requestsBlocked).toEqual({
+			count: 1,
+			first: { method: POST.method, url: POST.url, navigation: false },
+		});
+		expect(controls[1]?.result.blocked).toEqual(NOTHING_BLOCKED);
+		expect(blocked).toEqual(NOTHING_BLOCKED);
 	});
 });

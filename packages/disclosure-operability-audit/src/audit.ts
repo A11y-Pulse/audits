@@ -9,6 +9,7 @@ import {
 } from "@a11y-pulse/browser-adaptor";
 import { DEFAULT_RISKY_NAME_PATTERN, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
 import {
+	type CollapsedTrigger,
 	type CollectedTrigger,
 	callDisclosureScript,
 	type DisclosureAction,
@@ -119,6 +120,8 @@ export type DisclosureProbe = {
 	read(index: number): Promise<ProbeReading>;
 	/** Whether a key press or a click on the trigger would land where it is meant to. */
 	ready(index: number, action: DisclosureAction): Promise<boolean>;
+	/** The other triggers that were expanded when trigger `index` was begun and are collapsed now. */
+	collapsed(index: number): Promise<CollapsedTrigger[]>;
 	blur(index: number): Promise<void>;
 	pressKey(key: DisclosureKey | "Escape"): Promise<void>;
 	/** A scripted click on the trigger. */
@@ -137,7 +140,16 @@ type Exercise = {
 	initial: DisclosureReading;
 	/** False when the page changes by itself, so only the trigger's own attributes are trusted. */
 	stable: boolean;
+	/**
+	 * The triggers operating this one collapsed that could not be expanded again, by index, with the
+	 * selector the page gave those the host has none for. Absent while one of them is being
+	 * expanded again, which is not watched for triggers of its own.
+	 */
+	leftCollapsed?: Map<number, string | null>;
 };
+
+/** A trigger that operating another collapsed and that could not be expanded again. */
+type LeftCollapsed = { index: number; selector: string | null };
 
 class TriggerRemoved extends Error {}
 
@@ -151,6 +163,11 @@ function contentChanged(exercise: Exercise, from: DisclosureReading, to: Disclos
 
 function differs(exercise: Exercise, from: DisclosureReading, to: DisclosureReading): boolean {
 	return from.expanded !== to.expanded || contentChanged(exercise, from, to);
+}
+
+/** Whether the trigger's own state, its `aria-expanded` and `aria-controls` target, differs. */
+function stateDiffers(from: DisclosureReading, to: DisclosureReading): boolean {
+	return from.expanded !== to.expanded || from.controlled !== to.controlled;
 }
 
 /**
@@ -273,6 +290,9 @@ async function restore(
 ): Promise<DisclosureRestore | null> {
 	const { probe, index, initial, timeout } = exercise;
 	const restored = (reading: DisclosureReading) => !differs(exercise, initial, reading);
+	// Back itself while another trigger it collapsed is not: waiting will not bring that one back.
+	const othersCollapsed = (reading: DisclosureReading) =>
+		reading.collapsed > 0 && !reading.settling && !stateDiffers(initial, reading);
 
 	/** Resolves to false when the step was not safe to take, and so was not taken. */
 	const act = async (step: DisclosureRestore): Promise<boolean> => {
@@ -315,15 +335,114 @@ async function restore(
 		// A click, or a key that clicked the trigger, ran a handler: give it time to act.
 		const busy = (reading: DisclosureReading) =>
 			reading.settling || step === "click" || reading.clicks > clicks;
+		const reading = await poll(
+			exercise,
+			timeout,
+			(next) => restored(next) || othersCollapsed(next),
+			busy,
+		);
 
-		if (restored(await poll(exercise, timeout, restored, busy))) {
+		if (restored(reading)) {
 			await awaitSettled(exercise);
 
+			if (reading.collapsed > 0) {
+				await expandCollapsed(exercise, first);
+			}
+
 			return step;
+		}
+
+		// Put back what it collapsed rather than operate this trigger again, which a click would do.
+		if (othersCollapsed(reading)) {
+			const outcome = await expandCollapsed(exercise, first);
+
+			if (outcome !== "none") {
+				const after = await probe.read(index);
+
+				if (outcome === "left" ? !stateDiffers(initial, after) : restored(after)) {
+					return step;
+				}
+			}
 		}
 	}
 
 	return null;
+}
+
+/**
+ * Expand again each trigger that was expanded and on show when this one was begun and is collapsed
+ * now, as opening one item of an accordion that keeps a single panel open collapses another. Each
+ * is put back as any trigger is, from Enter, or from a click where a click put this one back, once
+ * its content and this trigger's have stopped moving: a page can ignore an action while a panel
+ * animates. A trigger the audit skipped is never operated. Those still collapsed are added to
+ * `leftCollapsed`.
+ */
+async function expandCollapsed(
+	exercise: Exercise,
+	first: DisclosureRestore,
+): Promise<"none" | "expanded" | "left"> {
+	const { probe, index, leftCollapsed } = exercise;
+
+	if (leftCollapsed === undefined) {
+		return "none";
+	}
+
+	const collapsed = await probe.collapsed(index);
+
+	if (collapsed.length === 0) {
+		return "none";
+	}
+
+	await awaitSettled(exercise);
+
+	for (const other of collapsed) {
+		if (
+			!leftCollapsed.has(other.index) &&
+			!(await expandAgain(exercise, other, first === "click" ? "click" : "Enter"))
+		) {
+			leftCollapsed.set(other.index, other.selector);
+		}
+	}
+
+	return collapsed.some((other) => leftCollapsed.has(other.index)) ? "left" : "expanded";
+}
+
+/** Put back one trigger that operating another collapsed. Resolves to whether it was. */
+async function expandAgain(
+	{ probe, timeout }: Exercise,
+	other: CollapsedTrigger,
+	first: "Enter" | "click",
+): Promise<boolean> {
+	if (!other.operable) {
+		return false;
+	}
+
+	try {
+		const now = await probe.read(other.index);
+		// Judged by its own state alone: the rest of the page is the operated trigger's to judge.
+		const exercise: Exercise = {
+			probe,
+			index: other.index,
+			timeout,
+			initial: { ...now, expanded: "true", controlled: other.controlled },
+			stable: false,
+		};
+
+		await awaitSettled(exercise);
+
+		// Focused first, so that Enter is tried before Escape.
+		if (first === "Enter") {
+			await probe.focus(other.index);
+		}
+
+		return (await restore(exercise, first)) !== null;
+	} catch (error) {
+		if (error instanceof TriggerRemoved) {
+			return false;
+		}
+
+		throw error;
+	}
 }
 
 function keysFor(trigger: CollectedTrigger): DisclosureKey[] {
@@ -331,7 +450,12 @@ function keysFor(trigger: CollectedTrigger): DisclosureKey[] {
 	return trigger.link && !trigger.spaceExpected ? ["Enter"] : ["Enter", "Space"];
 }
 
-type Exercised = { observation: DisclosureObservation; keysTried: DisclosureKey[] };
+type Exercised = {
+	observation: DisclosureObservation;
+	keysTried: DisclosureKey[];
+	/** Other triggers operating it collapsed that could not be expanded again. */
+	leftCollapsed: LeftCollapsed[];
+};
 
 /** Operate one trigger with the keyboard, then with a pointer if the keyboard did nothing. */
 async function exerciseTrigger(
@@ -355,7 +479,12 @@ async function exerciseTrigger(
 	};
 	const attempts: DisclosureAttempt[] = [];
 	const keysTried: DisclosureKey[] = [];
-	const done = (): Exercised => ({ observation: { ...observation, attempts }, keysTried });
+	const leftCollapsed = new Map<number, string | null>();
+	const done = (): Exercised => ({
+		observation: { ...observation, attempts },
+		keysTried,
+		leftCollapsed: [...leftCollapsed].map(([other, selector]) => ({ index: other, selector })),
+	});
 
 	const noteBlocked = ({ blocked }: ProbeReading): boolean => {
 		const escaped = (blocked.escapes ?? 0) > 0;
@@ -377,7 +506,7 @@ async function exerciseTrigger(
 			throw new TriggerRemoved();
 		}
 
-		const exercise: Exercise = { probe, index, timeout, initial, stable: true };
+		const exercise: Exercise = { probe, index, timeout, initial, stable: true, leftCollapsed };
 
 		await probe.sleep(IDLE_WATCH_MS);
 		exercise.stable = pageDiff(exercise, await probe.read(index)) === 0;
@@ -518,11 +647,19 @@ async function exerciseTrigger(
 
 		noteBlocked(last);
 
-		if (
-			observation.restored &&
-			(last.expanded !== initial.expanded || last.controlled !== initial.controlled)
-		) {
+		if (observation.restored && stateDiffers(initial, last)) {
 			observation.restored = (await restore(exercise, keysTried.at(-1) ?? "click")) !== null;
+		}
+
+		// One left collapsed may have come back since, by a slow handler or a later key.
+		if (leftCollapsed.size > 0) {
+			const still = new Set((await probe.collapsed(index)).map((other) => other.index));
+
+			for (const other of leftCollapsed.keys()) {
+				if (!still.has(other)) {
+					leftCollapsed.delete(other);
+				}
+			}
 		}
 	};
 
@@ -694,6 +831,7 @@ function createAdaptorProbe(adaptor: BrowserAdaptor, network: NetworkBlocks): Di
 		focus: (index) => call("focus", index),
 		read: async (index) => withNetwork(await call("read", index)),
 		ready: (index, action) => call("ready", index, action),
+		collapsed: () => call("collapsed"),
 		blur: (index) => call("blur", index),
 		pressKey: (key) => adaptor.pressKey(key),
 		click: (index) => call("click", index),
@@ -797,9 +935,12 @@ export async function runDisclosureOperabilityAudit(
 		const needsReview: DisclosureTrigger[] = [];
 		const passed: DisclosureTrigger[] = [];
 
-		for (const [index, { observation, keysTried }] of loop.exercised.entries()) {
+		for (const [index, { observation, keysTried, leftCollapsed }] of loop.exercised.entries()) {
 			const collected = collection.triggers[index]!;
 			const { verdict, signals } = classifyTrigger(observation);
+			const collapsed = leftCollapsed.map(
+				(other) => selectors.triggers[other.index] ?? other.selector ?? "",
+			);
 			const trigger: DisclosureTrigger = {
 				selector: selectors.triggers[index]!,
 				html: truncateHtml(collected.html),
@@ -811,7 +952,12 @@ export async function runDisclosureOperabilityAudit(
 				attempts: [...observation.attempts],
 				pointer: observation.pointer,
 				openedOnFocus: observation.openedOnFocus !== null,
-				restored: observation.restored && !observation.removed && !observation.navigated,
+				restored:
+					observation.restored &&
+					!observation.removed &&
+					!observation.navigated &&
+					collapsed.length === 0,
+				...(collapsed.length > 0 && { leftCollapsed: collapsed }),
 				blockedRequest: firstBlocked(network, index),
 			};
 

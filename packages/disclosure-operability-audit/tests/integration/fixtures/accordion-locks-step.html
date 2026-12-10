@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Checkout</title>
+<style>
+	body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 40rem; }
+	h2 { margin: 0; font-size: 1rem; }
+	.step button { font: inherit; width: 100%; text-align: left; padding: 0.75rem; border: 1px solid #888; background: #f4f4f4; }
+	.step-body { padding: 0.75rem; }
+</style>
+</head>
+<body>
+<main>
+	<h1>Checkout</h1>
+	<!--
+		Opening a later step closes the open one and locks it, as a checkout that keeps finished steps
+		shut does: once another step has collapsed it, its button does nothing. Its own button still
+		closes and reopens it.
+	-->
+	<div class="steps">
+		<div class="step">
+			<h2><button id="basket-toggle" type="button" aria-expanded="true" aria-controls="basket">Your basket</button></h2>
+			<div id="basket" class="step-body"><p>Two items, ready to send.</p></div>
+		</div>
+		<div class="step">
+			<h2><button id="delivery-toggle" type="button" aria-expanded="false" aria-controls="delivery">Delivery</button></h2>
+			<div id="delivery" class="step-body" hidden><p>Standard delivery, three working days.</p></div>
+		</div>
+		<div class="step">
+			<h2><button id="gifts-toggle" type="button" aria-expanded="false" aria-controls="gifts">Gift options</button></h2>
+			<div id="gifts" class="step-body" hidden><p>Add a gift message to the parcel.</p></div>
+		</div>
+	</div>
+</main>
+<script>
+	const buttons = [...document.querySelectorAll(".step button")];
+	const locked = new Set();
+
+	window.__fixture = { basketClicks: 0 };
+	document.getElementById("basket-toggle").addEventListener("click", () => {
+		window.__fixture.basketClicks++;
+	});
+
+	function setOpen(button, open) {
+		button.setAttribute("aria-expanded", String(open));
+		document.getElementById(button.getAttribute("aria-controls")).hidden = !open;
+	}
+
+	for (const button of buttons) {
+		button.addEventListener("click", () => {
+			if (locked.has(button)) {
+				return;
+			}
+
+			const open = button.getAttribute("aria-expanded") !== "true";
+
+			if (open) {
+				for (const other of buttons) {
+					if (other !== button && other.getAttribute("aria-expanded") === "true") {
+						setOpen(other, false);
+						locked.add(other);
+					}
+				}
+			}
+
+			setOpen(button, open);
+		});
+	}
+</script>
+</body>
+</html>

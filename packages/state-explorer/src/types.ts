@@ -113,6 +113,8 @@ export const RESTORE_CHECKS = [
 	"panel",
 	"dialog",
 	"background",
+	/** Another control expanded before is collapsed now. */
+	"others",
 	"focus",
 	"scroll",
 	"url",

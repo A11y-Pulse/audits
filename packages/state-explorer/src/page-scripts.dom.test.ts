@@ -18,9 +18,12 @@ import {
 	prepareCloseScript,
 	putBackScript,
 	releaseScript,
+	reopenedScript,
+	reopenOthersScript,
 	restoreFocusAndScrollScript,
 	restoreUrlScript,
 	riskyDialogNames,
+	settleReopenedScript,
 	settleSurfaceScript,
 	snapshotScript,
 	stateScript,
@@ -4125,5 +4128,441 @@ describe("after the second review", () => {
 				["b2", "opener-cap"],
 			]);
 		});
+	});
+});
+
+describe("other controls the exploration collapsed", () => {
+	const LIMIT_MS = 300;
+	const LATE_MS = 50;
+	const TRIGGER = `
+		<input id="search">
+		<button id="t" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+		<div id="ship" hidden>Ship</div>`;
+	const PAGE = `${TRIGGER}
+		<button id="menu" type="button" aria-expanded="true" aria-controls="menu-list">Menu</button>
+		<ul id="menu-list"><li>Item</li></ul>
+		<button id="notes" type="button" aria-expanded="true" aria-controls="notes-panel">Notes</button>
+		<div id="notes-panel">Notes</div>`;
+
+	/** Load `html`, focus the search field, then locate `selector` and take the snapshot. */
+	function prepare(html = PAGE, selector = "#t", kind: ControlKind | null = null) {
+		document.body.innerHTML = html;
+		document.getElementById("search")?.focus();
+		locateScript(selector, STASH_KEY, kind);
+
+		return snapshotScript(STASH_KEY);
+	}
+
+	/** The ids of the elements the snapshot recorded as expanded. */
+	function recorded(): string[] {
+		const stash = (window as unknown as Record<string, { others: Element[] }>)[STASH_KEY]!;
+
+		return stash.others.map((element) => element.id);
+	}
+
+	/** Count each click on the elements with `ids`, and have each expand on its click. */
+	function clicksOn(...ids: string[]): Record<string, number> {
+		const clicks: Record<string, number> = {};
+
+		for (const id of ids) {
+			byId(id).addEventListener("click", () => {
+				clicks[id] = (clicks[id] ?? 0) + 1;
+				byId(id).setAttribute("aria-expanded", "true");
+			});
+		}
+
+		return clicks;
+	}
+
+	/** Have the element with `id` report a finite animation running for `ms` milliseconds. */
+	function animateFor(id: string, ms: number): void {
+		const running = {
+			playState: "running",
+			effect: { getComputedTiming: () => ({ endTime: ms }) },
+		};
+		const getAnimations = vi
+			.spyOn(byId(id), "getAnimations")
+			.mockReturnValue([running as unknown as Animation]);
+		setTimeout(() => getAnimations.mockReturnValue([]), ms);
+	}
+
+	function collapse(id: string): void {
+		byId(id).setAttribute("aria-expanded", "false");
+	}
+
+	function reopen(): Promise<number> {
+		return reopenOthersScript(STASH_KEY, LIMIT_MS, DEFAULT_RISKY_NAME_PATTERN);
+	}
+
+	describe("snapshotScript", () => {
+		it("records the rendered elements of the main document with aria-expanded true, but the trigger", () => {
+			document.body.innerHTML = `${PAGE}
+				<div hidden><button id="nested" type="button" aria-expanded="true">Nested</button></div>
+				<button id="shut" type="button" aria-expanded="false">Shut</button>
+				<button id="loose" type="button" aria-expanded="TRUE">Loose</button>
+				<div id="host"></div>`;
+			byId("host").attachShadow({ mode: "open" }).innerHTML =
+				'<button id="shadow" type="button" aria-expanded="true">Shadow</button>';
+			locateScript("#t", STASH_KEY);
+			byId("t").setAttribute("aria-expanded", "true");
+			snapshotScript(STASH_KEY);
+
+			expect(recorded()).toEqual(["menu", "notes"]);
+		});
+
+		it("records for every kind, and forgets them when the next control is located", () => {
+			prepare(`${TABLIST}${PAGE}`, "#two", null);
+
+			expect(recorded()).toEqual(["menu", "notes"]);
+
+			prepare(`${PAGE}<button id="o" type="button" aria-haspopup="dialog">Help</button>`, "#o");
+
+			expect(recorded()).toEqual(["menu", "notes"]);
+
+			locateScript("#t", STASH_KEY);
+
+			expect(recorded()).toEqual([]);
+		});
+	});
+
+	describe("verifyScript", () => {
+		it("reports others when one is collapsed now, after the kind's own checks and before focus", () => {
+			const before = prepare();
+			byId("t").setAttribute("aria-expanded", "true");
+			byId("ship").hidden = false;
+			collapse("menu");
+			byId("t").focus();
+
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([
+				"expanded",
+				"panel",
+				"others",
+				"focus",
+			]);
+		});
+
+		it("takes one with no aria-expanded, or another value, as collapsed", () => {
+			const before = prepare();
+			byId("menu").removeAttribute("aria-expanded");
+
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["others"]);
+
+			byId("menu").setAttribute("aria-expanded", "TRUE");
+
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["others"]);
+		});
+
+		it("ignores one that has left the document or is not rendered, and one expanded since the snapshot", () => {
+			const before = prepare(
+				`${PAGE}<button id="late" type="button" aria-expanded="false">Late</button>`,
+			);
+			collapse("menu");
+			byId("menu").remove();
+			collapse("notes");
+			byId("notes").hidden = true;
+			byId("late").setAttribute("aria-expanded", "true");
+			collapse("late");
+
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+		});
+
+		it("ignores the accordion a page renders afresh, as the element recorded has left the document", () => {
+			const before = prepare();
+			const fresh = byId("menu").cloneNode(true) as Element;
+			fresh.setAttribute("aria-expanded", "false");
+			byId("menu").replaceWith(fresh);
+
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+		});
+
+		it.each<[string, string, string, () => void, string[]]>([
+			[
+				"a tab",
+				`${TABLIST}${PAGE}`,
+				"#two",
+				() => selectTab("two"),
+				["selected", "panel", "others", "focus"],
+			],
+			[
+				"a dialog",
+				`${PAGE}<div id="app"><button id="o" type="button" aria-haspopup="dialog">Help</button></div>`,
+				"#o",
+				() => {
+					byId("o").setAttribute("aria-expanded", "true");
+					mountDialog("help");
+					byId("app").setAttribute("aria-hidden", "true");
+				},
+				["expanded", "dialog", "background", "others", "focus"],
+			],
+		])("reports others for %s too, in the same place", (_name, html, selector, leave, expected) => {
+			const before = prepare(html, selector);
+			leave();
+			collapse("menu");
+			byId("t").focus();
+
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(expected);
+		});
+	});
+
+	describe("reopenOthersScript", () => {
+		it("clicks each one collapsed since the snapshot, once, and resolves to how many", async () => {
+			const before = prepare();
+			const clicks = clicksOn("menu", "notes");
+			collapse("menu");
+
+			expect(await reopen()).toBe(1);
+			expect(clicks).toEqual({ menu: 1 });
+			expect(reopenedScript(STASH_KEY)).toBe(true);
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
+		});
+
+		it("clicks a frame after nothing moves at the soonest, as a library can learn late that a transition ended", async () => {
+			prepare();
+			const frames = vi.spyOn(window, "requestAnimationFrame");
+			let framesAtClick = -1;
+			byId("menu").addEventListener("click", () => {
+				framesAtClick = frames.mock.calls.length;
+			});
+			collapse("menu");
+
+			expect(await reopen()).toBe(1);
+			expect(framesAtClick).toBe(1);
+		});
+
+		it("leaves alone one that has left the document or is not rendered", async () => {
+			prepare();
+			const clicks = clicksOn("menu", "notes");
+			collapse("menu");
+			collapse("notes");
+			byId("notes").hidden = true;
+			const menu = byId("menu");
+			menu.remove();
+
+			expect(await reopen()).toBe(0);
+			expect(clicks).toEqual({});
+			document.body.append(menu);
+		});
+
+		it.each<[string, string, (menu: HTMLElement) => void]>([
+			[
+				"a link to another page",
+				'<a id="menu" href="/other" aria-expanded="true">Menu</a>',
+				() => {},
+			],
+			[
+				"inside a link to another page",
+				'<a href="/other"><span id="menu" role="button" tabindex="0" aria-expanded="true">Menu</span></a>',
+				() => {},
+			],
+			[
+				"a submit button",
+				'<form><button id="menu" aria-expanded="true">Menu</button></form>',
+				() => {},
+			],
+			[
+				"a reset button",
+				'<form><button id="menu" type="reset" aria-expanded="true">Menu</button></form>',
+				() => {},
+			],
+			[
+				"named for an action",
+				'<button id="menu" type="button" aria-expanded="true">Delete account</button>',
+				() => {},
+			],
+			[
+				"disabled since",
+				'<button id="menu" type="button" aria-expanded="true">Menu</button>',
+				(menu) => menu.setAttribute("disabled", ""),
+			],
+			[
+				"aria-disabled since",
+				'<button id="menu" type="button" aria-expanded="true">Menu</button>',
+				(menu) => menu.setAttribute("aria-disabled", "true"),
+			],
+			[
+				"inert since",
+				'<div id="wrap"><button id="menu" type="button" aria-expanded="true">Menu</button></div>',
+				() => byId("wrap").setAttribute("inert", ""),
+			],
+			[
+				"behind a modal dialog shown since",
+				'<div id="wrap"><button id="menu" type="button" aria-expanded="true">Menu</button></div>',
+				() => {
+					document.body.insertAdjacentHTML(
+						"beforeend",
+						'<div id="modal" role="dialog" aria-modal="true" aria-label="Cookies">Cookies</div>',
+					);
+					coverCentre("modal");
+				},
+			],
+		])("never clicks one that is %s, which the check reports", async (_name, menu, change) => {
+			const before = prepare(`${TRIGGER}${menu}`);
+			const clicks = clicksOn("menu");
+			collapse("menu");
+			change(byId("menu"));
+
+			expect(recorded()).toEqual(["menu"]);
+			expect(await reopen()).toBe(0);
+			expect(clicks).toEqual({});
+			expect(verifyScript(STASH_KEY, before, TOLERANCE_PX)).toEqual(["others"]);
+		});
+
+		it("takes the caller's pattern for names", async () => {
+			prepare();
+			const clicks = clicksOn("menu");
+			collapse("menu");
+
+			expect(await reopenOthersScript(STASH_KEY, LIMIT_MS, "\\bmenu\\b")).toBe(0);
+			expect(clicks).toEqual({});
+		});
+
+		it.each<[string, string, () => void]>([
+			["none was recorded", TOGGLE_PAGE, () => {}],
+			["none was collapsed", PAGE, () => {}],
+			[
+				"none may be clicked",
+				PAGE,
+				() => {
+					collapse("menu");
+					byId("menu").setAttribute("disabled", "");
+				},
+			],
+		])("resolves at once, waiting for no frame, when %s", async (_name, html, change) => {
+			prepare(html, "[aria-controls=ship]");
+			change();
+			animateFor("ship", LIMIT_MS);
+			const frames = vi.spyOn(window, "requestAnimationFrame");
+			const startedAt = performance.now();
+
+			expect(await reopen()).toBe(0);
+			expect(frames).not.toHaveBeenCalled();
+			expect(performance.now() - startedAt).toBeLessThan(LATE_MS);
+		});
+
+		it.each([
+			["the control's surface", "ship"],
+			["what the collapsed one controls", "menu-list"],
+		])("waits for %s to stop moving before the click", async (_name, id) => {
+			prepare();
+			let clickedAfter = -1;
+			const startedAt = performance.now();
+			byId("menu").addEventListener("click", () => {
+				clickedAfter = performance.now() - startedAt;
+			});
+			collapse("menu");
+			animateFor(id, LATE_MS);
+
+			expect(await reopen()).toBe(1);
+			expect(clickedAfter).toBeGreaterThanOrEqual(LATE_MS - 1);
+			expect(clickedAfter).toBeLessThan(LIMIT_MS);
+		});
+
+		it("does not wait for what an expanded control left alone controls", async () => {
+			prepare();
+			collapse("menu");
+			animateFor("notes-panel", LIMIT_MS);
+			const startedAt = performance.now();
+
+			expect(await reopen()).toBe(1);
+			expect(performance.now() - startedAt).toBeLessThan(LATE_MS);
+		});
+
+		it("clicks once the limit is spent, though it still moves", async () => {
+			prepare();
+			const clicks = clicksOn("menu");
+			collapse("menu");
+			animateFor("menu-list", LIMIT_MS * 2);
+			const startedAt = performance.now();
+
+			expect(await reopenOthersScript(STASH_KEY, LATE_MS, DEFAULT_RISKY_NAME_PATTERN)).toBe(1);
+			expect(performance.now() - startedAt).toBeGreaterThanOrEqual(LATE_MS - 1);
+			expect(performance.now() - startedAt).toBeLessThan(LIMIT_MS);
+			expect(clicks).toEqual({ menu: 1 });
+		});
+
+		it("leaves alone one the page expanded again, or made unsafe, while it waited", async () => {
+			prepare();
+			const clicks = clicksOn("menu", "notes");
+			collapse("menu");
+			collapse("notes");
+			animateFor("ship", LATE_MS);
+			setTimeout(() => {
+				byId("menu").setAttribute("aria-expanded", "true");
+				byId("notes").setAttribute("disabled", "");
+			}, LATE_MS / 2);
+
+			expect(await reopen()).toBe(0);
+			expect(clicks).toEqual({});
+		});
+	});
+
+	describe("reopenedScript", () => {
+		it("says whether each one clicked is expanded, ignoring one gone or not rendered", async () => {
+			prepare();
+			byId("menu").addEventListener("click", () => {});
+			collapse("menu");
+			collapse("notes");
+
+			expect(await reopen()).toBe(2);
+			expect(reopenedScript(STASH_KEY)).toBe(false);
+
+			byId("menu").setAttribute("aria-expanded", "true");
+
+			expect(reopenedScript(STASH_KEY)).toBe(false);
+
+			byId("notes").hidden = true;
+
+			expect(reopenedScript(STASH_KEY)).toBe(true);
+		});
+	});
+
+	describe("settleReopenedScript", () => {
+		it.each([
+			["the one clicked", "menu"],
+			["what it controls", "menu-list"],
+		])("waits while %s moves", async (_name, id) => {
+			prepare();
+			collapse("menu");
+			await reopen();
+			animateFor(id, LATE_MS);
+			const startedAt = performance.now();
+			await settleReopenedScript(STASH_KEY, LIMIT_MS);
+			const waited = performance.now() - startedAt;
+
+			expect(waited).toBeGreaterThanOrEqual(LATE_MS - 1);
+			expect(waited).toBeLessThan(LIMIT_MS);
+		});
+
+		it("waits for nothing when none was clicked", async () => {
+			prepare();
+			animateFor("menu-list", LIMIT_MS);
+			const startedAt = performance.now();
+			await settleReopenedScript(STASH_KEY, LIMIT_MS);
+
+			expect(performance.now() - startedAt).toBeLessThan(LATE_MS);
+		});
+	});
+
+	it("runs from its own source, as the page receives it", async () => {
+		const [locate, snapshot, reopenOthers, reopened, settle, verify] = [
+			locateScript,
+			snapshotScript,
+			reopenOthersScript,
+			reopenedScript,
+			settleReopenedScript,
+			verifyScript,
+		].map((script) => new Function(`return (${script.toString()});`)());
+		document.body.innerHTML = PAGE;
+		byId("search").focus();
+		clicksOn("menu");
+
+		locate("#t", STASH_KEY);
+		const before = snapshot(STASH_KEY);
+		collapse("menu");
+		expect(verify(STASH_KEY, before, TOLERANCE_PX)).toEqual(["others"]);
+		expect(await reopenOthers(STASH_KEY, LIMIT_MS, DEFAULT_RISKY_NAME_PATTERN)).toBe(1);
+		expect(reopened(STASH_KEY)).toBe(true);
+		await settle(STASH_KEY, LIMIT_MS);
+		expect(verify(STASH_KEY, before, TOLERANCE_PX)).toEqual([]);
 	});
 });

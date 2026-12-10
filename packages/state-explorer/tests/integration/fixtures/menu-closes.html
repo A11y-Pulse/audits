@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A menu that closes on a click outside it</title>
+<style>
+	.collapse:not(.show) { display: none; }
+	.collapsing { height: 0; overflow: hidden; transition: height 350ms ease; }
+</style>
+<script src="tabs.js"></script>
+<script src="dialogs.js"></script>
+</head><body>
+<button id="menu-toggle" type="button" data-toggle="collapse" aria-expanded="true" aria-controls="menu">Account</button>
+<div id="menu" class="collapse show"><ul><li><a href="#profile">Profile</a></li><li><a href="#settings">Settings</a></li></ul></div>
+<div role="tablist" aria-label="Product">
+	<button id="tab-1" type="button" role="tab" aria-selected="true" aria-controls="panel-1">Overview</button>
+	<button id="tab-2" type="button" role="tab" aria-selected="false" aria-controls="panel-2" tabindex="-1">Specs</button>
+</div>
+<div id="panel-1" role="tabpanel" aria-labelledby="tab-1"><p>Overview</p></div>
+<div id="panel-2" role="tabpanel" aria-labelledby="tab-2" hidden><p>Specs</p></div>
+<button id="help-opener" type="button" aria-haspopup="dialog" aria-controls="help">Help</button>
+<dialog id="help" aria-labelledby="help-title"><h2 id="help-title">Help</h2><p>Ask us anything.</p></dialog>
+<script src="one-open.js"></script>
+<script>
+	opensModal(document.getElementById("help-opener"), document.getElementById("help"));
+
+	// The menu collapses on a click anywhere outside it, as menus do, so the click that selects a
+	// tab or opens the dialog collapses it. Like the accordion, it ignores a click while it moves.
+	document.addEventListener("click", (event) => {
+		const menu = document.getElementById("menu");
+
+		if (menu.classList.contains("show") && !event.target.closest("#menu, #menu-toggle")) {
+			togglePanel(menu);
+		}
+	});
+</script>
+</body></html>

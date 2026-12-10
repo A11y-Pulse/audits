@@ -5,7 +5,11 @@ import {
 	RequestBlockingUnavailableError,
 	unsafeRequest,
 } from "@a11y-pulse/browser-adaptor";
-import { nextPaintScript, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
+import {
+	DEFAULT_RISKY_NAME_PATTERN,
+	nextPaintScript,
+	truncateHtml,
+} from "@a11y-pulse/browser-adaptor/dom";
 import {
 	activateScript,
 	dismissScript,
@@ -16,8 +20,11 @@ import {
 	prepareCloseScript,
 	putBackScript,
 	releaseScript,
+	reopenedScript,
+	reopenOthersScript,
 	restoreFocusAndScrollScript,
 	restoreUrlScript,
+	settleReopenedScript,
 	settleSurfaceScript,
 	snapshotScript,
 	stateScript,
@@ -139,9 +146,9 @@ const CLOSE_STEPS: Readonly<Record<ControlKind, readonly CloseStep[]>> = {
 
 /** The checks each kind's restoration is verified by, in report order, all reported when verifying throws. */
 const CHECKS_BY_KIND: Readonly<Record<ControlKind, readonly RestoreMismatch[]>> = {
-	disclosure: ["expanded", "panel", "focus", "scroll", "url"],
-	tab: ["selected", "panel", "focus", "scroll", "url"],
-	dialog: ["expanded", "dialog", "background", "focus", "scroll", "url"],
+	disclosure: ["expanded", "panel", "others", "focus", "scroll", "url"],
+	tab: ["selected", "panel", "others", "focus", "scroll", "url"],
+	dialog: ["expanded", "dialog", "background", "others", "focus", "scroll", "url"],
 };
 
 /** Whether the control shows its surface. A dialog shows it whatever its trigger says. */
@@ -516,10 +523,12 @@ async function exploreHeld<T>(
 				} catch {}
 			}
 
+			const putBack = last !== null && closed(last);
+
 			// A library can lift what a dialog locked behind it, and move focus, a while after the
 			// dialog stops being shown, and render the first tab's panel a while after it is selected
 			// again. A control left open is not waited for.
-			if (kind !== "disclosure" && last && closed(last)) {
+			if (kind !== "disclosure" && putBack) {
 				try {
 					await pollState(
 						async () =>
@@ -532,6 +541,25 @@ async function exploreHeld<T>(
 					// scan would otherwise see.
 					if (kind === "tab") {
 						await adaptor.evaluate(settleSurfaceScript, STASH_KEY, SETTLE_SURFACE_MS, "restorer");
+					}
+				} catch {}
+			}
+
+			// Opening the control can collapse another, as an accordion that keeps one item open does.
+			// Each one the explorer may click is expanded again, and given time to settle, as the next
+			// control's click could be ignored while it grows.
+			if (putBack) {
+				try {
+					const clicked = await adaptor.evaluate(
+						reopenOthersScript,
+						STASH_KEY,
+						SETTLE_SURFACE_MS,
+						DEFAULT_RISKY_NAME_PATTERN,
+					);
+
+					if (clicked > 0) {
+						await pollState(() => adaptor.evaluate(reopenedScript, STASH_KEY), Boolean);
+						await adaptor.evaluate(settleReopenedScript, STASH_KEY, SETTLE_SURFACE_MS);
 					}
 				} catch {}
 			}

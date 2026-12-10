@@ -184,6 +184,57 @@ describe("disclosureOperabilityToAxe", () => {
 		expect(output.incomplete[0]?.nodes[0]?.failureSummary).toContain("was left open");
 	});
 
+	it("names the other control it collapsed and left collapsed, without saying it was left open", () => {
+		const output = disclosureOperabilityToAxe(
+			result({
+				needsReview: [
+					trigger({
+						signals: ["pointer-only-close"],
+						restored: false,
+						leftCollapsed: ["#basket-toggle"],
+					}),
+				],
+			}),
+		);
+		const summary = output.incomplete[0]?.nodes[0]?.failureSummary;
+
+		expect(summary).toBe(
+			"Once opened with the keyboard, only a click closed this control again. Check that the same key or Escape closes it. Operating this control collapsed another, #basket-toggle, which could not be expanded again and was left collapsed.",
+		);
+		expect(summary).not.toContain("left open");
+	});
+
+	it("names every other control it left collapsed", () => {
+		const output = disclosureOperabilityToAxe(
+			result({
+				failed: [
+					trigger({
+						signals: ["state-not-exposed"],
+						restored: false,
+						leftCollapsed: ["#a", "#b", "#c"],
+					}),
+				],
+			}),
+		);
+
+		expect(output.violations[0]?.nodes[0]?.failureSummary).toContain(
+			"Operating this control collapsed others, #a, #b and #c, which could not be expanded again and were left collapsed.",
+		);
+	});
+
+	it("keeps a control that works as a pass when only another it collapsed was left changed", () => {
+		const output = disclosureOperabilityToAxe(
+			result({ passed: [trigger({ restored: false, leftCollapsed: ["#basket-toggle"] })] }),
+		);
+		const node = output.passes[0]?.nodes[0];
+
+		expect(node).not.toHaveProperty("failureSummary");
+		expect(node?.any[0]?.data).toMatchObject({
+			restored: false,
+			leftCollapsed: ["#basket-toggle"],
+		});
+	});
+
 	it("attaches what each key press changed as evidence", () => {
 		const item = trigger({ signals: ["state-not-exposed"] });
 		const output = disclosureOperabilityToAxe(result({ failed: [item] }));

@@ -102,7 +102,7 @@ A tab must not have `aria-selected="true"`, and the explorer must be able to put
 
 A dialog opener must not have `aria-expanded="true"`, and the element it names must not be shown. Otherwise its dialog is `already-open`. The element an opener names is the first dialog element its `aria-controls` names, else the element its `commandfor` names, else the first element its `aria-controls` names. So with `aria-controls="toolbar help"`, where `help` is a dialog, the opener names `help`, and a toolbar on show does not make it `already-open`.
 
-The disclosure audit uses the same link and form checks. The explorer skips the audit's risky-name check because you select the control explicitly.
+The disclosure audit uses the same link and form checks. The explorer skips the audit's risky-name check because you select the control explicitly. It does apply it to another control that it expands again once yours is put back, as nobody chose that one. See [Restoration](#restoration).
 
 The explorer opens a disclosure or a dialog, and closes a disclosure, with `element.click()`. To select a tab, it sends `pointerdown`, `mousedown`, `pointerup` and `mouseup` for the left button at the tab's centre, then calls `element.click()`. Some libraries select a tab on `mousedown` and have no click handler, such as Radix. The explorer sends no key presses except Escape to close a dialog, and does not focus the trigger. Use the disclosure audit to check keyboard operation.
 
@@ -144,6 +144,7 @@ The explorer never reloads. Before activating the control it records:
 - for a dialog, which dialog elements are shown already, and which elements match `:popover-open`
 - for a dialog, whether its opener sits in a modal dialog
 - for a dialog, what it could lock behind it: the `inert`, `aria-hidden` and `data-aria-hidden` of each element child of `body`, and the computed `overflow-x`, `overflow-y` and `pointer-events` of `html` and `body`
+- for every kind, each other element in the main document that has `aria-expanded="true"` and is rendered, held by reference
 - the focused element
 - the window's scroll position
 - the URL
@@ -163,6 +164,8 @@ A dialog is closed once no dialog is shown that was not shown before the click, 
 
 Once a dialog is closed, the explorer waits up to one second more for the page behind it to be unlocked: for what the `background` check looks at to be as it was before the click. A library can unlock the page, and move focus, a while after the dialog has gone. Bootstrap 5.3's modal, for one, hides itself about 155ms after Escape, and only unlocks `body` and focuses its opener about 155ms after that, once its backdrop has faded. Focus, scroll and the URL are put back after this wait, so the library's late focus does not undo them. A page that never unlocks is still reported as `background`.
 
+Opening a control can collapse another. An accordion that keeps one item open, such as Bootstrap's, closes the open item, and a menu can close on a click anywhere outside it, such as the click that selects a tab or opens a dialog. So once the control is put back, and before focus is, the explorer looks at each element it recorded with `aria-expanded="true"`. One that is still in the document and rendered but no longer has `aria-expanded="true"` was collapsed. The explorer clicks it once, with `element.click()`, to expand it again. It only does so when the element meets the conditions every kind must meet in [Which controls it opens](#which-controls-it-opens), and when its name does not match `DEFAULT_RISKY_NAME_PATTERN`, as nobody chose it. Before clicking, it waits up to 500ms (`SETTLE_SURFACE_MS`) while a finite animation or transition runs on the control's panel or dialog, which can read as closed while it still moves, or on what the collapsed element's `aria-controls` names. Then it waits one frame more, as a page can learn that a transition ended a frame after it stopped. Bootstrap's collapse ignores a click while its panel moves, and an accordion can ignore one while another of its items moves. Then it waits up to one second for each element it clicked to have `aria-expanded="true"`, and up to 500ms more while that element or what it controls is moving, so the next control's click and scan do not meet a panel still growing. A request one of these clicks sends belongs to the control's window. Nothing here is done for a control left open, and a control that collapsed nothing costs no wait.
+
 A library can move focus later still. Radix's dialog unlocks the page as it closes and focuses its trigger from a `setTimeout(0)` afterwards, and Bootstrap's offcanvas that locks nothing focuses its opener once it has slid out. So after a tab or a dialog, once the quiet period below has passed, the explorer looks at focus again. If it is not where it was put back, the explorer puts focus and scroll back once more, the scroll as a late `focus()` can move it, and waits the quiet period again. It does this once: a page that moves focus again within that time is reported as `focus`. After a disclosure, focus is put back once, as before.
 
 If the page changed the URL without leaving the document, such as a tab that writes `#specs` or `?tab=specs` with `history`, the explorer puts the URL back with `history.replaceState`. It restores focus with `preventScroll`, or blurs the active element if nothing had focus. After a dialog, focus goes back to where it was before the click, which is usually `body`, not to the trigger. After a tab or a dialog, if the element that had focus has left the document, such as a field in a tab panel that unmounted, the explorer blurs the active element and expects focus on `body`. It restores the scroll position even on pages that use smooth scrolling.
@@ -176,6 +179,7 @@ After the next paint, the explorer keeps blocking requests for another 100ms to 
 | `panel` | disclosure, tab | Whether the panel is rendered. For a tab, a panel that is not in the document counts as hidden, and the panel of the tab selected before must be rendered again if it was |
 | `dialog` | dialog | A dialog is still shown: the dialog itself, or any dialog element that was not shown before the click. Or a popover opened since the click is still open. Or a dialog element that was shown before the click, and still just before the first close step, is not shown now, such as a chat widget that the Escape closed too. One that hid by itself before then, such as a greeting on a timer, is not reported |
 | `background` | dialog | Something the dialog locked is still locked. An element child of `body` from before the click has another `inert`, `aria-hidden` or `data-aria-hidden`, or `html` or `body` has another computed `overflow-x`, `overflow-y` or `pointer-events`. Elements added since, such as an empty portal root left behind, are not checked. Nor is the child of `body` that holds the dialog, which a library can hide with `aria-hidden` as it closes the dialog |
+| `others` | all | An element other than the trigger that had `aria-expanded="true"` and was rendered before the click is in the document and rendered without `aria-expanded="true"`, such as an accordion item the control closed that the explorer could not, or may not, expand again. One that has left the document or is no longer rendered is not reported |
 | `focus` | all | The focused element |
 | `scroll` | all | The scroll position, by more than 1 pixel |
 | `url` | all | The URL |
@@ -210,6 +214,7 @@ type ExplorationResult<T> = {
       | "panel"
       | "dialog"
       | "background"
+      | "others"
       | "focus"
       | "scroll"
       | "url"
@@ -581,6 +586,11 @@ A control the time limit reached before it was found gets `time-limit`, with cov
 - The `background` check only looks at the `inert`, `aria-hidden` and `data-aria-hidden` of the element children of `body`, and the computed `overflow-x`, `overflow-y` and `pointer-events` of `html` and `body`. A lock set deeper in the page, or in another way, is not seen.
 - The scan covers the whole page. A carousel or late-loading widget can produce findings while the panel is open.
 - The explorer leaves nested disclosures alone.
+- An element the page has rendered afresh since the snapshot, as an accordion that redraws its items does, has left the document and is not followed. If its replacement is collapsed, that is not reported. Nor is a control in a shadow root that the exploration collapsed, as only the main document is recorded.
+- A control the exploration collapsed that the explorer may not click, such as a link that leaves the page, a submit button, a disabled control or one named for an action, is left collapsed and reported as `others`, which stops the loop.
+- The name check on a control the exploration collapsed uses the default English pattern, `DEFAULT_RISKY_NAME_PATTERN`. A `riskyNamePattern` passed to `discoverControls` does not apply to it.
+- A control nested in a panel that the exploration collapsed is not clicked. If it is collapsed once that panel is open again, it is reported as `others`.
+- The explorer cannot tell a control the exploration collapsed from one the page collapsed by itself in that time, such as an accordion that moves on by a timer. It expands that one again too, or reports it as `others`.
 - A second exploration on the same adaptor or page throws before clicking.
 - Only one member of each group is opened. A problem that is only in another member's panel is missed.
 - A tab's signature holds its position in its tablist. Adding, removing or reordering tabs moves the signatures of the tabs after the change, and a signature can pass to another tab. A finding stored under the old signature can then look fixed.

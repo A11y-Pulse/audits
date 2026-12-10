@@ -669,6 +669,17 @@ describe("stateExplorerToAxe", () => {
 			"After restoration, these values still differed: aria-expanded, which tab is selected, whether a dialog is shown, the page behind the dialog (inert, aria-hidden, overflow or pointer-events), the URL. The report includes findings from the partial scan.",
 		);
 	});
+
+	it("names other controls the control collapsed and left collapsed", () => {
+		const [summary] = summaries(
+			toAxe(exploration({ restoration: { restored: false, mismatches: ["others", "focus"] } }))
+				.incomplete,
+		);
+
+		expect(summary).toBe(
+			"After restoration, these values still differed: aria-expanded on other controls it collapsed (such as another accordion item), focus. The report includes findings from the partial scan.",
+		);
+	});
 });
 
 const SECOND_STEP: ReproductionStep = {

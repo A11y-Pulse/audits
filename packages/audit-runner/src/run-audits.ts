@@ -814,9 +814,14 @@ function disclosuresLeftChanged(result: DisclosureOperabilityResult): string | u
 		return undefined;
 	}
 
+	// A trigger that collapsed others it could not expand again may have been put back itself.
 	const leftChanged = [...result.failed, ...result.needsReview, ...result.passed]
 		.filter((trigger) => !trigger.restored)
-		.map((trigger) => trigger.selector);
+		.map((trigger) =>
+			trigger.leftCollapsed === undefined
+				? trigger.selector
+				: `${trigger.leftCollapsed.join(", ")} (collapsed by ${trigger.selector})`,
+		);
 
 	return leftChanged.length === 0
 		? undefined

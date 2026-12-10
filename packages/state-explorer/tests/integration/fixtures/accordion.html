@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>An accordion that keeps one item open, as Bootstrap's does</title>
+<style>
+	.collapse:not(.show) { display: none; }
+	.collapsing { height: 0; overflow: hidden; transition: height 350ms ease; }
+	.vanish .collapsing.hiding { visibility: hidden; }
+	.card { padding: 1rem; }
+</style>
+</head><body>
+<form id="settings" action="/saved"></form>
+<div id="acc" class="accordion">
+	<h2><button id="b1" class="item" type="button" data-toggle="collapse" aria-expanded="true" aria-controls="one">Item 1</button></h2>
+	<div id="one" class="collapse show" data-parent="#acc"><div class="card"><p>One</p><p>Line two</p><input name="one"></div></div>
+	<h2><button id="b2" class="item collapsed" type="button" data-toggle="collapse" aria-expanded="false" aria-controls="two">Item 2</button></h2>
+	<div id="two" class="collapse" data-parent="#acc"><div class="card"><p>Two</p><p>Line two</p><p>Line three</p><input name="two"></div></div>
+	<h2><button id="b3" class="item collapsed" type="button" data-toggle="collapse" aria-expanded="false" aria-controls="three">Item 3</button></h2>
+	<div id="three" class="collapse" data-parent="#acc"><div class="card"><p>Three</p><input name="three"></div></div>
+</div>
+<button id="notes-toggle" type="button" data-toggle="collapse" aria-expanded="true" aria-controls="notes">Notes</button>
+<div id="notes" class="collapse show"><div class="card">Notes</div></div>
+<button id="other" type="button" data-toggle="collapse" aria-expanded="false" aria-controls="other-panel">Other</button>
+<div id="other-panel" class="collapse"><div class="card"><p>Other</p><input name="other"></div></div>
+<script src="one-open.js"></script>
+<script>
+	// `?first=` makes Item 1's toggle one the explorer may not click: a link to another page, a
+	// submit button, one named "Delete account", or one disabled once its item has collapsed.
+	const first = document.getElementById("b1");
+
+	switch (new URLSearchParams(location.search).get("first")) {
+		case "link": {
+			const link = document.createElement("a");
+
+			for (const { name, value } of first.attributes) {
+				link.setAttribute(name, value);
+			}
+
+			link.removeAttribute("type");
+			link.href = "/elsewhere.html";
+			link.textContent = first.textContent;
+			first.replaceWith(link);
+			break;
+		}
+		case "submit":
+			first.type = "submit";
+			first.setAttribute("form", "settings");
+			break;
+		case "risky":
+			first.textContent = "Delete account";
+			break;
+		case "disabled":
+			document.getElementById("one").addEventListener("hidden", () => {
+				first.disabled = true;
+			});
+			break;
+	}
+</script>
+</body></html>
