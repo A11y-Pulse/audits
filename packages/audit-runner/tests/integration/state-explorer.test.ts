@@ -508,11 +508,11 @@ describeEachEngine<AuditAdaptors>(
 
 			try {
 				await load(page, "kitchen-sink.html");
-				const baseline = await runAllAudits(page.adaptor, { skip: [MOVING_CONTENT_AUDIT_ID] });
+				const baseline = await runAllAudits(page.adaptor, { skip: EXPLORER_ONLY });
 
 				await load(page, "state-explorer/shipping.html");
 				const evaluate = vi.spyOn(page.adaptor.browser, "evaluate");
-				const result = await runAllAudits(page.adaptor, { skip: [MOVING_CONTENT_AUDIT_ID] });
+				const result = await runAllAudits(page.adaptor, { skip: EXPLORER_ONLY });
 
 				expect(entries(result, STATE_EXPLORER_AUDIT_ID)).toEqual([]);
 				expect(nodesWithReproduce(result)).toEqual([]);
@@ -591,7 +591,7 @@ describeEachEngine<AuditAdaptors>(
 
 			try {
 				await load(page, "state-explorer/faq.html");
-				const result = await autoExplore(page, {});
+				const result = await autoExplore(page, {}, { skip: EXPLORER_ONLY });
 				const faq = nodesOf(result, "label");
 				const shipping = nodesOf(result, "image-alt");
 				const explored = explorerNodes(result);
@@ -629,7 +629,9 @@ describeEachEngine<AuditAdaptors>(
 
 				for (let run = 0; run < 3; run++) {
 					await load(page, "state-explorer/faq.html");
-					const explored = explorerNodes(await autoExplore(page, { max: 1 }));
+					const explored = explorerNodes(
+						await autoExplore(page, { max: 1 }, { skip: EXPLORER_ONLY }),
+					);
 
 					expect(explored.map(({ data }) => data.coverage.groupSignature)).toEqual([
 						expected!.groupSignature,
@@ -652,7 +654,7 @@ describeEachEngine<AuditAdaptors>(
 				const exploredGroups = async (discover: StateExplorerDiscoverOptions) => {
 					await load(page, "state-explorer/faq.html");
 
-					return explorerNodes(await autoExplore(page, discover)).map(
+					return explorerNodes(await autoExplore(page, discover, { skip: EXPLORER_ONLY })).map(
 						({ data }) => data.coverage.groupSignature,
 					);
 				};
@@ -679,10 +681,11 @@ describeEachEngine<AuditAdaptors>(
 				const kept = FAQ_NAMES.find((name) => name !== lowestHash(FAQ_NAMES))!;
 				const representative = async (name: string) => {
 					await load(page, "state-explorer/faq.html");
-					const result = await autoExplore(page, {
-						max: 2,
-						previousRepresentatives: { [faq]: name },
-					});
+					const result = await autoExplore(
+						page,
+						{ max: 2, previousRepresentatives: { [faq]: name } },
+						{ skip: EXPLORER_ONLY },
+					);
 
 					return reproduceOf(nodesOf(result, "label")[0])?.name;
 				};
@@ -806,6 +809,7 @@ describeEachEngine<AuditAdaptors>(
 					page,
 					{ max: 1 },
 					{
+						skip: EXPLORER_ONLY,
 						stateExplorer: { allow: SELECTOR, discover: { max: 1 } },
 					},
 				);
@@ -829,10 +833,10 @@ describeEachEngine<AuditAdaptors>(
 				await load(page, "state-explorer/faq.html");
 				const evaluate = vi.spyOn(page.adaptor.browser, "evaluate");
 				await runAllAudits(page.adaptor, {
-					skip: [MOVING_CONTENT_AUDIT_ID],
+					skip: EXPLORER_ONLY,
 					stateExplorer: { allow: SELECTOR },
 				});
-				await runAllAudits(page.adaptor, { skip: [MOVING_CONTENT_AUDIT_ID] });
+				await runAllAudits(page.adaptor, { skip: EXPLORER_ONLY });
 
 				expect(evaluate.mock.calls.some(([fn]) => fn.name === "discoverScript")).toBe(false);
 			} finally {
@@ -994,7 +998,7 @@ describeEachEngine<AuditAdaptors>(
 					["state-explorer/help-dialog.html", "#question", helpOpened],
 				] as const) {
 					await load(page, fixture);
-					const result = await autoExplore(page, {});
+					const result = await autoExplore(page, {}, { skip: EXPLORER_ONLY });
 					const explored = explorerNodes(result);
 
 					expect(
