@@ -470,7 +470,7 @@ describeEachEngine<AuditAdaptors>(
 
 			const result = await runAllAudits(
 				{ ...page.adaptor, reflow },
-				{ ...NO_WATCHING, focusAppearance: { skipStyleCheck: true }, maxDuration: 20_000 },
+				{ ...NO_WATCHING, focusAppearance: { skipStyleCheck: true }, maxDuration: 10_000 },
 			);
 
 			const failures = failedAudits(result);
@@ -481,7 +481,7 @@ describeEachEngine<AuditAdaptors>(
 
 			for (const id of [KEYBOARD_TRAP_AUDIT_ID, DISCLOSURE_OPERABILITY_AUDIT_ID]) {
 				expect(failures.get(id)).toContain(
-					"skipped because the run reached its 20000ms time limit",
+					"skipped because the run reached its 10000ms time limit",
 				);
 			}
 
