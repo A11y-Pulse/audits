@@ -1,5 +1,61 @@
 # @a11y-pulse/audit-runner
 
+## 0.14.0
+
+### Minor Changes
+
+- [#138](https://github.com/A11y-Pulse/audits/pull/138) [`23072ed`](https://github.com/A11y-Pulse/audits/commit/23072ed00698c0679ab358a613341af2697b4ee8) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - The runner can now explore tabs and dialogs as well as collapsed disclosures. Pass `--explore-kinds` with `--explore-auto`, or `stateExplorer.discover.kinds` to `runAllAudits`, to choose the kinds it finds: `disclosure`, `tab` and `dialog`. Tabs and dialogs are opt-in: without `kinds`, the runner finds, picks and opens the same disclosures as before. `stateExplorer.discover` also takes `maxTabsPerTablist`, 8 by default. An empty or unknown kind, or a `maxTabsPerTablist` that is not a whole number of 1 or more, throws a `RangeError` before any audit runs. Dialogs are opened after every other control the runner picked, because a dialog it cannot close stops the controls after it.
+  
+  With `dialog` among the kinds, the disclosure audit is kept off every control the explorer would take for a dialog opener, picked or not, and lists each one as `excluded`, so in such a run those controls are not checked for keyboard operation. The disclosure audit runs first and operates every control with `aria-expanded`, a Radix `DialogTrigger` included, and a modal dialog it opens and cannot close, such as one that keeps focus and ignores Escape, would leave the page changed and make exploring inconclusive. If the openers cannot be listed, the runner warns through `onWarning` and the disclosure audit operates them as it does without `dialog`. Without `dialog`, the disclosure audit gets exactly the options it got before.
+  
+  Whenever it explores, whether it finds its controls or is given one, the runner warns through `onWarning` when a tablist has another tab selected than at page load, as the keyboard audits leave it where focusing a tab selects it, and as a page can do itself. The warning names the tab selected now: its panel was not checked at load, and it is not opened. Where another audit changed the selection, running with the other audits skipped lets the explorer check that panel. A tablist the page has rendered afresh since load is compared as the tablist now in its place among the page's tablists, when that has as many tabs.
+  
+  `--explore` and `stateExplorer.allow` now explore the control as the kind its markup says: an element whose `role` is `tab` is selected, a control that says it opens a dialog has its dialog opened and closed again, and anything else is opened as a disclosure. Pass `--explore-kind`, or `allow: { selector, kind }`, to explore it as another kind, such as a button that opens a dialog without saying so. Because the kind of a named control given none is only known once it is found, the progress text for it now says "control" rather than "disclosure".
+  
+  Findings in an opened state are now matched to the ones found at load by element, not by selector. axe-core's selector for an element is the shortest that is unique at that moment, so it can change once a control is open. When the page-load scans finish, the runner keeps a reference in the page to the element of each node they reported, and while each control is open it asks the page whether each node found is one of those elements, or one a control explored earlier revealed. An element that was there at load is no longer reported again with a `reproduce` step because a dialog, or a disclosure that mounts content, gave it a longer selector. Any other element inside what the control opened, its panel or its dialog, is reported with the control's step, so the input in the panel of a tab whose other panels have left the page is no longer dropped because it has the selector, or the markup, the input of another panel had. Outside what the control opened, or for a control whose panel the explorer cannot name, a node at the selector of one reported before whose element has left the page still counts as reported, as before, whatever its markup: the page drew it again, as a countdown, a header mounted again at a breakpoint, a form rendered afresh or tabs rendered afresh do. So for a disclosure with no `aria-controls` or a tab whose panel cannot be found, new content at the selector of an element that has left the page is still not reported. Nodes in frames and shadow roots are still compared by selector. Nothing is written into the page's markup: the references are kept in a property of `window` with a name of its own for each run, which nothing listing the window's properties finds, and are removed when exploring ends. `withStateFindings` takes the page's answers as an optional fourth argument, a map from node to the exported `OpenStateMatch` type, and compares by selector as before without it.
+  
+  While a dialog is open, only the findings inside it are kept. With a modal dialog open, axe-core can report the page behind it, such as `aria-hidden-focus` on content a library hid with `aria-hidden` that can still take focus. A node whose element is not inside the dialog is left out, whether or not it was reported before, and is not reported for any control, so a problem a dialog causes outside itself is not in the results. Nothing is left out this way for a tab or a disclosure, for a node in a frame or a shadow root, or for a dialog the explorer could not name. Such a node's `OpenStateMatch` is the new `outside`, which `withStateFindings` drops.
+  
+  Each `reproduce` step, and the `step` and `coverage` in the `state-explorer` evidence, now has a `kind`. A step that selects a tab has the action `select` and text such as "Select the Specs tab.". The `state-explorer` entry explains the new reasons a control is not opened (`already-selected`, `no-selected-tab`, `already-open`, and `behind-modal` for a control of any kind, a disclosure included, while a modal dialog it is not inside is shown, such as a cookie consent dialog), says how a tab or dialog did not open, and names the new restoration mismatches: `selected`, `dialog` and `background`. For a tab already selected or a dialog already open, it no longer adds that the content was not checked, since that content was on show without the explorer. For a control that is not collapsed, it suggests `--explore-kind dialog` or `kind: "dialog"` in case the control opens a dialog without saying so, unless the control has `aria-expanded="true"`, when it says the control was already expanded, so what it reveals was checked with the rest of the page. It also names `url`, for a page that changed its URL without leaving the document and could not be put back, which any kind of control can cause, a disclosure included. The warning for a tab or dialog that was not put back says "After putting back" rather than "After closing". Discovery's `behind-modal` skips are counted and listed in the `discovery` evidence like the other reasons. The audit's `help` and `description` now cover tabs and dialogs.
+
+### Patch Changes
+
+- [#138](https://github.com/A11y-Pulse/audits/pull/138) [`a3eb49f`](https://github.com/A11y-Pulse/audits/commit/a3eb49fe8a579b368f68ad9da498076299529e3b) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - The disclosure audit now puts back an accordion that keeps one item open. Opening one item of such an accordion, such as Bootstrap's with `data-bs-parent`, collapses the item that was open, and closing it again opens nothing. Once the operated trigger is back, the audit expands the other one again, the way it puts any trigger back, after the panels have stopped moving. It only does this for a trigger it would operate itself, and never for one it skipped. Before, it reported the operated item as `not-restored` and left the page changed, so the runner explored nothing on the page.
+  
+  When the other trigger cannot be expanded again, the operated trigger keeps the verdict it would have had without it, `restored` is false, and the new `leftCollapsed` field names each trigger left collapsed. It is no longer reported as left open. The runner names that trigger when it marks `state-explorer` inconclusive, and adds `leftCollapsed` to the evidence. Pages where operating a trigger collapses nothing get the same results as before.
+  
+  The simple output now tells apart controls that share a name. When steps with the same text open different controls, as six tabs called "Profile" in six tablists do, each such `reproduce` step prints the control's selector too, as in `Select the Profile tab (#pills-profile-tab).` Steps whose text is unique print as before, and the JSON output does not change.
+
+- [#136](https://github.com/A11y-Pulse/audits/pull/136) [`24a2c09`](https://github.com/A11y-Pulse/audits/commit/24a2c09d86cc3a33c0d93c0cd2965a530449666b) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - Use explicit JavaScript extensions in relative TypeScript imports and re-exports so the published ESM declarations resolve under Node16 and NodeNext.
+
+- [#138](https://github.com/A11y-Pulse/audits/pull/138) [`a3eb49f`](https://github.com/A11y-Pulse/audits/commit/a3eb49fe8a579b368f68ad9da498076299529e3b) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - The explorer now puts back other controls that opening a control collapsed. An accordion that keeps one item open, such as Bootstrap's, closes the open item when another opens, and closing that one does not open the first again. The explorer reported the page as put back, and later controls ran on the changed page.
+  
+  Before the click, the explorer now records every other element with `aria-expanded="true"` that is rendered. Once the control is put back, it clicks each one that is collapsed now to expand it again, for every kind of control. It only clicks one it could click as a trigger, whose name does not suggest an action such as delete. It waits for what is moving to stop before the click, and for the panel to finish growing after it.
+  
+  A new mismatch, `others`, reports a recorded element that is still collapsed, such as a link that leaves the page, which the explorer does not click. It stops the controls after it. An element that has left the document or is no longer rendered is not reported. `RestoreMismatch` has the new member, so code that switches over it exhaustively must be updated.
+  
+  The runner names `others` in its message when a control was not put back.
+- Updated dependencies [[`a3eb49f`](https://github.com/A11y-Pulse/audits/commit/a3eb49fe8a579b368f68ad9da498076299529e3b), [`cb86478`](https://github.com/A11y-Pulse/audits/commit/cb86478a3f258335e6f9656660e8811e0596b399), [`86765ce`](https://github.com/A11y-Pulse/audits/commit/86765ce204cb80a2792351d42bd0d388004d249a), [`24a2c09`](https://github.com/A11y-Pulse/audits/commit/24a2c09d86cc3a33c0d93c0cd2965a530449666b), [`a3eb49f`](https://github.com/A11y-Pulse/audits/commit/a3eb49fe8a579b368f68ad9da498076299529e3b), [`8447d47`](https://github.com/A11y-Pulse/audits/commit/8447d47fda88c3858ae8e08ca3e7d792624fb113), [`902ea46`](https://github.com/A11y-Pulse/audits/commit/902ea464a9d33955584f5a5ef16dbf4e7262dc67)]:
+  - @a11y-pulse/disclosure-operability-audit@0.14.0
+  - @a11y-pulse/browser-adaptor@0.14.0
+  - @a11y-pulse/context-change-on-focus-audit@0.14.0
+  - @a11y-pulse/filename-alt-text-audit@0.14.0
+  - @a11y-pulse/focus-appearance-audit@0.14.0
+  - @a11y-pulse/focus-not-obscured-audit@0.14.0
+  - @a11y-pulse/focus-order-audit@0.14.0
+  - @a11y-pulse/keyboard-trap-audit@0.14.0
+  - @a11y-pulse/moving-content-audit@0.14.0
+  - @a11y-pulse/orphaned-tab-roles-audit@0.14.0
+  - @a11y-pulse/paste-blocking-audit@0.14.0
+  - @a11y-pulse/reflow-audit@0.14.0
+  - @a11y-pulse/resize-text-audit@0.14.0
+  - @a11y-pulse/skip-link-audit@0.14.0
+  - @a11y-pulse/state-explorer@0.14.0
+  - @a11y-pulse/suspicious-accessible-name-audit@0.14.0
+  - @a11y-pulse/tab-orchestrator@0.14.0
+  - @a11y-pulse/text-spacing-audit@0.14.0
+  - @a11y-pulse/unreachable-controls-audit@0.14.0
+
 ## 0.13.0
 
 ### Minor Changes

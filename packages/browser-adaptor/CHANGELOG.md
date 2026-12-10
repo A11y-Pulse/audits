@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.0
+
+### Minor Changes
+
+- [#138](https://github.com/A11y-Pulse/audits/pull/138) [`86765ce`](https://github.com/A11y-Pulse/audits/commit/86765ce204cb80a2792351d42bd0d388004d249a) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - `@a11y-pulse/browser-adaptor/dom` now exports `isDisabledControl`, `isCheckableControl`, `isTextEntryControl` and `isStateOnContainer`, the checks `findDisclosureTriggers` uses for its `disabled`, `checkable`, `text-entry` and `state-on-container` skip reasons. `isStateOnContainer` says whether an element cannot take focus itself and holds one that can. Each is in `DISCLOSURE_TRIGGER_HELPERS`. `isCheckableControl` and `isTextEntryControl` call `ariaRole`, so compose them with it when you use them on their own. It also exports `excludedElements`, which resolves an `exclude` option the way `findDisclosureTriggers` does. `findDisclosureTriggers` finds and skips the same triggers as before.
+
+### Patch Changes
+
+- [#138](https://github.com/A11y-Pulse/audits/pull/138) [`cb86478`](https://github.com/A11y-Pulse/audits/commit/cb86478a3f258335e6f9656660e8811e0596b399) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - `PlaywrightAdaptor.blockRequests` now closes, when the block is released, each window the page opened while the block was held. A window that had not made its first request by then used to send it once the hooks were removed, so a `POST` could reach the server after the state explorer or the disclosure audit had finished. This happened when a control opened a new window as it was closed, most often on WebKit, where a new window is slow to make its first request. Tabs the caller opened while blocking are left open, and tabs that were already open are unaffected, as before.
+  
+  For two seconds after the release (`POPUP_GRACE_MS`, exported from `@a11y-pulse/browser-adaptor/playwright`), the adaptor still aborts the requests of, and closes, a window the page opens, without reporting it. Playwright reports a window only once it is ready, so a window the page was opening when the block was released appeared afterwards and sent its request. The page's own requests are let through as soon as the block is released, and a tab the caller opens is left alone.
+
+- [#136](https://github.com/A11y-Pulse/audits/pull/136) [`24a2c09`](https://github.com/A11y-Pulse/audits/commit/24a2c09d86cc3a33c0d93c0cd2965a530449666b) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - Use explicit JavaScript extensions in relative TypeScript imports and re-exports so the published ESM declarations resolve under Node16 and NodeNext.
+
 ## 0.13.0
 
 ### Minor Changes

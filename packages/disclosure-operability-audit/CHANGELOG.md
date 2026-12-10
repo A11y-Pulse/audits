@@ -1,5 +1,19 @@
 # @a11y-pulse/disclosure-operability-audit
 
+## 0.14.0
+
+### Patch Changes
+
+- [#138](https://github.com/A11y-Pulse/audits/pull/138) [`a3eb49f`](https://github.com/A11y-Pulse/audits/commit/a3eb49fe8a579b368f68ad9da498076299529e3b) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - The disclosure audit now puts back an accordion that keeps one item open. Opening one item of such an accordion, such as Bootstrap's with `data-bs-parent`, collapses the item that was open, and closing it again opens nothing. Once the operated trigger is back, the audit expands the other one again, the way it puts any trigger back, after the panels have stopped moving. It only does this for a trigger it would operate itself, and never for one it skipped. Before, it reported the operated item as `not-restored` and left the page changed, so the runner explored nothing on the page.
+  
+  When the other trigger cannot be expanded again, the operated trigger keeps the verdict it would have had without it, `restored` is false, and the new `leftCollapsed` field names each trigger left collapsed. It is no longer reported as left open. The runner names that trigger when it marks `state-explorer` inconclusive, and adds `leftCollapsed` to the evidence. Pages where operating a trigger collapses nothing get the same results as before.
+  
+  The simple output now tells apart controls that share a name. When steps with the same text open different controls, as six tabs called "Profile" in six tablists do, each such `reproduce` step prints the control's selector too, as in `Select the Profile tab (#pills-profile-tab).` Steps whose text is unique print as before, and the JSON output does not change.
+
+- [#136](https://github.com/A11y-Pulse/audits/pull/136) [`24a2c09`](https://github.com/A11y-Pulse/audits/commit/24a2c09d86cc3a33c0d93c0cd2965a530449666b) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - Use explicit JavaScript extensions in relative TypeScript imports and re-exports so the published ESM declarations resolve under Node16 and NodeNext.
+- Updated dependencies [[`cb86478`](https://github.com/A11y-Pulse/audits/commit/cb86478a3f258335e6f9656660e8811e0596b399), [`86765ce`](https://github.com/A11y-Pulse/audits/commit/86765ce204cb80a2792351d42bd0d388004d249a), [`24a2c09`](https://github.com/A11y-Pulse/audits/commit/24a2c09d86cc3a33c0d93c0cd2965a530449666b)]:
+  - @a11y-pulse/browser-adaptor@0.14.0
+
 ## 0.13.0
 
 ### Minor Changes
