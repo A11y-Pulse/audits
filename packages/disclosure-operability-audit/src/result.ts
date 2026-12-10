@@ -39,8 +39,15 @@ export type DisclosureTrigger = {
 	/** Whether taking keyboard focus alone opened it. */
 	openedOnFocus: boolean;
 
-	/** Whether it was left as it was found. */
+	/** Whether it, and every other trigger operating it collapsed, was left as it was found. */
 	restored: boolean;
+
+	/**
+	 * Other triggers that operating it collapsed, as an accordion that keeps one panel open does,
+	 * and that could not be expanded again. Only present when there are any, when `restored` is
+	 * false though this trigger itself may have been put back.
+	 */
+	leftCollapsed?: string[];
 
 	/**
 	 * The first request the network layer stopped while it was operated, or null. A window the

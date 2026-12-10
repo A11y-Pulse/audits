@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dialogs with icon-only dismiss hooks</title><script src="dialogs.js"></script></head><body>
+<button id="pair-opener" type="button" aria-haspopup="dialog" aria-controls="pair-dialog">Remove item</button>
+<button id="alert-opener" type="button" aria-haspopup="dialog" aria-controls="alert-dialog">Discard draft</button>
+<div id="pair-dialog" role="dialog" aria-label="Remove item" hidden>
+	<p>Remove this item?</p><input name="pair">
+	<button id="pair-confirm" type="button" data-bs-dismiss="modal" data-hides="pair-dialog"><svg aria-hidden="true" width="16" height="16"><path d="M2 8l4 4 8-8" stroke="black"/></svg></button>
+	<button id="pair-cancel" type="button" data-bs-dismiss="modal" data-hides="pair-dialog"><svg aria-hidden="true" width="16" height="16"><path d="M2 2l12 12M14 2L2 14" stroke="black"/></svg></button>
+</div>
+<div id="alert-dialog" role="alertdialog" aria-label="Discard draft" hidden>
+	<p>Discard this draft?</p><input name="alert">
+	<button id="alert-only" type="button" data-bs-dismiss="modal" data-hides="alert-dialog"><svg aria-hidden="true" width="16" height="16"><path d="M2 8l4 4 8-8" stroke="black"/></svg></button>
+</div>
+<button id="cancel-opener" type="button" aria-haspopup="dialog" aria-controls="cancel-dialog">Archive item</button>
+<button id="save-opener" type="button" aria-haspopup="dialog" aria-controls="save-dialog">Edit note</button>
+<div id="cancel-dialog" role="dialog" aria-label="Archive item" hidden>
+	<p>Archive this item?</p><input name="cancel">
+	<button id="cancel-confirm" type="button" data-bs-dismiss="modal" data-hides="cancel-dialog"><svg aria-hidden="true" width="16" height="16"><path d="M2 8l4 4 8-8" stroke="black"/></svg></button>
+	<button id="cancel-cancel" type="button" data-bs-dismiss="modal" data-hides="cancel-dialog">Cancel</button>
+</div>
+<div id="save-dialog" role="dialog" aria-label="Edit note" hidden>
+	<p>Edit the note</p><input name="save">
+	<button id="save-icon" type="button" data-bs-dismiss="modal" data-hides="save-dialog"><svg aria-hidden="true" width="16" height="16"><path d="M2 8l4 4 8-8" stroke="black"/></svg></button>
+	<button id="save-save" type="button" data-bs-dismiss="modal" data-hides="save-dialog">Save</button>
+</div>
+<script>
+	// No dialog answers Escape. The first has two icon-only dismiss hooks, the confirm one first,
+	// and the alertdialog has one, which confirms. Archive has an icon-only confirm hook before a
+	// hook named Cancel, and Edit note an icon-only hook beside one named Save. Each opener shows its
+	// dialog, and a button with data-hides hides the dialog it names.
+	for (const opener of document.querySelectorAll("[aria-controls]")) {
+		opener.addEventListener("click", () => {
+			document.getElementById(opener.getAttribute("aria-controls")).hidden = false;
+		});
+	}
+
+	for (const button of document.querySelectorAll("[data-hides]")) {
+		button.addEventListener("click", () => {
+			document.getElementById(button.dataset.hides).hidden = true;
+		});
+	}
+</script>
+</body></html>

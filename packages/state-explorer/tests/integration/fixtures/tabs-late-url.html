@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tabs that write the URL late</title><script src="tabs.js"></script></head><body>
+<div role="tablist" aria-label="Product">
+	<button id="overview" type="button" role="tab" aria-selected="true" aria-controls="overview-panel">Overview</button>
+	<button id="specs" type="button" role="tab" aria-selected="false" aria-controls="specs-panel" tabindex="-1">Specs</button>
+</div>
+<div id="overview-panel" role="tabpanel" aria-labelledby="overview"><input name="overview"></div>
+<div id="specs-panel" role="tabpanel" aria-labelledby="specs" hidden><input name="specs"></div>
+<script>
+	// Each tab pushes its own fragment a moment after it is selected, as a router would once a
+	// transition ends.
+	const WRITE_URL_AFTER_MS = 50;
+
+	document.addEventListener("click", (event) => {
+		const tab = event.target.closest("[role=tab]");
+
+		if (tab) {
+			setTimeout(() => history.pushState(null, "", `#${tab.id}`), WRITE_URL_AFTER_MS);
+		}
+	});
+</script>
+</body></html>

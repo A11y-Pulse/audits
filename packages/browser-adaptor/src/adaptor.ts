@@ -158,7 +158,13 @@ export interface BrowserAdaptor {
 	 * with `prevented: true`. Puppeteer detects the window after its first request and reports
 	 * `prevented: false`. Use `popupEscaped` to identify these reports. Existing tabs are unaffected.
 	 *
-	 * Call the returned function to remove the hooks. It resolves after removal and can run twice.
+	 * Call the returned function to remove the hooks. It resolves once the page's own requests are
+	 * let through again and can run twice. Playwright first closes each window the page opened
+	 * while the block was held: one that had not made its first request yet would otherwise send
+	 * it once the hooks are gone. For `POPUP_GRACE_MS` after that it still aborts the requests of,
+	 * and closes, a window the page opens, without reporting it: Playwright reports a window only
+	 * once it is ready, so one the page was opening at the release appears later. Tabs the caller
+	 * opens are left alone.
 	 * The adaptor ignores errors when aborting or forwarding individual requests.
 	 *
 	 * Puppeteer rejects with `RequestBlockingUnavailableError` before installing hooks if the

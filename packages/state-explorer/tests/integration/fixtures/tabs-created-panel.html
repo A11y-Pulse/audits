@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A panel made when its tab is first selected</title><script src="tabs.js"></script></head><body>
+<div role="tablist" aria-label="Plans">
+	<button id="tab-1" type="button" role="tab" aria-selected="true" aria-controls="panel-1">Monthly</button>
+	<button id="tab-2" type="button" role="tab" aria-selected="false" aria-controls="panel-2" tabindex="-1">Yearly</button>
+</div>
+<div id="panels"><div id="panel-1" role="tabpanel" aria-labelledby="tab-1"><input name="monthly"></div></div>
+<script>
+	// The second panel is only made the first time its tab is selected, and is kept, hidden, once the
+	// first tab is selected again, as a library that mounts panels lazily does. The tab's own click
+	// listener runs before the one tabs.js puts on the document, which then shows the panel.
+	document.getElementById("tab-2").addEventListener("click", () => {
+		if (!document.getElementById("panel-2")) {
+			const panel = document.createElement("div");
+			panel.id = "panel-2";
+			panel.setAttribute("role", "tabpanel");
+			panel.setAttribute("aria-labelledby", "tab-2");
+			panel.innerHTML = '<input name="yearly">';
+			document.getElementById("panels").append(panel);
+		}
+	});
+</script>
+</body></html>

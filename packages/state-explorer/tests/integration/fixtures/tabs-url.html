@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tabs that write the URL</title><script src="tabs.js"></script></head><body>
+<div role="tablist" aria-label="Product">
+	<button id="overview" type="button" role="tab" aria-selected="true" aria-controls="overview-panel">Overview</button>
+	<button id="specs" type="button" role="tab" aria-selected="false" aria-controls="specs-panel" tabindex="-1">Specs</button>
+	<button id="reviews" type="button" role="tab" aria-selected="false" aria-controls="reviews-panel" tabindex="-1">Reviews</button>
+</div>
+<div id="overview-panel" role="tabpanel" aria-labelledby="overview"><input name="overview"></div>
+<div id="specs-panel" role="tabpanel" aria-labelledby="specs" hidden><input name="specs"></div>
+<div id="reviews-panel" role="tabpanel" aria-labelledby="reviews" hidden><input name="reviews"></div>
+<script>
+	// Reviews replaces the query with ?tab=reviews. Every other tab pushes its own fragment.
+	document.addEventListener("click", (event) => {
+		const tab = event.target.closest("[role=tab]");
+
+		if (tab?.id === "reviews") {
+			history.replaceState(null, "", "?tab=reviews");
+		} else if (tab) {
+			history.pushState(null, "", `#${tab.id}`);
+		}
+	});
+</script>
+</body></html>

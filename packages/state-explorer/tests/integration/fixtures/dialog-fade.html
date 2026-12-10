@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A dialog that fades in</title><script src="dialogs.js"></script>
+<style>
+	@keyframes fade-in {
+		from { opacity: 0; }
+		to { opacity: 1; }
+	}
+
+	dialog[open] {
+		animation: fade-in 200ms linear;
+	}
+</style>
+</head><body>
+<button id="fade-opener" type="button" aria-haspopup="dialog" aria-controls="fade">Promotion</button>
+<dialog id="fade"><p>Promotion</p><input name="code"></dialog>
+<script>
+	opensModal(document.getElementById("fade-opener"), document.getElementById("fade"));
+</script>
+</body></html>

@@ -1,7 +1,8 @@
 import * as dom from "@a11y-pulse/browser-adaptor/dom";
 
 // Use local names so the test runner preserves helper references in the serialized script.
-const { ariaRole, controlledElements, everyElement, findDisclosureTriggers, isShown } = dom;
+const { ariaRole, controlledElements, everyElement, findDisclosureTriggers, getSelector, isShown } =
+	dom;
 
 /** A trigger as it was found, before anything was pressed. */
 export type CollectedTrigger = {
@@ -63,6 +64,11 @@ export type DisclosureReading = {
 	/** Clicks the browser itself delivered to the trigger since it was begun, as a key press does. */
 	clicks: number;
 	/**
+	 * Other triggers that were expanded and on show when the trigger being operated was begun, and
+	 * are collapsed now.
+	 */
+	collapsed: number;
+	/**
 	 * Form submissions, navigations to another document and other requests stopped since the
 	 * trigger was begun. The page only counts what it stops itself; the host adds what the network
 	 * layer stopped.
@@ -72,6 +78,24 @@ export type DisclosureReading = {
 
 /** What the audit is about to do to a trigger. */
 export type DisclosureAction = "key" | "click";
+
+/**
+ * Another trigger that was expanded and on show when the one being operated was begun, and is
+ * collapsed now.
+ */
+export type CollapsedTrigger = {
+	/**
+	 * Its place among every trigger found: the triggers to operate, then the rest of those that
+	 * could be, then those skipped. For one the audit may operate, the index the API takes.
+	 */
+	index: number;
+	/** False for a trigger the audit skipped, which it must not operate. */
+	operable: boolean;
+	/** Whether any `aria-controls` target was rendered then, or null when none resolves. */
+	controlled: boolean | null;
+	/** Its selector, for a trigger past those to operate, whose selectors the host does not have. */
+	selector: string | null;
+};
 
 export type DisclosureInstallOptions = dom.DisclosureTriggerOptions;
 
@@ -84,6 +108,8 @@ export type DisclosureApi = {
 	 * a click needs focus not to have moved elsewhere. Neither is safe behind a modal dialog.
 	 */
 	ready(index: number, action: DisclosureAction): boolean;
+	/** The other triggers that were expanded when the current one was begun and are collapsed now. */
+	collapsed(): CollapsedTrigger[];
 	blur(index: number): void;
 	click(index: number): void;
 	hover(index: number, on: boolean): void;
@@ -136,6 +162,12 @@ function installDisclosureScript(
 					(_, i) => eligible[Math.floor((i * eligible.length) / triggerLimit)]!,
 				);
 
+	// Operating one trigger can collapse another, as an accordion that keeps one panel open does.
+	// The API takes an index into `operable`, so one past the sample can be expanded again too.
+	const inSample = new Set(sampled);
+	const operable = [...sampled, ...eligible.filter((trigger) => !inSample.has(trigger))];
+	const found = [...operable, ...left.map(({ element }) => element)];
+
 	const store = window as unknown as Record<string, unknown>;
 
 	store[stashKey] = [...sampled, ...skippedElements];
@@ -158,8 +190,10 @@ function installDisclosureScript(
 	let scroll = originalScroll;
 	let current: Element | null = null;
 	let focusAtBegin: Element | null = null;
+	let expandedAtBegin: { index: number; controlled: boolean | null }[] = [];
 	let clicks = 0;
 	let geometry = "";
+	let measured: Element | null = null;
 	const blocked = { submits: 0, navigations: 0, requests: 0 };
 
 	// Nothing a trigger does may send a form or leave the page while the audit is running.
@@ -312,8 +346,20 @@ function installDisclosureScript(
 		return elements.filter((element) => !trigger.contains(element) && isShown(element, true));
 	}
 
+	function controlledShown(targets: readonly Element[]): boolean | null {
+		return targets.length > 0 ? targets.some((target) => isShown(target)) : null;
+	}
+
+	function collapsedSinceBegin(): typeof expandedAtBegin {
+		return expandedAtBegin.filter(({ index }) => {
+			const other = found[index]!;
+
+			return other.isConnected && other.getAttribute("aria-expanded") === "false";
+		});
+	}
+
 	function read(index: number): DisclosureReading {
-		const trigger = sampled[index]!;
+		const trigger = operable[index]!;
 		const targets = controlledElements(trigger);
 		let appeared: number | null = null;
 		let disappeared: number | null = null;
@@ -330,19 +376,22 @@ function installDisclosureScript(
 		}
 
 		const nowGeometry = geometryOf(targets);
-		const resized = nowGeometry !== geometry;
+		// Only a box measured last time for the same trigger can be said to have changed size.
+		const resized = measured === trigger && nowGeometry !== geometry;
 
 		geometry = nowGeometry;
+		measured = trigger;
 
 		return {
 			connected: trigger.isConnected,
 			expanded: trigger.getAttribute("aria-expanded"),
-			controlled: targets.length > 0 ? targets.some((target) => isShown(target)) : null,
+			controlled: controlledShown(targets),
 			appeared,
 			disappeared,
 			focused: deepActiveElement() === trigger,
 			settling: resized || inMotion(trigger, targets),
 			clicks,
+			collapsed: collapsedSinceBegin().length,
 			blocked: { ...blocked },
 		};
 	}
@@ -361,7 +410,7 @@ function installDisclosureScript(
 
 	const api: DisclosureApi = {
 		begin(index) {
-			const trigger = sampled[index]!;
+			const trigger = operable[index]!;
 			const shown = shownOutside(trigger);
 
 			scroll = { x: window.scrollX, y: window.scrollY };
@@ -373,12 +422,18 @@ function installDisclosureScript(
 			blocked.navigations = 0;
 			blocked.requests = 0;
 			geometry = geometryOf(controlledElements(trigger));
+			measured = trigger;
+			expandedAtBegin = found.flatMap((other, i) =>
+				other !== trigger && other.getAttribute("aria-expanded") === "true" && isShown(other)
+					? [{ index: i, controlled: controlledShown(controlledElements(other)) }]
+					: [],
+			);
 
 			return read(index);
 		},
 
 		focus(index) {
-			const trigger = sampled[index]!;
+			const trigger = operable[index]!;
 
 			if (trigger instanceof HTMLElement || trigger instanceof SVGElement) {
 				trigger.focus({ preventScroll: true });
@@ -390,7 +445,7 @@ function installDisclosureScript(
 		read,
 
 		ready(index, action) {
-			const trigger = sampled[index]!;
+			const trigger = operable[index]!;
 
 			if (!trigger.isConnected || trigger.closest("[inert]") !== null || behindModal(trigger)) {
 				return false;
@@ -402,15 +457,28 @@ function installDisclosureScript(
 				return active === trigger;
 			}
 
-			// A click is safe while focus is where the audit left it: on the trigger, or wherever it
-			// was before a trigger that cannot take focus was begun.
+			// A click is safe while focus is where the audit left it: on the trigger, on the one being
+			// operated, or wherever it was before a trigger that cannot take focus was begun.
 			return (
-				active === trigger || active === null || active === document.body || active === focusAtBegin
+				active === trigger ||
+				active === current ||
+				active === null ||
+				active === document.body ||
+				active === focusAtBegin
 			);
 		},
 
+		collapsed() {
+			return collapsedSinceBegin().map(({ index, controlled }) => ({
+				index,
+				operable: index < operable.length,
+				controlled,
+				selector: index < sampled.length ? null : getSelector(found[index]!),
+			}));
+		},
+
 		blur(index) {
-			const trigger = sampled[index]!;
+			const trigger = operable[index]!;
 
 			if (trigger instanceof HTMLElement || trigger instanceof SVGElement) {
 				trigger.blur();
@@ -418,7 +486,7 @@ function installDisclosureScript(
 		},
 
 		click(index) {
-			const trigger = sampled[index]!;
+			const trigger = operable[index]!;
 
 			if (trigger instanceof HTMLElement) {
 				trigger.click();
@@ -428,7 +496,7 @@ function installDisclosureScript(
 		},
 
 		hover(index, on) {
-			const trigger = sampled[index]!;
+			const trigger = operable[index]!;
 
 			pointer(trigger, on ? ["pointerover", "mouseover"] : ["pointerout", "mouseout"], true);
 
@@ -490,7 +558,7 @@ function installDisclosureScript(
 }
 
 const composedInstallScript = dom.withHelpers(
-	dom.DISCLOSURE_TRIGGER_HELPERS,
+	[...dom.DISCLOSURE_TRIGGER_HELPERS, getSelector],
 	installDisclosureScript,
 );
 

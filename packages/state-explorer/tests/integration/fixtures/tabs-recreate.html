@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A tablist that renders its tabs afresh</title></head><body>
+<input id="search" aria-label="Search">
+<div id="tablist" role="tablist" aria-label="Sections"></div>
+<div id="panel-1" role="tabpanel"><input name="first"></div>
+<div id="panel-2" role="tabpanel" hidden><input name="second"></div>
+<div id="panel-3" role="tabpanel" hidden><input name="third"></div>
+<script>
+	// Every selection renders the tabs afresh, as a framework without keys can: each click replaces
+	// every tab element with a new one, with the same id, while the tablist itself stays.
+	const tablist = document.getElementById("tablist");
+	const NAMES = ["First", "Second", "Third"];
+
+	function render(selected) {
+		tablist.innerHTML = NAMES.map(
+			(name, index) =>
+				`<button id="tab-${index + 1}" type="button" role="tab" aria-selected="${index === selected}" aria-controls="panel-${index + 1}"${index === selected ? "" : ' tabindex="-1"'}>${name}</button>`,
+		).join("");
+
+		for (const [index] of NAMES.entries()) {
+			document.getElementById(`panel-${index + 1}`).hidden = index !== selected;
+		}
+	}
+
+	tablist.addEventListener("click", (event) => {
+		const tab = event.target.closest("[role=tab]");
+
+		if (tab) {
+			render(Number(tab.id.slice("tab-".length)) - 1);
+		}
+	});
+
+	render(0);
+</script>
+</body></html>

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Kettle</title></head><body>
+<main>
+<h1>Kettle</h1>
+<div role="tablist" aria-label="Details">
+	<button id="tab-overview" type="button" role="tab" aria-selected="true" aria-controls="panel-overview">Overview</button>
+	<button id="tab-specs" type="button" role="tab" aria-selected="false" aria-controls="panel-specs" tabindex="-1">Specs</button>
+	<button id="tab-reviews" type="button" role="tab" aria-selected="false" aria-controls="panel-reviews" tabindex="-1">Reviews</button>
+</div>
+<div id="panels"></div>
+</main>
+<template id="overview">
+	<div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview"><p>Boils a litre in two minutes.</p><input type="text" style="width: 8em"></div>
+</template>
+<template id="specs">
+	<div id="panel-specs" role="tabpanel" aria-labelledby="tab-specs"><p>Ask about other sizes.</p><input type="text" style="width: 12em"></div>
+</template>
+<template id="reviews">
+	<div id="panel-reviews" role="tabpanel" aria-labelledby="tab-reviews"><p>Tell us what you think.</p><input type="text" style="width: 16em"></div>
+</template>
+<script>
+	// Only the selected tab's panel is in the document, as Radix Tabs mounts it by default. Each
+	// panel's input is then the only input on the page, so axe-core gives each the same selector.
+	const panels = document.getElementById("panels");
+
+	function select(tab) {
+		for (const other of document.querySelectorAll("[role=tab]")) {
+			const selected = other === tab;
+
+			other.setAttribute("aria-selected", String(selected));
+			other.tabIndex = selected ? 0 : -1;
+		}
+
+		const content = document.getElementById(tab.getAttribute("aria-controls").replace("panel-", ""));
+		panels.replaceChildren(content.content.cloneNode(true));
+	}
+
+	for (const tab of document.querySelectorAll("[role=tab]")) {
+		tab.addEventListener("click", () => select(tab));
+	}
+
+	select(document.getElementById("tab-overview"));
+</script>
+</body></html>

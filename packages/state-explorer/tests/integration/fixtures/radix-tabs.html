@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tabs that select on mousedown</title></head><body>
+<div role="tablist" aria-orientation="horizontal" tabindex="-1">
+	<button type="button" role="tab" id="radix-:r1:-trigger-account" aria-selected="true" aria-controls="radix-:r1:-content-account" data-state="active" tabindex="-1">Account</button>
+	<button type="button" role="tab" id="radix-:r1:-trigger-security" aria-selected="false" aria-controls="radix-:r1:-content-security" data-state="inactive" tabindex="-1">Security</button>
+</div>
+<div role="tabpanel" id="radix-:r1:-content-account" aria-labelledby="radix-:r1:-trigger-account" data-state="active" tabindex="0"><label>Name <input name="name"></label></div>
+<div role="tabpanel" id="radix-:r1:-content-security" aria-labelledby="radix-:r1:-trigger-security" data-state="inactive" tabindex="0" hidden></div>
+<script>
+	// Like Radix's TabsTrigger: no click handler. A tab is selected on a left-button mousedown
+	// without Ctrl, or on focus. The inactive panel stays in the document, hidden and empty, and
+	// its content is mounted when its tab is selected.
+	window.selections = 0;
+	const CONTENT = {
+		account: '<label>Name <input name="name"></label>',
+		security: '<p>Password</p><input name="password" type="password">',
+	};
+
+	function select(value) {
+		for (const tab of document.querySelectorAll("[role=tab]")) {
+			const active = tab.id === `radix-:r1:-trigger-${value}`;
+			const panel = document.getElementById(tab.getAttribute("aria-controls"));
+			tab.setAttribute("aria-selected", String(active));
+			tab.dataset.state = active ? "active" : "inactive";
+			panel.dataset.state = tab.dataset.state;
+			panel.hidden = !active;
+			panel.innerHTML = active ? CONTENT[tab.id.split("-trigger-")[1]] : "";
+		}
+
+		window.selections += 1;
+	}
+
+	for (const tab of document.querySelectorAll("[role=tab]")) {
+		const value = tab.id.split("-trigger-")[1];
+
+		tab.addEventListener("mousedown", (event) => {
+			if (event.button === 0 && event.ctrlKey === false) {
+				select(value);
+			} else {
+				event.preventDefault();
+			}
+		});
+		tab.addEventListener("focus", () => {
+			if (tab.getAttribute("aria-selected") !== "true") {
+				select(value);
+			}
+		});
+	}
+</script>
+</body></html>

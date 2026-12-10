@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A tab that locks the others</title><script src="tabs.js"></script></head><body>
+<div role="tablist" aria-label="Steps">
+	<button id="tab-1" type="button" role="tab" aria-selected="true" aria-controls="panel-1">Start</button>
+	<button id="tab-2" type="button" role="tab" aria-selected="false" aria-controls="panel-2" tabindex="-1">Lock</button>
+	<button id="tab-3" type="button" role="tab" aria-selected="false" aria-controls="panel-3" tabindex="-1">Finish</button>
+</div>
+<div id="panel-1" role="tabpanel" aria-labelledby="tab-1"><input name="start"></div>
+<div id="panel-2" role="tabpanel" aria-labelledby="tab-2" hidden><input name="lock"></div>
+<div id="panel-3" role="tabpanel" aria-labelledby="tab-3" hidden><input name="finish"></div>
+<script>
+	// Selecting the second tab disables the first, so it cannot be selected again.
+	document.getElementById("tab-2").addEventListener("click", () => {
+		document.getElementById("tab-1").setAttribute("aria-disabled", "true");
+	});
+</script>
+</body></html>

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dialog discovery</title><script src="dialogs.js"></script><script src="toggle.js"></script></head><body>
+<header>
+	<button class="nav-cta" type="button" aria-haspopup="dialog" aria-controls="newsletter">Subscribe</button>
+	<button id="account-delete" type="button" aria-haspopup="dialog" aria-controls="confirm">Delete account</button>
+</header>
+<main>
+	<h2>News</h2>
+	<button type="button" aria-controls="newsletter">Get updates</button>
+	<p><a href="#" class="inline-cta" aria-haspopup="dialog" aria-controls="newsletter">Sign up</a></p>
+	<button commandfor="newsletter" command="show-modal">Join</button>
+	<div class="card"><button class="card-cta" commandfor="newsletter" command="show-modal">Join us</button></div>
+	<h2>Help</h2>
+	<button id="help-toggle" type="button" aria-haspopup="dialog" aria-expanded="false">Help</button>
+	<div class="accordion">
+		<button id="ship-toggle" class="accordion-trigger" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+		<div id="ship" hidden><input name="postcode"></div>
+	</div>
+</main>
+<footer>
+	<button class="footer-link" type="button" aria-haspopup="dialog" commandfor="newsletter">Newsletter</button>
+</footer>
+<dialog id="newsletter" aria-label="Newsletter"><p>Newsletter</p><input name="email"></dialog>
+<dialog id="confirm" aria-label="Confirm"><p>Delete your account?</p></dialog>
+<dialog id="help" aria-label="Help"><p>Help</p><input name="question"></dialog>
+<script>
+	const newsletter = document.getElementById("newsletter");
+	const helpToggle = document.getElementById("help-toggle");
+	const help = document.getElementById("help");
+
+	for (const opener of document.querySelectorAll('[aria-controls="newsletter"], .footer-link')) {
+		opensModal(opener, newsletter);
+	}
+
+	invokeCommandsOnClick();
+	helpToggle.addEventListener("click", () => {
+		helpToggle.setAttribute("aria-expanded", "true");
+		help.showModal();
+	});
+	help.addEventListener("close", () => helpToggle.setAttribute("aria-expanded", "false"));
+	onShippingClick(() => setShipping(!shippingOpen()));
+</script>
+</body></html>

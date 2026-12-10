@@ -201,6 +201,88 @@ export function controlledElements(element: Element): Element[] {
 	return found;
 }
 
+/** Whether the element is disabled, `aria-disabled`, inert or inside a disabled fieldset. */
+export function isDisabledControl(element: Element): boolean {
+	return (
+		(element as HTMLButtonElement).disabled === true ||
+		element.getAttribute("aria-disabled") === "true" ||
+		element.closest("[inert]") !== null ||
+		element.closest("fieldset[disabled]") !== null
+	);
+}
+
+/**
+ * Whether the element holds a checked state. Operating it changes the value, and Enter in a native
+ * one submits its form. Calls `ariaRole`, which must be composed with it.
+ */
+export function isCheckableControl(element: Element): boolean {
+	const CHECKABLE_ROLES = ["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"];
+
+	if (element instanceof HTMLInputElement) {
+		return element.type === "checkbox" || element.type === "radio";
+	}
+
+	const elementRole = ariaRole(element);
+
+	return elementRole !== null && CHECKABLE_ROLES.includes(elementRole);
+}
+
+/**
+ * Whether the element takes typed text, so it opens by typing or arrow keys, not Enter. Calls
+ * `ariaRole`, which must be composed with it.
+ */
+export function isTextEntryControl(element: Element): boolean {
+	if (ariaRole(element) === "combobox" || element instanceof HTMLTextAreaElement) {
+		return true;
+	}
+
+	if (element instanceof HTMLInputElement) {
+		return !["button", "checkbox", "radio"].includes(element.type);
+	}
+
+	return element instanceof HTMLElement && element.isContentEditable;
+}
+
+/**
+ * Whether the element only wraps a control: it is not focusable, has no `tabindex`, and holds
+ * something focusable, so a state or hint on it sits on a container.
+ */
+export function isStateOnContainer(element: Element): boolean {
+	const FOCUSABLE =
+		"a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=''],[contenteditable=true]";
+	const focusable = element instanceof HTMLElement && element.tabIndex >= 0;
+
+	return (
+		!focusable && !element.hasAttribute("tabindex") && element.querySelector(FOCUSABLE) !== null
+	);
+}
+
+/**
+ * The elements `exclude` names. Each selector is resolved on its own and only counts when it matches
+ * exactly one element in the main document; one the page cannot parse names nothing.
+ */
+export function excludedElements(exclude: string | readonly string[] | undefined): Set<Element> {
+	const selectors: readonly (string | undefined)[] =
+		typeof exclude === "string" ? [exclude] : (exclude ?? []);
+	const excluded = new Set<Element>();
+
+	for (const selector of selectors) {
+		if (selector === undefined) {
+			continue;
+		}
+
+		try {
+			const matches = document.querySelectorAll(selector);
+
+			if (matches.length === 1) {
+				excluded.add(matches[0]!);
+			}
+		} catch {}
+	}
+
+	return excluded;
+}
+
 /**
  * Find the page's disclosure triggers, in document order, and sort them into those that are safe
  * to operate and those to leave alone, with the reason.
@@ -237,42 +319,7 @@ export function findDisclosureTriggers(
 		"row",
 		"gridcell",
 	]);
-	const CHECKABLE = new Set(["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"]);
 	const riskyName = options.riskyNamePattern ? new RegExp(options.riskyNamePattern, "i") : null;
-	const FOCUSABLE =
-		"a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=''],[contenteditable=true]";
-
-	/** A control that holds a value. Operating it changes the value, and Enter in a native one submits. */
-	function isCheckable(element: Element): boolean {
-		if (element instanceof HTMLInputElement) {
-			return element.type === "checkbox" || element.type === "radio";
-		}
-
-		const elementRole = ariaRole(element);
-
-		return elementRole !== null && CHECKABLE.has(elementRole);
-	}
-
-	function isTextEntry(element: Element): boolean {
-		if (ariaRole(element) === "combobox" || element instanceof HTMLTextAreaElement) {
-			return true;
-		}
-
-		if (element instanceof HTMLInputElement) {
-			return !["button", "checkbox", "radio"].includes(element.type);
-		}
-
-		return element instanceof HTMLElement && element.isContentEditable;
-	}
-
-	function isDisabled(element: Element): boolean {
-		return (
-			(element as HTMLButtonElement).disabled === true ||
-			element.getAttribute("aria-disabled") === "true" ||
-			element.closest("[inert]") !== null ||
-			element.closest("fieldset[disabled]") !== null
-		);
-	}
 
 	function isButtonLike(element: Element): boolean {
 		const tag = element.localName;
@@ -312,7 +359,7 @@ export function findDisclosureTriggers(
 			(elementRole !== null && NOT_A_DISCLOSURE.has(elementRole)) ||
 			popup === "dialog" ||
 			!isButtonLike(element) ||
-			isTextEntry(element)
+			isTextEntryControl(element)
 		) {
 			return false;
 		}
@@ -322,31 +369,7 @@ export function findDisclosureTriggers(
 		return targets.length > 0 && targets.every((target) => !isShown(target));
 	}
 
-	function uniqueMatch(selector: string | undefined): Element | null {
-		if (selector === undefined) {
-			return null;
-		}
-
-		try {
-			const matches = document.querySelectorAll(selector);
-
-			return matches.length === 1 ? matches[0]! : null;
-		} catch {
-			return null;
-		}
-	}
-
-	const excludeSelectors =
-		typeof options.exclude === "string" ? [options.exclude] : options.exclude;
-	const excluded = new Set<Element>();
-
-	for (const selector of excludeSelectors ?? []) {
-		const match = uniqueMatch(selector);
-
-		if (match) {
-			excluded.add(match);
-		}
-	}
+	const excluded = excludedElements(options.exclude);
 
 	function skipReason(element: Element): DisclosureSkipReason | null {
 		if (excluded.has(element)) {
@@ -357,15 +380,15 @@ export function findDisclosureTriggers(
 			return "hidden";
 		}
 
-		if (isDisabled(element)) {
+		if (isDisabledControl(element)) {
 			return "disabled";
 		}
 
-		if (isCheckable(element)) {
+		if (isCheckableControl(element)) {
 			return "checkable";
 		}
 
-		if (isTextEntry(element)) {
+		if (isTextEntryControl(element)) {
 			return "text-entry";
 		}
 
@@ -387,13 +410,7 @@ export function findDisclosureTriggers(
 			return "risky-name";
 		}
 
-		const focusable = element instanceof HTMLElement && element.tabIndex >= 0;
-
-		if (!focusable && !element.hasAttribute("tabindex") && element.querySelector(FOCUSABLE)) {
-			return "state-on-container";
-		}
-
-		return null;
+		return isStateOnContainer(element) ? "state-on-container" : null;
 	}
 
 	const found: FoundDisclosureTriggers = { eligible: [], skipped: [] };
@@ -425,5 +442,10 @@ export const DISCLOSURE_TRIGGER_HELPERS: PageFunction[] = [
 	ariaRole,
 	triggerRole,
 	controlledElements,
+	isDisabledControl,
+	isCheckableControl,
+	isTextEntryControl,
+	isStateOnContainer,
+	excludedElements,
 	findDisclosureTriggers,
 ];

@@ -70,11 +70,38 @@ function summaryLine(node: NodeResult): string {
 	);
 }
 
-/** The steps that reach the state a node was found in, or "" for a node found as the page loaded. */
-function reproduceLine(node: NodeResult): string {
-	const steps = (node as Partial<ReproducibleNode>).reproduce ?? [];
+function stepsOf(node: NodeResult): ReproducibleNode["reproduce"] {
+	return (node as Partial<ReproducibleNode>).reproduce ?? [];
+}
 
-	return truncate(steps.map((step) => step.text).join(STEP_SEPARATOR), MAX_SUMMARY_LENGTH);
+/**
+ * The step texts that more than one control's steps share, such as "Open Details." for the
+ * Details button on every card. Their text alone cannot tell the reader which control is meant.
+ */
+function ambiguousSteps(nodes: readonly NodeResult[]): Set<string> {
+	const selectors = new Map<string, Set<string>>();
+
+	for (const step of nodes.flatMap(stepsOf)) {
+		selectors.set(step.text, (selectors.get(step.text) ?? new Set()).add(step.selector));
+	}
+
+	return new Set([...selectors].filter(([, found]) => found.size > 1).map(([text]) => text));
+}
+
+/**
+ * The steps that reach the state a node was found in, or "" for a node found as the page loaded.
+ * A step whose text is in `ambiguous` names its control's selector too.
+ */
+function reproduceLine(node: NodeResult, ambiguous: ReadonlySet<string>): string {
+	const texts = stepsOf(node).map(({ text, selector }) => {
+		if (!ambiguous.has(text)) {
+			return text;
+		}
+
+		return text.endsWith(".") ? `${text.slice(0, -1)} (${selector}).` : `${text} (${selector})`;
+	});
+
+	return truncate(texts.join(STEP_SEPARATOR), MAX_SUMMARY_LENGTH);
 }
 
 function pluralise(count: number, singular: string): string {
@@ -95,6 +122,10 @@ export function formatSimple(results: AxeResults, color: boolean): string {
 	const { violations } = results;
 	const url = escapeControls(results.url);
 	const incomplete = results.incomplete ?? [];
+	const ambiguous = ambiguousSteps([
+		...violations.flatMap((result) => result.nodes.slice(0, MAX_TARGETS_SHOWN)),
+		...incomplete.flatMap((result) => result.nodes.slice(0, MAX_REVIEW_TARGETS_SHOWN)),
+	]);
 
 	const section = (result: Result, targetsShown: number): string => {
 		const hidden = result.nodes.length - targetsShown;
@@ -108,7 +139,7 @@ export function formatSimple(results: AxeResults, color: boolean): string {
 			...result.nodes.slice(0, targetsShown).flatMap((node) => {
 				const html = truncate(node.html, MAX_HTML_LENGTH);
 				const summary = summaryLine(node);
-				const reproduce = reproduceLine(node);
+				const reproduce = reproduceLine(node, ambiguous);
 				const nodeLines = [`  › ${label("selector")}  ${paint("cyan", formatTarget(node))}`];
 
 				if (reproduce) {

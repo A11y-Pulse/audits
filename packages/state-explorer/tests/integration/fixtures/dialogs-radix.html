@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dialog openers as Radix renders them</title><script src="dialogs.js"></script><script src="toggle.js"></script></head><body>
+<header class="site-header">
+	<a href="#" class="logo">Shop</a>
+	<button class="btn btn-primary" data-dialog="sign-in">Sign in</button>
+</header>
+<main>
+	<h2>Files</h2>
+	<div class="toolbar" role="toolbar" aria-label="File">
+		<button class="btn btn-ghost" data-dialog="share">Share</button>
+		<button class="btn btn-ghost" data-dialog="settings">Settings</button>
+	</div>
+	<h2>Plans</h2>
+	<div class="cards">
+		<div class="card"><h3>Basic</h3><button class="btn btn-link" data-dialog="details-1">Details</button><button class="btn btn-cart" data-dialog="cart">Add to cart</button></div>
+		<div class="card"><h3>Plus</h3><button class="btn btn-link" data-dialog="details-2">Details</button><button class="btn btn-cart" data-dialog="cart">Add to cart</button></div>
+		<div class="card"><h3>Pro</h3><button class="btn btn-link" data-dialog="details-3">Details</button><button class="btn btn-cart" data-dialog="cart">Add to cart</button></div>
+	</div>
+	<div class="accordion">
+		<button id="ship-toggle" class="accordion-trigger" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+		<div id="ship" hidden><input name="postcode"></div>
+	</div>
+</main>
+<footer class="site-footer">
+	<p>Have an account? <button class="footer-link" data-dialog="sign-in">Sign in</button></p>
+</footer>
+<script>
+	// Follows @radix-ui/react-dialog 1.3.4. A DialogTrigger renders type="button",
+	// aria-haspopup="dialog", aria-expanded and data-state, and aria-controls only while open, so a
+	// closed trigger names nothing. Its content (role="dialog", no aria-modal) and overlay are
+	// portaled straight into body only while open, and unmounted on close. While open, every other
+	// child of body gets aria-hidden and data-aria-hidden, and body gets pointer-events: none. Escape
+	// anywhere closes it: in one go the content and overlay are unmounted, the locks lifted and the
+	// trigger marked closed. The trigger is focused afterwards, from a setTimeout(0), as Radix's
+	// FocusScope does on unmount, and without preventScroll, as Dialog's onCloseAutoFocus does.
+	// `?focus=frame` focuses it on the next animation frame instead, and `?focus=30` that many
+	// milliseconds later. `?tall` puts the footer far below the fold, so that focusing its trigger
+	// scrolls the page. "Add to cart" posts, then opens.
+	const params = new URLSearchParams(location.search);
+	const focusLater = (trigger) => {
+		const focus = () => trigger.focus();
+
+		if (params.get("focus") === "frame") {
+			requestAnimationFrame(focus);
+		} else {
+			setTimeout(focus, Number(params.get("focus")) || 0);
+		}
+	};
+
+	if (params.has("tall")) {
+		document.querySelector("main").style.minHeight = "300vh";
+	}
+
+	const contents = {
+		"sign-in": '<h2>Sign in</h2><input name="email">',
+		share: '<h2>Share</h2><input name="share-email">',
+		settings: '<h2>Settings</h2><input name="theme">',
+		"details-1": '<h2>Basic</h2><input name="details-1">',
+		"details-2": '<h2>Plus</h2><input name="details-2">',
+		"details-3": '<h2>Pro</h2><input name="details-3">',
+		cart: '<h2>Cart</h2><input name="quantity">',
+	};
+	let ids = 0;
+
+	for (const trigger of document.querySelectorAll("[data-dialog]")) {
+		const contentId = `radix-:r${(ids += 1)}:`;
+		trigger.type = "button";
+		trigger.setAttribute("aria-haspopup", "dialog");
+		trigger.setAttribute("aria-expanded", "false");
+		trigger.setAttribute("data-state", "closed");
+
+		trigger.addEventListener("click", () => {
+			if (trigger.dataset.dialog === "cart") {
+				fetch("/cart", { method: "POST" }).catch(() => {});
+			}
+
+			const overlay = document.createElement("div");
+			overlay.setAttribute("data-state", "open");
+			overlay.className = "overlay";
+			const content = document.createElement("div");
+			content.id = contentId;
+			content.setAttribute("role", "dialog");
+			content.setAttribute("data-state", "open");
+			content.tabIndex = -1;
+			content.innerHTML = contents[trigger.dataset.dialog];
+			const hidden = Array.from(document.body.children).filter((child) => child.localName !== "script");
+
+			for (const child of hidden) {
+				child.setAttribute("aria-hidden", "true");
+				child.setAttribute("data-aria-hidden", "true");
+			}
+
+			document.body.style.pointerEvents = "none";
+			document.body.append(overlay, content);
+			trigger.setAttribute("aria-expanded", "true");
+			trigger.setAttribute("aria-controls", contentId);
+			trigger.setAttribute("data-state", "open");
+			content.querySelector("input").focus({ preventScroll: true });
+
+			const onKey = (event) => {
+				if (event.key !== "Escape") {
+					return;
+				}
+
+				document.removeEventListener("keydown", onKey);
+				overlay.remove();
+				content.remove();
+
+				for (const child of hidden) {
+					child.removeAttribute("aria-hidden");
+					child.removeAttribute("data-aria-hidden");
+				}
+
+				document.body.style.pointerEvents = "";
+				trigger.setAttribute("aria-expanded", "false");
+				trigger.removeAttribute("aria-controls");
+				trigger.setAttribute("data-state", "closed");
+				focusLater(trigger);
+			};
+			document.addEventListener("keydown", onKey);
+		});
+	}
+
+	onShippingClick(() => setShipping(!shippingOpen()));
+</script>
+</body></html>

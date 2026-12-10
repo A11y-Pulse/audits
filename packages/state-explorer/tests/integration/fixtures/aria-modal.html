@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dialogs marked aria-modal that do and do not block the page</title><script src="dialogs.js"></script>
+<style>
+	.corner { position: fixed; right: 1rem; bottom: 1rem; width: 220px; height: 120px; background: white; border: 1px solid; }
+	.layer { position: fixed; inset: 0; }
+	.backdrop { position: absolute; inset: 0; background: rgb(0 0 0 / 50%); }
+	.centred { position: absolute; top: 50%; left: 50%; width: 20rem; transform: translate(-50%, -50%); background: white; }
+	.small { position: fixed; top: 1rem; left: 1rem; width: 200px; height: 100px; background: white; border: 1px solid; }
+</style>
+</head><body>
+<main>
+	<button id="faq-toggle" type="button" aria-expanded="false" aria-controls="faq">Question</button>
+	<div id="faq" hidden><p>Answer</p><input name="faq"></div>
+	<button id="help-opener" type="button" aria-haspopup="dialog" aria-controls="help">Help</button>
+	<div id="help" role="dialog" aria-label="Help" hidden><p>Help</p><input name="question"></div>
+</main>
+<script>
+	// A dialog with role="dialog" and aria-modal="true" is on show at load, as `?dialog=` says:
+	// `corner`, a 220 by 120 chat box fixed in the corner that blocks nothing; `centred`, a dialog
+	// in the middle of a full-screen layer with a backdrop; or `hidden`, a small dialog off the centre
+	// whose library sets aria-hidden="true" on the rest of the page. Clicks are counted on
+	// `window.clicked`. The FAQ toggles its answer, and Help shows its dialog, which Escape hides.
+	const kind = new URLSearchParams(location.search).get("dialog");
+	const html = '<p>Chat with us</p><input name="message">';
+
+	if (kind === "corner") {
+		mountDialog("chat", html).className = "corner";
+	} else if (kind === "centred") {
+		const layer = document.createElement("div");
+		layer.className = "layer";
+		layer.innerHTML = '<div class="backdrop"></div>';
+		document.body.append(layer);
+		mountDialog("chat", html, null, layer).className = "centred";
+	} else if (kind === "hidden") {
+		document.querySelector("main").setAttribute("aria-hidden", "true");
+		mountDialog("chat", html).className = "small";
+	}
+
+	const faq = document.getElementById("faq-toggle");
+	faq.addEventListener("click", () => {
+		const open = faq.getAttribute("aria-expanded") !== "true";
+		faq.setAttribute("aria-expanded", String(open));
+		document.getElementById("faq").hidden = !open;
+	});
+
+	const help = document.getElementById("help");
+	document.getElementById("help-opener").addEventListener("click", () => {
+		help.hidden = false;
+	});
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			help.hidden = true;
+		}
+	});
+</script>
+</body></html>

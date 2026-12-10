@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dialogs opened from inside a consent dialog shown at load</title><script src="dialogs.js"></script></head><body>
+<p>Shop</p>
+<dialog id="consent" aria-label="Cookies">
+	<p>We use cookies.</p>
+	<button id="prefs-opener" type="button" aria-haspopup="dialog" aria-controls="prefs">Preferences</button>
+	<button id="stuck-opener" type="button" aria-haspopup="dialog" aria-controls="stuck">Policy</button>
+	<button id="nested-opener" type="button" aria-haspopup="dialog" aria-controls="nested">Partners</button>
+	<div id="prefs" role="dialog" aria-label="Preferences" hidden>
+		<p>Preferences</p><input name="prefs"><button id="prefs-close" type="button">Close</button>
+	</div>
+	<div id="stuck" role="dialog" aria-label="Policy" hidden><p>Policy</p><input name="stuck"></div>
+	<dialog id="nested" aria-label="Partners"><p>Partners</p><input name="nested"></dialog>
+</dialog>
+<script>
+	// A cookie consent <dialog> is shown modally at load, and the browser gives Escape to the topmost
+	// modal dialog, closing it. Inside it, Preferences shows a dialog that is a div with a Close
+	// button, Policy shows a div that only Escape closes, and Partners shows a <dialog> modally above
+	// the consent dialog. Closing the consent dialog is counted on `window.consentClosed`.
+	window.consentClosed = 0;
+	const consent = document.getElementById("consent");
+	consent.addEventListener("close", () => {
+		window.consentClosed += 1;
+	});
+	consent.showModal();
+
+	for (const id of ["prefs", "stuck"]) {
+		document.getElementById(`${id}-opener`).addEventListener("click", () => {
+			document.getElementById(id).hidden = false;
+		});
+	}
+
+	document.getElementById("prefs-close").addEventListener("click", () => {
+		document.getElementById("prefs").hidden = true;
+	});
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			document.getElementById("stuck").hidden = true;
+		}
+	});
+	opensModal(document.getElementById("nested-opener"), document.getElementById("nested"));
+</script>
+</body></html>

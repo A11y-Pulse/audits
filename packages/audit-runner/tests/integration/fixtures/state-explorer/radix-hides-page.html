@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Account</title></head><body>
+<main>
+<h1>Account</h1>
+<label for="order">Order number</label>
+<input id="order" type="text">
+<p><a href="#orders">Your orders</a></p>
+<button id="help-opener" type="button" aria-haspopup="dialog" aria-expanded="false" data-state="closed">Help</button>
+</main>
+<template id="help-content">
+	<h2 id="radix-r2">Help</h2>
+	<p>Ask us anything.</p>
+	<input id="question" type="text">
+	<button type="button" data-dialog-close>Close</button>
+</template>
+<!-- While the Help dialog is open, main is hidden with aria-hidden but its field, link and button
+     can still take focus, and so can the focus guards, which are hidden too. -->
+<script src="radix-dialog.js"></script>
+</body></html>

@@ -2,12 +2,13 @@ import type { InterceptedRequest } from "@a11y-pulse/browser-adaptor";
 import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
 import type {
 	BlockedSideEffects,
-	DisclosureCandidate,
+	ControlCandidate,
+	ControlKind,
 	DiscoverySkip,
 	DiscoverySkipReason,
 	ExplorationResult,
 	ExplorationStop,
-	ExploreDisclosuresResult,
+	ExploreControlsResult,
 	ExploredControl,
 	IneligibleReason,
 	ReproductionStep,
@@ -32,9 +33,9 @@ export const STATE_EXPLORER_EVIDENCE_CHECK_ID = "state-explorer-evidence";
 
 export const METADATA: AuditMetadata = {
 	id: STATE_EXPLORER_AUDIT_ID,
-	help: "Content revealed by opening a control is checked like the rest of the page",
+	help: "Content a control reveals is checked like the rest of the page",
 	description:
-		"Opens a named control, or the page's collapsed disclosures it finds itself, and checks what each reveals with axe-core and the audits that only read the page, blocking unsafe requests and popups, then checks the page was put back as it was.",
+		"Opens a named disclosure, tab or dialog, or ones it finds on the page itself, and checks what each reveals with axe-core and the audits that only read the page, blocking unsafe requests and popups, then checks the page was put back as it was.",
 	helpUrl: "https://www.a11ypulse.com/docs/state-explorer",
 	impact: "moderate",
 	tags: ["cat.keyboard"],
@@ -48,7 +49,16 @@ type FindingBucket = "violations" | "incomplete";
 /** The buckets of an open-state scan that can hold new findings: axe-core's, or an audit's. */
 export type StateFindings = Pick<AuditOutput, FindingBucket>;
 
-const FINDING_BUCKETS: readonly FindingBucket[] = ["violations", "incomplete"];
+/**
+ * What the page said about an open-state node while the control was open. `seen`: its element is
+ * one the same rule already reported, or outside what the control opened and at the selector of
+ * one that has left the document since. `new`: it is not. `outside`: the control opened a dialog
+ * and the element is not inside it, so the finding is about the page behind the dialog. `unknown`:
+ * its target could not be resolved to an element, as for one in a frame or a shadow root.
+ */
+export type OpenStateMatch = "seen" | "new" | "outside" | "unknown";
+
+export const FINDING_BUCKETS: readonly FindingBucket[] = ["violations", "incomplete"];
 
 const IMPACT_ORDER: readonly ImpactValue[] = ["minor", "moderate", "serious", "critical"];
 
@@ -66,14 +76,18 @@ function severer(
 }
 
 /**
- * Merge open-state findings by rule and target. A target that passed at load can fail when open.
- * Combine tags and keep the higher impact. Only listed nodes can be compared with the baseline,
- * so new entries count only those nodes.
+ * Merge open-state findings into `load`. `matches` says of each open-state node whether the page
+ * found its element among those already reported for the same rule: a `seen` node is dropped and a
+ * `new` one kept. An `outside` node is dropped too, new or not. A node it does not cover, or covers
+ * as `unknown`, is kept only when `load` has no node of that rule at the same target. A target that
+ * passed at load can fail when open. Combine tags and keep the higher impact. Only listed nodes can
+ * be compared with the baseline, so new entries count only those nodes.
  */
 export function withStateFindings(
 	load: AuditOutput,
 	state: StateFindings,
 	step: ReproductionStep,
+	matches: ReadonlyMap<NodeResult, OpenStateMatch> = new Map(),
 ): AuditOutput {
 	const seen = new Set(
 		FINDING_BUCKETS.flatMap((bucket) =>
@@ -81,12 +95,18 @@ export function withStateFindings(
 		),
 	);
 
+	const isNew = (ruleId: string, node: NodeResult): boolean => {
+		const match = matches.get(node) ?? "unknown";
+
+		return match === "new" || (match === "unknown" && !seen.has(nodeKey(ruleId, node)));
+	};
+
 	const merge = (bucket: FindingBucket): CountedResult[] => {
 		const merged = [...load[bucket]];
 
 		for (const { nodeCount: _stateCount, ...rule } of state[bucket]) {
 			const found: ReproducibleNode[] = rule.nodes
-				.filter((node) => !seen.has(nodeKey(rule.id, node)))
+				.filter((node) => isNew(rule.id, node))
 				.map((node) => ({ ...node, reproduce: [step] }));
 
 			if (found.length === 0) {
@@ -124,18 +144,50 @@ export function withStateFindings(
 }
 
 const INELIGIBLE: Record<IneligibleReason, string> = {
-	"not-collapsed": 'The explorer requires aria-expanded="false" before clicking.',
+	"not-collapsed":
+		'The explorer requires aria-expanded="false" before clicking. If this control opens a dialog without saying so, explore it with --explore-kind dialog, or with kind: "dialog" in stateExplorer.allow.',
 	"submits-form": "This control would submit a form, so it was not opened.",
 	"navigating-link": "This control is a link to another page, so it was not opened.",
 	disabled: "This control is disabled, so it was not opened.",
 	hidden: "This control is not rendered, so it was not opened.",
+	"already-selected":
+		"This tab was already selected when the explorer reached it, so it was not selected again.",
+	"no-selected-tab":
+		'This tab was not selected, because it could not have been put back: that needs a tablist around it with exactly one other tab that has aria-selected="true" and could be selected again.',
+	"already-open":
+		'This control has aria-expanded="true" or its dialog is already shown, so it was not opened.',
+	"behind-modal":
+		"A modal dialog is shown and this control is not inside it, so it was not opened.",
+};
+
+/** Why a control already marked expanded was not opened. Its content was on show at load. */
+const ALREADY_EXPANDED =
+	'This control already has aria-expanded="true", so what it reveals was on show and was checked with the rest of the page. It was not opened.';
+
+/** Whether the trigger's opening tag, as the explorer read it, says it is expanded. */
+function markedExpanded(trigger: ExplorationResult<unknown>["trigger"]): boolean {
+	return /\saria-expanded="true"/i.test(trigger?.html ?? "");
+}
+
+/** Why a control did not open, by kind, before any blocked request that may explain it. */
+const DID_NOT_OPEN: Record<ControlKind, string> = {
+	disclosure:
+		"The control did not open or stay open after the click. Check aria-expanded and the visibility of the panel named by aria-controls.",
+	tab: "The tab did not become selected, or did not stay selected, after it was clicked. Check aria-selected and the visibility of its tab panel.",
+	dialog:
+		"No dialog was shown after the click, or it did not stay shown. Check that the control shows a <dialog>, or an element whose role is dialog or alertdialog.",
 };
 
 const MISMATCHES: Record<RestoreMismatch, string> = {
 	expanded: "aria-expanded",
+	selected: "which tab is selected",
 	panel: "panel visibility",
+	dialog: "whether a dialog is shown",
+	background: "the page behind the dialog (inert, aria-hidden, overflow or pointer-events)",
+	others: "aria-expanded on other controls it collapsed (such as another accordion item)",
 	focus: "focus",
 	scroll: "the scroll position",
+	url: "the URL",
 };
 
 /** What a blocked request tried to do, as a phrase. */
@@ -185,9 +237,11 @@ function stopMessage(stop: ExplorationStop, result: ExplorationResult<unknown>):
 			return `${reason[0]!.toUpperCase()}${reason.slice(1)}.`;
 		}
 		case "not-eligible":
-			return INELIGIBLE[stop.detail];
+			return stop.detail === "not-collapsed" && markedExpanded(result.trigger)
+				? ALREADY_EXPANDED
+				: INELIGIBLE[stop.detail];
 		case "did-not-open":
-			return `The control did not open or stay open after the click. Check aria-expanded and the visibility of the panel named by aria-controls.${blockedReason(result.blocked)}`;
+			return `${DID_NOT_OPEN[result.trigger?.kind ?? "disclosure"]}${blockedReason(result.blocked)}`;
 		case "popup-escaped":
 			return "The explorer stopped because this control opened a popup. Its first request may have reached the server.";
 		case "time-limit":
@@ -242,7 +296,15 @@ function problems(
 		sentences.push(`After restoration, these values still differed: ${differ}.`);
 	}
 
-	if (sentences.length > 0) {
+	// What a tab already selected, a dialog already open or a disclosure already expanded reveals
+	// is on show without the explorer, so it may well have been checked at load.
+	const onShow =
+		stopped?.reason === "not-eligible" &&
+		(stopped.detail === "already-selected" ||
+			stopped.detail === "already-open" ||
+			(stopped.detail === "not-collapsed" && markedExpanded(result.trigger)));
+
+	if (sentences.length > 0 && !onShow) {
 		sentences.push(
 			scan
 				? "The report includes findings from the partial scan."
@@ -260,9 +322,9 @@ function problems(
  * control's failed reading audits come from its own `result.scan.failed`.
  */
 export function stateExplorerToAxe(
-	explored: ExploreDisclosuresResult<ScanWithFailures>,
+	explored: ExploreControlsResult<ScanWithFailures>,
 	discovery: DiscoveryEvidence | null,
-	candidates: ReadonlyMap<string, DisclosureCandidate>,
+	candidates: ReadonlyMap<string, ControlCandidate>,
 ): AuditOutput {
 	const { controls } = explored;
 
@@ -296,7 +358,7 @@ function controlNode(
 	{ control, result, coverage }: ExploredControl<ScanWithFailures>,
 	blockedOutsideControls: BlockedSideEffects,
 	discovery: DiscoveryEvidence | null,
-	candidates: ReadonlyMap<string, DisclosureCandidate>,
+	candidates: ReadonlyMap<string, ControlCandidate>,
 ): AuditNode {
 	const { trigger, step, stopped, restoration, blocked } = result;
 	const failedAudits = result.scan?.failed ?? [];

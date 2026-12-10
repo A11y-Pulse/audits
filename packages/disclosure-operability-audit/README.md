@@ -112,10 +112,13 @@ If the adaptor lacks `blockRequests` or throws `RequestBlockingUnavailableError`
 2. The trigger is focused. If that alone opens it, no keys are pressed: it passes when `aria-expanded` changed with it and is reviewed otherwise.
 3. Enter is pressed, then Space. Space is not sent to a native link, which it scrolls rather than activates. After each key the audit waits up to `activationTimeout` (250ms) for `aria-expanded` to change or content to appear or disappear. When the key clicked the trigger, so a handler is known to have run, or a transition is playing, it waits up to one second.
 4. After a key that changed something, the audit waits for any transition on the content to finish, then puts the trigger back: with the same key, then Escape, then a click, each subject to the [safeguards](#safeguards). Escape is tried first when the popup took focus, because the key would land inside it.
-5. Only when no key changed anything, a scripted click is tried, then scripted pointer events entering the trigger. This tells a control that is broken for everyone from one that is broken for keyboard users. The click is skipped when a key already clicked the trigger.
-6. Last, the trigger's `aria-expanded` and `aria-controls` target are read once more. A change that arrived after the audit stopped waiting is put back the same way.
+5. Once the trigger is back, any other trigger that was expanded and on show when it was begun and is now collapsed is expanded again. Opening one item of an accordion that keeps a single panel open collapses the one that was open, and closing it again opens nothing. The other trigger is put back the same way: with Enter, or a click where a click put the trigger back, then Escape, then a click. The audit first waits for its panel and the trigger's to stop moving, because a page can ignore a click while a panel animates. Only a trigger the audit would operate itself is touched, even one past `triggerLimit`. One it skipped is never operated.
+6. Only when no key changed anything, a scripted click is tried, then scripted pointer events entering the trigger. This tells a control that is broken for everyone from one that is broken for keyboard users. The click is skipped when a key already clicked the trigger.
+7. Last, the trigger's `aria-expanded` and `aria-controls` target are read once more. A change that arrived after the audit stopped waiting is put back the same way.
 
 A trigger that starts expanded is treated the same way in reverse: the keys must collapse it, and it is expanded again afterwards.
+
+When another trigger it collapsed cannot be expanded again, the trigger is judged as it would be without that: a trigger that works still passes. The page was left changed, so it is `restored: false`, and `leftCollapsed` names each trigger left collapsed. It is not reported `not-restored`, which means the trigger itself could not be put back.
 
 When the audit finishes, focus and scrolling are returned to where they were.
 
@@ -206,8 +209,13 @@ type DisclosureTrigger = {
   /** Whether a click or hover changed anything. Null when not tried. */
   pointer: { click: boolean | null; hover: boolean | null };
   openedOnFocus: boolean;
-  /** Whether it was left as it was found. */
+  /** Whether it, and every other trigger operating it collapsed, was left as it was found. */
   restored: boolean;
+  /**
+   * Other triggers operating it collapsed that could not be expanded again. Only present when there
+   * are any, and then `restored` is false.
+   */
+  leftCollapsed?: string[];
   /**
    * The first request stopped at the network layer while it was operated, or null. A window the
    * adaptor only saw open is reported here too, with `prevented: false`.

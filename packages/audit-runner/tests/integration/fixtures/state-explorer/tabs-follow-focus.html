@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Kettle</title></head><body>
+<main>
+<h1>Kettle</h1>
+<div role="tablist" aria-label="Details">
+	<button id="tab-overview" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" tabindex="0">Overview</button>
+	<button id="tab-specs" type="button" role="tab" aria-selected="false" aria-controls="panel-specs" tabindex="0">Specs</button>
+	<button id="tab-reviews" type="button" role="tab" aria-selected="false" aria-controls="panel-reviews" tabindex="0">Reviews</button>
+</div>
+<div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview"><p>Boils a litre in two minutes.</p></div>
+<div id="panel-specs" role="tabpanel" aria-labelledby="tab-specs" hidden><p>Holds 1.7 litres.</p></div>
+<div id="panel-reviews" role="tabpanel" aria-labelledby="tab-reviews" hidden><p>Tell us what you think.</p><input id="review" name="review"></div>
+</main>
+<script>
+	// Every tab is a tab stop, and a tab is selected as soon as it has focus, so tabbing through the
+	// page leaves the last tab selected.
+	function select(tab) {
+		for (const other of document.querySelectorAll("[role=tab]")) {
+			const selected = other === tab;
+
+			other.setAttribute("aria-selected", String(selected));
+			document.getElementById(other.getAttribute("aria-controls")).hidden = !selected;
+		}
+	}
+
+	for (const tab of document.querySelectorAll("[role=tab]")) {
+		tab.addEventListener("focus", () => select(tab));
+		tab.addEventListener("click", () => select(tab));
+	}
+</script>
+</body></html>

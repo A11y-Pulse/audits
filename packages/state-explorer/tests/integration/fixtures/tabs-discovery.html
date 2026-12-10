@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tab discovery</title><script src="tabs.js"></script><script src="toggle.js"></script></head><body>
+<main>
+	<h2>Product</h2>
+	<div class="tabs">
+		<div role="tablist" class="tab-list" aria-label="Product">
+			<button id="overview" type="button" role="tab" class="tab" aria-selected="true" aria-controls="overview-panel">Overview</button>
+			<button id="specs" type="button" role="tab" class="tab" aria-selected="false" aria-expanded="false" aria-controls="specs-panel" tabindex="-1">Specs</button>
+			<button id="reviews" type="button" role="tab" class="tab" aria-selected="false" aria-controls="reviews-panel" tabindex="-1">Reviews</button>
+		</div>
+		<div id="overview-panel" role="tabpanel"><input name="overview"></div>
+		<div id="specs-panel" role="tabpanel" hidden><input name="specs"></div>
+		<div id="reviews-panel" role="tabpanel" hidden><input name="reviews"></div>
+	</div>
+	<h2>Plans</h2>
+	<section class="cards">
+		<article class="card">
+			<h3>Plan 1</h3>
+			<div role="tablist" class="card-tabs" aria-label="Plan 1">
+				<button type="button" role="tab" class="card-tab" aria-selected="true" aria-controls="details-1">Details</button>
+				<button type="button" role="tab" class="card-tab" aria-selected="false" aria-controls="price-1" tabindex="-1">Price</button>
+			</div>
+			<div id="details-1" role="tabpanel"><p>Details 1</p></div>
+			<div id="price-1" role="tabpanel" hidden><p>Price 1</p></div>
+		</article>
+		<article class="card">
+			<h3>Plan 2</h3>
+			<div role="tablist" class="card-tabs" aria-label="Plan 2">
+				<button type="button" role="tab" class="card-tab" aria-selected="true" aria-controls="details-2">Details</button>
+				<button type="button" role="tab" class="card-tab" aria-selected="false" aria-controls="price-2" tabindex="-1">Price</button>
+			</div>
+			<div id="details-2" role="tabpanel"><p>Details 2</p></div>
+			<div id="price-2" role="tabpanel" hidden><p>Price 2</p></div>
+		</article>
+		<article class="card">
+			<h3>Plan 3</h3>
+			<div role="tablist" class="card-tabs" aria-label="Plan 3">
+				<button type="button" role="tab" class="card-tab" aria-selected="true" aria-controls="details-3">Details</button>
+				<button type="button" role="tab" class="card-tab" aria-selected="false" aria-controls="price-3" tabindex="-1">Price</button>
+			</div>
+			<div id="details-3" role="tabpanel"><p>Details 3</p></div>
+			<div id="price-3" role="tabpanel" hidden><p>Price 3</p></div>
+		</article>
+	</section>
+	<h2>Setup</h2>
+	<div role="tablist" class="steps" aria-label="Setup">
+		<button type="button" role="tab" class="step" aria-selected="true" aria-controls="step-0">Step 0</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-1" tabindex="-1">Step 1</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-2" tabindex="-1">Step 2</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-3" tabindex="-1">Step 3</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-4" tabindex="-1">Step 4</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-5" tabindex="-1">Step 5</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-6" tabindex="-1">Step 6</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-7" tabindex="-1">Step 7</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-8" tabindex="-1">Step 8</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-9" tabindex="-1">Step 9</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-10" tabindex="-1">Step 10</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-11" tabindex="-1">Step 11</button>
+		<button type="button" role="tab" class="step" aria-selected="false" aria-controls="step-12" tabindex="-1">Step 12</button>
+	</div>
+	<div id="step-0" role="tabpanel"><p>Step 0</p></div>
+	<div id="step-1" role="tabpanel" hidden><p>Step 1</p></div>
+	<div id="step-2" role="tabpanel" hidden><p>Step 2</p></div>
+	<div id="step-3" role="tabpanel" hidden><p>Step 3</p></div>
+	<div id="step-4" role="tabpanel" hidden><p>Step 4</p></div>
+	<div id="step-5" role="tabpanel" hidden><p>Step 5</p></div>
+	<div id="step-6" role="tabpanel" hidden><p>Step 6</p></div>
+	<div id="step-7" role="tabpanel" hidden><p>Step 7</p></div>
+	<div id="step-8" role="tabpanel" hidden><p>Step 8</p></div>
+	<div id="step-9" role="tabpanel" hidden><p>Step 9</p></div>
+	<div id="step-10" role="tabpanel" hidden><p>Step 10</p></div>
+	<div id="step-11" role="tabpanel" hidden><p>Step 11</p></div>
+	<div id="step-12" role="tabpanel" hidden><p>Step 12</p></div>
+	<div class="accordion">
+		<button id="ship-toggle" class="accordion-trigger" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+		<div id="ship" hidden><input name="postcode"></div>
+	</div>
+</main>
+<script>
+	onShippingClick(() => setShipping(!shippingOpen()));
+</script>
+</body></html>

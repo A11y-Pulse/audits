@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Buttons that open popovers</title></head><body>
+<button id="auto-opener" type="button" popovertarget="auto">Tips</button>
+<button id="manual-opener" type="button" popovertarget="manual">Notes</button>
+<button id="stubborn-opener" type="button" popovertarget="stubborn">Offers</button>
+<div id="auto" popover="auto"><p>Tips</p><input name="auto"></div>
+<div id="manual" popover="manual"><p>Notes</p><input name="manual"></div>
+<div id="stubborn" popover="manual"><p>Offers</p><input name="stubborn"></div>
+<script>
+	// Each button opens its popover with popovertarget, which the browser does on a click. The
+	// popovers are not dialog elements. The Offers popover opens itself again whenever it is closed.
+	const stubborn = document.getElementById("stubborn");
+	stubborn.addEventListener("toggle", (event) => {
+		if (event.newState === "closed") {
+			stubborn.showPopover();
+		}
+	});
+</script>
+</body></html>

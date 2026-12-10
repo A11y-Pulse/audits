@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dialogs that ignore Escape</title><script src="dialogs.js"></script></head><body>
+<button id="close-opener" type="button" aria-haspopup="dialog" aria-controls="close-dialog">Terms</button>
+<button id="icon-opener" type="button" aria-haspopup="dialog" aria-controls="icon-dialog">Offer</button>
+<button id="danger-opener" type="button" aria-haspopup="dialog" aria-controls="danger-dialog">Account</button>
+<button id="stuck-opener" type="button" aria-haspopup="dialog" aria-controls="stuck-dialog">Notice</button>
+<button id="confirm-opener" type="button" aria-haspopup="dialog" aria-controls="confirm-dialog">Remove item</button>
+<button id="ok-opener" type="button" aria-haspopup="dialog" aria-controls="ok-dialog">Saved</button>
+<div id="close-dialog" role="dialog" aria-label="Terms" hidden>
+	<p>Terms</p><input name="terms">
+	<button id="close-button" type="button" data-hides="close-dialog">Close</button>
+</div>
+<div id="icon-dialog" role="dialog" aria-label="Offer" hidden>
+	<button id="icon-button" type="button" class="btn-close" data-bs-dismiss="modal" data-hides="icon-dialog"><svg aria-hidden="true" width="16" height="16"><path d="M2 2l12 12M14 2L2 14" stroke="black"/></svg></button>
+	<p>Offer</p><input name="offer">
+</div>
+<div id="danger-dialog" role="dialog" aria-label="Account" hidden>
+	<p>Account</p><input name="account">
+	<button id="delete-button" type="button" data-hides="danger-dialog">Delete account</button>
+	<form method="post" action="/close"><button id="submit-button" data-hides="danger-dialog">Close</button></form>
+	<a id="cancel-link" href="/elsewhere" role="button" data-hides="danger-dialog">Cancel</a>
+</div>
+<div id="stuck-dialog" role="dialog" aria-label="Notice" hidden>
+	<p>Notice</p><input name="notice">
+</div>
+<div id="confirm-dialog" role="dialog" aria-label="Remove item" hidden>
+	<p>Remove this item?</p><input name="confirm">
+	<button id="confirm-delete" type="button" data-bs-dismiss="modal" data-hides="confirm-dialog">Delete</button>
+	<button id="confirm-cancel" type="button" data-bs-dismiss="modal" data-hides="confirm-dialog">Cancel</button>
+</div>
+<div id="ok-dialog" role="dialog" aria-label="Saved" hidden>
+	<p>Saved</p><input name="saved">
+	<button id="ok-button" type="button" data-bs-dismiss="modal" data-hides="ok-dialog">OK</button>
+</div>
+<script>
+	// None of these dialogs answers Escape. Each opener shows its dialog, and a button with
+	// data-hides hides the dialog it names.
+	for (const opener of document.querySelectorAll("[aria-controls]")) {
+		opener.addEventListener("click", () => {
+			document.getElementById(opener.getAttribute("aria-controls")).hidden = false;
+		});
+	}
+
+	for (const button of document.querySelectorAll("[data-hides]")) {
+		button.addEventListener("click", () => {
+			document.getElementById(button.dataset.hides).hidden = true;
+		});
+	}
+</script>
+</body></html>

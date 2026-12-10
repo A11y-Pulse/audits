@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Controls behind a consent dialog in a shadow root</title><script src="dialogs.js"></script></head><body>
+<button id="details" type="button" aria-expanded="false" aria-controls="details-panel">Details</button>
+<div id="details-panel" hidden><input name="details"></div>
+<button id="help-opener" type="button" aria-haspopup="dialog" aria-controls="help">Help</button>
+<div id="help" role="dialog" aria-label="Help" hidden><p>Help</p><input name="question"></div>
+<div id="consent-host">
+	<button id="consent-more" type="button" aria-expanded="false" aria-controls="consent-panel">More about cookies</button>
+	<div id="consent-panel" hidden><input name="cookies"></div>
+</div>
+<script>
+	// A consent tool renders its dialog into the open shadow root of a host element, and slots the
+	// host's own children into it: a <dialog> shown with showModal(), or with `?aria` a div with
+	// role="dialog" and aria-modal="true" that sets aria-hidden on the rest of the page. Escape
+	// anywhere closes it, so every Escape is counted on `window.escapes`, and its closing sets
+	// `window.consentClosed`. Each disclosure toggles its panel, and the Help opener shows its dialog.
+	window.escapes = 0;
+	window.consentClosed = false;
+	const aria = new URLSearchParams(location.search).has("aria");
+	const host = document.getElementById("consent-host");
+	const root = host.attachShadow({ mode: "open" });
+	root.innerHTML = aria
+		? '<div id="consent" role="dialog" aria-modal="true" aria-label="Cookies"><p>We use cookies.</p><slot></slot></div>'
+		: '<dialog id="consent" aria-label="Cookies"><p>We use cookies.</p><slot></slot></dialog>';
+	const consent = root.getElementById("consent");
+	const others = Array.from(document.body.children).filter(
+		(child) => child !== host && child.localName !== "script",
+	);
+
+	const close = () => {
+		window.consentClosed = true;
+
+		for (const other of others) {
+			other.removeAttribute("aria-hidden");
+		}
+	};
+
+	if (aria) {
+		for (const other of others) {
+			other.setAttribute("aria-hidden", "true");
+		}
+	} else {
+		consent.showModal();
+		consent.addEventListener("close", close);
+	}
+
+	document.addEventListener("keydown", (event) => {
+		if (event.key !== "Escape") {
+			return;
+		}
+
+		window.escapes += 1;
+
+		if (aria && !window.consentClosed) {
+			consent.hidden = true;
+			close();
+		}
+	});
+
+	for (const toggle of document.querySelectorAll("[aria-expanded]")) {
+		toggle.addEventListener("click", () => {
+			const open = toggle.getAttribute("aria-expanded") !== "true";
+			toggle.setAttribute("aria-expanded", String(open));
+			document.getElementById(toggle.getAttribute("aria-controls")).hidden = !open;
+		});
+	}
+
+	document.getElementById("help-opener").addEventListener("click", () => {
+		document.getElementById("help").hidden = false;
+	});
+</script>
+</body></html>

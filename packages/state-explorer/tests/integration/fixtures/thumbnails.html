@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A strip of thumbnails that open one lightbox</title><script src="dialogs.js"></script></head><body>
+<main>
+	<h2>Photos</h2>
+	<div class="thumbs"></div>
+	<div class="toolbar" role="toolbar" aria-label="File">
+		<button class="tool" type="button" aria-haspopup="dialog">Share</button>
+		<button class="tool" type="button" aria-haspopup="dialog">Settings</button>
+	</div>
+	<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+	<div id="ship" hidden><input name="postcode"></div>
+</main>
+<dialog id="lightbox" aria-label="Photo"><img alt="" width="40" height="40"><input name="photo"></dialog>
+<script src="toggle.js"></script>
+<script>
+	// Ten thumbnail buttons, built alike and side by side in one strip, each open the one lightbox
+	// dialog with showModal(). The toolbar's two look-alike buttons open dialogs of their own.
+	const thumbs = document.querySelector(".thumbs");
+
+	for (let photo = 1; photo <= 10; photo++) {
+		thumbs.insertAdjacentHTML(
+			"beforeend",
+			`<button class="thumb" type="button" aria-haspopup="dialog"><img alt="Photo ${photo}" width="20" height="20"></button>`,
+		);
+	}
+
+	for (const thumb of thumbs.children) {
+		opensModal(thumb, document.getElementById("lightbox"));
+	}
+
+	for (const tool of document.querySelectorAll(".tool")) {
+		tool.addEventListener("click", () => mountDialog(tool.textContent, "<p>Tool</p>", (dialog) => dialog.remove()));
+	}
+
+	onShippingClick(() => setShipping(!shippingOpen()));
+</script>
+</body></html>

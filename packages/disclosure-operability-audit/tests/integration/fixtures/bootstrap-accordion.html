@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Delivery questions</title>
+<style>
+	body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 40rem; }
+	.accordion-item { border: 1px solid #ccc; }
+	.accordion-header { margin: 0; font-size: 1rem; }
+	.accordion-button { font: inherit; width: 100%; text-align: left; padding: 1rem; border: 0; background: #e7f1ff; }
+	.accordion-button.collapsed { background: #fff; }
+	.accordion-body { padding: 1rem; }
+	/* Bootstrap 5.3.3's own collapse rules. */
+	.collapse:not(.show) { display: none; }
+	.collapsing { height: 0; overflow: hidden; transition: height 0.35s ease; }
+</style>
+</head>
+<body>
+<main>
+	<h1>Delivery questions</h1>
+	<!--
+		Follows the accordion in Bootstrap 5.3.3's documentation and its collapse plugin: the same
+		markup and classes, one item open at load, opening an item collapses the open one under the
+		same data-bs-parent and closing it again opens nothing, each panel animates its height for
+		350ms and finishes on transitionend or 5ms after its duration, and the buttons' aria-expanded
+		and "collapsed" class follow. Bootstrap ignores a click on an item that is still animating, and
+		its show() means to ignore one while a sibling under the same parent is
+		(activeChildren[0]._isTransitioning), though in 5.3.3 that selector never matches a panel mid
+		animation. This page ignores both, so the audit has to wait for every panel to settle.
+	-->
+	<div class="accordion" id="delivery-faq">
+		<div class="accordion-item">
+			<h2 class="accordion-header">
+				<button id="item-1" class="accordion-button" type="button" data-bs-toggle="collapse" data-bs-target="#one" aria-expanded="true" aria-controls="one">When will my order arrive?</button>
+			</h2>
+			<div id="one" class="accordion-collapse collapse show" data-bs-parent="#delivery-faq">
+				<div class="accordion-body">Most orders arrive within three working days.</div>
+			</div>
+		</div>
+		<div class="accordion-item">
+			<h2 class="accordion-header">
+				<button id="item-2" class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#two" aria-expanded="false" aria-controls="two">Can I change the address?</button>
+			</h2>
+			<div id="two" class="accordion-collapse collapse" data-bs-parent="#delivery-faq">
+				<div class="accordion-body">Yes, until it has been packed. <input type="text" placeholder="New address"></div>
+			</div>
+		</div>
+		<div class="accordion-item">
+			<h2 class="accordion-header">
+				<button id="item-3" class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#three" aria-expanded="false" aria-controls="three">How do I return an item?</button>
+			</h2>
+			<div id="three" class="accordion-collapse collapse" data-bs-parent="#delivery-faq">
+				<div class="accordion-body">Print a label from your account. <input type="text" placeholder="Order number"></div>
+			</div>
+		</div>
+	</div>
+</main>
+<script>
+	const DURATION_MS = 350;
+	const animating = new Set();
+
+	function triggersOf(panel) {
+		return document.querySelectorAll(`[data-bs-toggle="collapse"][data-bs-target="#${panel.id}"]`);
+	}
+
+	function siblingsOf(panel) {
+		const parent = panel.dataset.bsParent ? document.querySelector(panel.dataset.bsParent) : null;
+
+		return parent
+			? [...parent.querySelectorAll(":scope > .accordion-item > .accordion-collapse")].filter(
+					(other) => other !== panel,
+				)
+			: [];
+	}
+
+	function setTriggers(panel, open) {
+		for (const trigger of triggersOf(panel)) {
+			trigger.classList.toggle("collapsed", !open);
+			trigger.setAttribute("aria-expanded", String(open));
+		}
+	}
+
+	function afterTransition(panel, complete) {
+		let called = false;
+
+		const finish = (event) => {
+			if (called || (event && event.target !== panel)) {
+				return;
+			}
+
+			called = true;
+			panel.removeEventListener("transitionend", finish);
+			animating.delete(panel);
+			complete();
+		};
+
+		animating.add(panel);
+		panel.addEventListener("transitionend", finish);
+		setTimeout(finish, DURATION_MS + 5);
+	}
+
+	function show(panel) {
+		for (const other of siblingsOf(panel)) {
+			if (other.classList.contains("show")) {
+				hide(other);
+			}
+		}
+
+		panel.classList.remove("collapse");
+		panel.classList.add("collapsing");
+		panel.style.height = "0";
+		setTriggers(panel, true);
+		afterTransition(panel, () => {
+			panel.classList.remove("collapsing");
+			panel.classList.add("collapse", "show");
+			panel.style.height = "";
+		});
+		panel.style.height = `${panel.scrollHeight}px`;
+	}
+
+	function hide(panel) {
+		panel.style.height = `${panel.getBoundingClientRect().height}px`;
+		panel.offsetHeight;
+		panel.classList.add("collapsing");
+		panel.classList.remove("collapse", "show");
+		setTriggers(panel, false);
+		afterTransition(panel, () => {
+			panel.classList.remove("collapsing");
+			panel.classList.add("collapse");
+		});
+		panel.style.height = "";
+	}
+
+	document.addEventListener("click", (event) => {
+		const trigger = event.target.closest('[data-bs-toggle="collapse"]');
+		const panel = trigger ? document.querySelector(trigger.dataset.bsTarget) : null;
+
+		if (!panel || animating.has(panel) || siblingsOf(panel).some((other) => animating.has(other))) {
+			return;
+		}
+
+		if (panel.classList.contains("show")) {
+			hide(panel);
+		} else {
+			show(panel);
+		}
+	});
+</script>
+</body>
+</html>

@@ -21,6 +21,7 @@ import {
 
 const STEP: ReproductionStep = {
 	action: "open",
+	kind: "disclosure",
 	selector: "#ship-toggle",
 	name: "Shipping",
 	text: "Open Shipping.",
@@ -43,6 +44,7 @@ const TRIGGER = {
 	html: '<button id="ship-toggle" aria-expanded="false">',
 	name: "Shipping",
 	groupSignature: "dg1-0",
+	kind: "disclosure" as const,
 };
 
 function node(...target: NodeResult["target"]): NodeResult {
@@ -258,6 +260,92 @@ describe("withStateFindings", () => {
 	});
 });
 
+describe("withStateFindings with what the page said of each node", () => {
+	it("keeps a node whose element is new, though the rule reported its selector at load", () => {
+		// A tab that keeps only its active panel: each panel's input is the only `input` in turn.
+		const revealed = node("input");
+		const merged = withStateFindings(
+			output({ violations: [rule("label", [node("input")])] }),
+			state({ violations: [rule("label", [revealed])] }),
+			STEP,
+			new Map([[revealed, "new"]]),
+		);
+
+		expect(merged.violations[0]!.nodes).toEqual([
+			node("input"),
+			{ ...revealed, reproduce: [STEP] },
+		]);
+	});
+
+	it("drops a node whose element was seen, though its selector is new", () => {
+		// A dialog added to the page made axe-core pick a longer selector for what was there.
+		const moved = node("main > input");
+		const load = output({ violations: [rule("label", [node("input")])] });
+		const merged = withStateFindings(
+			load,
+			state({ violations: [rule("label", [moved])] }),
+			STEP,
+			new Map([[moved, "seen"]]),
+		);
+
+		expect(merged).toEqual(load);
+	});
+
+	it("drops a node outside the dialog, though neither its element nor its selector was reported", () => {
+		// What a modal hid behind it with aria-hidden, though it holds a link.
+		const behind = node("main");
+		const inside = node("#help > input");
+		const kept: ReproducibleNode = { ...inside, reproduce: [STEP] };
+		const merged = withStateFindings(
+			output({}),
+			state({ violations: [rule("aria-hidden-focus", [behind]), rule("label", [inside])] }),
+			STEP,
+			new Map([
+				[behind, "outside"],
+				[inside, "new"],
+			]),
+		);
+
+		expect(merged.violations).toEqual([rule("label", [kept])]);
+	});
+
+	it("compares an unknown node, or one the page was not asked about, by selector", () => {
+		const nodes = [node("#a"), node("#b"), node("#a"), node("#c")];
+		const merged = withStateFindings(
+			output({ violations: [rule("label", [node("#a")])] }),
+			state({ violations: [rule("label", nodes)] }),
+			STEP,
+			new Map([
+				[nodes[0]!, "unknown"],
+				[nodes[1]!, "unknown"],
+			]),
+		);
+
+		expect(merged.violations[0]!.nodes.map((each) => each.target)).toEqual([
+			["#a"],
+			["#b"],
+			["#c"],
+		]);
+	});
+
+	it("goes by the page in each bucket, and for an audit's nodes as for axe-core's", () => {
+		const seen = node("#hero");
+		const fresh = node("#hero");
+		const merged = withStateFindings(
+			output({ incomplete: [rule(FILENAME, [node("#hero")])] }),
+			{ violations: [rule(FILENAME, [seen])], incomplete: [rule(FILENAME, [fresh])] },
+			STEP,
+			new Map([
+				[seen, "seen"],
+				[fresh, "new"],
+			]),
+		);
+
+		expect(merged.violations).toEqual([]);
+		expect(merged.incomplete[0]!.nodes).toEqual([node("#hero"), { ...fresh, reproduce: [STEP] }]);
+	});
+});
+
 /** One named control's result, as the runner hands it over. */
 function explored(
 	result: ExplorationResult<unknown>,
@@ -271,6 +359,7 @@ function explored(
 			selector: result.trigger?.selector ?? "#ship-toggle",
 			groupSignature: result.trigger?.groupSignature ?? null,
 			name: result.trigger?.name ?? null,
+			kind: result.trigger?.kind ?? null,
 			outcome,
 			stopped: result.stopped,
 		},
@@ -466,6 +555,131 @@ describe("stateExplorerToAxe", () => {
 		expect(result.passes).toEqual([]);
 		expect(summaries(result.incomplete)[0]).toMatch(/submit a form/);
 	});
+
+	it.each([
+		[
+			"tab",
+			"already-selected",
+			"This tab was already selected when the explorer reached it, so it was not selected again.",
+		],
+		[
+			"tab",
+			"no-selected-tab",
+			'This tab was not selected, because it could not have been put back: that needs a tablist around it with exactly one other tab that has aria-selected="true" and could be selected again. The content it reveals was not checked.',
+		],
+		[
+			"dialog",
+			"already-open",
+			'This control has aria-expanded="true" or its dialog is already shown, so it was not opened.',
+		],
+		[
+			"dialog",
+			"behind-modal",
+			"A modal dialog is shown and this control is not inside it, so it was not opened. The content it reveals was not checked.",
+		],
+		[
+			"disclosure",
+			"not-collapsed",
+			'The explorer requires aria-expanded="false" before clicking. If this control opens a dialog without saying so, explore it with --explore-kind dialog, or with kind: "dialog" in stateExplorer.allow. The content it reveals was not checked.',
+		],
+	] as const)("says why a %s control was %s", (kind, detail, summary) => {
+		const result = toAxe(
+			exploration({
+				trigger: { ...TRIGGER, kind },
+				step: null,
+				scan: null,
+				stopped: { reason: "not-eligible", detail },
+			}),
+		);
+
+		expect(result.passes).toEqual([]);
+		expect(summaries(result.incomplete)).toEqual([summary]);
+	});
+
+	it("says a disclosure that was already expanded was checked with the page, and gives no other advice", () => {
+		const summary = (html: string) =>
+			summaries(
+				toAxe(
+					exploration({
+						trigger: { ...TRIGGER, html },
+						step: null,
+						scan: null,
+						stopped: { reason: "not-eligible", detail: "not-collapsed" },
+					}),
+				).incomplete,
+			);
+
+		expect(summary('<button id="faq-1" aria-controls="faq-1-panel" aria-expanded="true">')).toEqual(
+			[
+				'This control already has aria-expanded="true", so what it reveals was on show and was checked with the rest of the page. It was not opened.',
+			],
+		);
+		// Without aria-expanded, or with another value, it may open a dialog without saying so.
+		for (const html of [
+			'<button id="faq-1">',
+			'<button id="faq-1" aria-expanded="mixed" data-x="aria-expanded=&quot;true&quot;">',
+		]) {
+			expect(summary(html)[0], html).toMatch(
+				/--explore-kind dialog.*The content it reveals was not checked\.$/,
+			);
+		}
+	});
+
+	it.each([
+		[
+			"tab",
+			"The tab did not become selected, or did not stay selected, after it was clicked. Check aria-selected and the visibility of its tab panel.",
+		],
+		[
+			"dialog",
+			"No dialog was shown after the click, or it did not stay shown. Check that the control shows a <dialog>, or an element whose role is dialog or alertdialog.",
+		],
+	] as const)("says how a %s did not open, and blames a blocked request", (kind, sentence) => {
+		const opened = (blocked: BlockedSideEffects) =>
+			summaries(
+				toAxe(
+					exploration({
+						trigger: { ...TRIGGER, kind },
+						scan: null,
+						stopped: { reason: "did-not-open" },
+						blocked,
+					}),
+				).incomplete,
+			)[0];
+
+		expect(opened(NOTHING_BLOCKED)).toBe(`${sentence} The content it reveals was not checked.`);
+		expect(opened({ requests: [POST], requestCount: 1, popups: 0 })).toBe(
+			`${sentence} 1 request it sent was blocked (it tried to send a POST request to https://a.test/track), which may be why. The content it reveals was not checked.`,
+		);
+	});
+
+	it("names each check a tab or dialog left differing", () => {
+		const [summary] = summaries(
+			toAxe(
+				exploration({
+					restoration: {
+						restored: false,
+						mismatches: ["expanded", "selected", "dialog", "background", "url"],
+					},
+				}),
+			).incomplete,
+		);
+
+		expect(summary).toBe(
+			"After restoration, these values still differed: aria-expanded, which tab is selected, whether a dialog is shown, the page behind the dialog (inert, aria-hidden, overflow or pointer-events), the URL. The report includes findings from the partial scan.",
+		);
+	});
+
+	it("names other controls the control collapsed and left collapsed", () => {
+		const [summary] = summaries(
+			toAxe(exploration({ restoration: { restored: false, mismatches: ["others", "focus"] } }))
+				.incomplete,
+		);
+
+		expect(summary).toBe(
+			"After restoration, these values still differed: aria-expanded on other controls it collapsed (such as another accordion item), focus. The report includes findings from the partial scan.",
+		);
+	});
 });
 
 const SECOND_STEP: ReproductionStep = {
@@ -501,6 +715,44 @@ describe("folding several open states", () => {
 		);
 	});
 
+	it("keeps what two controls reveal at one selector when the page says each is new", () => {
+		const first = node("input");
+		const second = node("input");
+		const merged = withStateFindings(
+			withStateFindings(
+				output({ violations: [rule("label", [node("input")])] }),
+				state({ violations: [rule("label", [first])] }),
+				STEP,
+				new Map([[first, "new"]]),
+			),
+			state({ violations: [rule("label", [second])] }),
+			SECOND_STEP,
+			new Map([[second, "new"]]),
+		);
+
+		expect(merged.violations[0]!.nodes.map((each) => (each as ReproducibleNode).reproduce)).toEqual(
+			[undefined, [STEP], [SECOND_STEP]],
+		);
+	});
+
+	it("credits an element the page saw while an earlier control was open to that control", () => {
+		const first = node("input");
+		const again = node("div > input");
+		const merged = withStateFindings(
+			withStateFindings(
+				output({}),
+				state({ violations: [rule("label", [first])] }),
+				STEP,
+				new Map([[first, "new"]]),
+			),
+			state({ violations: [rule("label", [again])] }),
+			SECOND_STEP,
+			new Map([[again, "seen"]]),
+		);
+
+		expect(merged.violations[0]!.nodes).toEqual([{ ...first, reproduce: [STEP] }]);
+	});
+
 	it("folds an audit's output the same way", () => {
 		const shared = output({ incomplete: [rule(FILENAME, [node("#photo")])] });
 		const merged = fold(
@@ -516,6 +768,7 @@ describe("folding several open states", () => {
 });
 
 const FAQ_CANDIDATE: DisclosureCandidate = {
+	kind: "disclosure",
 	selector: "#faq-q",
 	html: `<button id="faq-q" class="faq-q" data-long="${"x".repeat(300)}">`,
 	name: "Question 3",
@@ -531,7 +784,9 @@ const DISCOVERY: DiscoveryEvidence = {
 	candidates: 2,
 	selected: 1,
 	skipped: { "risky-name": 1 },
-	skippedList: [{ selector: "#delete", html: '<button id="delete">', reason: "risky-name" }],
+	skippedList: [
+		{ kind: "disclosure", selector: "#delete", html: '<button id="delete">', reason: "risky-name" },
+	],
 };
 
 /** The FAQ representative as a discovered control. */
@@ -545,6 +800,7 @@ function discovered(
 		html: "<button>",
 		name: "Question 3",
 		groupSignature: "dg1-1",
+		kind: "disclosure" as const,
 	};
 	const entry = explored(
 		{ ...exploration({ trigger, step: SECOND_STEP }), ...overrides },

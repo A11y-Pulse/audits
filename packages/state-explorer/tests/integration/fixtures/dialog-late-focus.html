@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dialogs whose page moves focus after they close</title><script src="dialogs.js"></script></head><body>
+<input id="search" aria-label="Search">
+<button id="once-opener" type="button" aria-haspopup="dialog">Help</button>
+<button id="keeps-opener" type="button" aria-haspopup="dialog">Contact</button>
+<script>
+	// Each opener mounts a dialog that takes focus and that Escape removes, which leaves focus on
+	// body. Once the Help dialog is closed, the first time
+	// focus is put back on the search field the page moves it to the opener 30ms later. Once the
+	// Contact dialog is closed, the page does so every time the search field is focused, so it
+	// keeps moving focus however often it is put back. `window.searchFocuses` counts each focus of
+	// the search field.
+	const MOVE_AFTER_MS = 30;
+	const search = document.getElementById("search");
+	let moveTo = null;
+	let keeps = false;
+	window.searchFocuses = 0;
+
+	search.addEventListener("focus", () => {
+		window.searchFocuses += 1;
+		const opener = moveTo;
+
+		if (opener) {
+			moveTo = keeps ? opener : null;
+			setTimeout(() => opener.focus(), MOVE_AFTER_MS);
+		}
+	});
+
+	for (const opener of document.querySelectorAll("[aria-haspopup=dialog]")) {
+		opener.addEventListener("click", () => {
+			const dialog = mountDialog(`${opener.id}-dialog`, `<p>${opener.textContent}</p><input name="${opener.id}">`, (dialog) => {
+				dialog.remove();
+				moveTo = opener;
+				keeps = opener.id === "keeps-opener";
+			});
+			dialog.querySelector("input").focus();
+		});
+	}
+</script>
+</body></html>

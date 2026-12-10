@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Modals that close in Bootstrap's order</title><script src="dialogs.js"></script>
+<style>
+	.modal { position: fixed; inset: 0; display: none; background: white; }
+	.modal-backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 50%); }
+	.modal-open { overflow: hidden; }
+</style>
+</head><body>
+<input id="search" aria-label="Search">
+<button id="help-opener" type="button" data-bs-toggle="modal" data-bs-target="#help">Help</button>
+<button id="terms-opener" type="button" data-bs-toggle="modal" data-bs-target="#terms">Terms</button>
+<button id="more" type="button" aria-expanded="false" aria-controls="more-panel">More</button>
+<div id="more-panel" hidden><input name="more"></div>
+<div id="help" class="modal" tabindex="-1" aria-labelledby="help-title" aria-hidden="true" data-backdrop-ms="155">
+	<div class="modal-dialog"><h2 id="help-title">Help</h2><label>Question <input name="question"></label></div>
+</div>
+<div id="terms" class="modal" tabindex="-1" aria-labelledby="terms-title" aria-hidden="true" data-backdrop-ms="250">
+	<div class="modal-dialog"><h2 id="terms-title">Terms</h2><label>Accept <input name="terms"></label></div>
+</div>
+<script>
+	// Follows the order of Bootstrap 5.3.3's modal (modal.js, backdrop.js, scrollbar.js) with its
+	// default fade, timed as measured in Chromium, Firefox and WebKit. Opening locks body with the
+	// modal-open class and inline overflow and padding, adds a backdrop, shows the modal with
+	// role="dialog" and aria-modal="true" in place of aria-hidden, and moves focus into it. Bootstrap
+	// does that over its fade-in; here it is done at once. Escape on the modal starts its fade-out:
+	// 155ms later (the 150ms transition and Bootstrap's 5ms margin) the modal gets display: none and
+	// aria-hidden="true" and loses role and aria-modal. Only once the backdrop has faded too, 155ms
+	// later in Bootstrap and 250ms for the Terms modal, is the backdrop removed, body unlocked and the
+	// opener focused, all at once. The timers stand for the transitions Bootstrap waits on. The
+	// explorer waits for the unlock itself, so the tests do not depend on the machine's speed.
+	const FADE_MS = 155;
+	const body = document.body;
+
+	for (const opener of document.querySelectorAll("[data-bs-toggle=modal]")) {
+		const modal = document.querySelector(opener.dataset.bsTarget);
+
+		opener.addEventListener("click", () => {
+			body.classList.add("modal-open");
+			body.style.overflow = "hidden";
+			body.style.paddingRight = "0px";
+			const backdrop = document.createElement("div");
+			backdrop.className = "modal-backdrop";
+			body.append(backdrop);
+			modal.style.display = "block";
+			modal.removeAttribute("aria-hidden");
+			modal.setAttribute("aria-modal", "true");
+			modal.setAttribute("role", "dialog");
+			modal.focus();
+
+			const onKey = (event) => {
+				if (event.key !== "Escape") {
+					return;
+				}
+
+				modal.removeEventListener("keydown", onKey);
+				setTimeout(() => {
+					modal.style.display = "none";
+					modal.setAttribute("aria-hidden", "true");
+					modal.removeAttribute("aria-modal");
+					modal.removeAttribute("role");
+					setTimeout(() => {
+						backdrop.remove();
+						body.classList.remove("modal-open");
+						body.style.overflow = "";
+						body.style.paddingRight = "";
+						opener.focus();
+					}, Number(modal.dataset.backdropMs));
+				}, FADE_MS);
+			};
+			modal.addEventListener("keydown", onKey);
+		});
+	}
+
+	const more = document.getElementById("more");
+	more.addEventListener("click", () => {
+		const open = more.getAttribute("aria-expanded") !== "true";
+		more.setAttribute("aria-expanded", String(open));
+		document.getElementById("more-panel").hidden = !open;
+	});
+</script>
+</body></html>

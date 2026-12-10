@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A dialog faded in by script</title><script src="dialogs.js"></script></head><body>
+<button id="fade-opener" type="button" aria-haspopup="dialog" aria-controls="promo">Promotion</button>
+<div id="promo" role="dialog" aria-label="Promotion" hidden><p>Promotion</p><input name="code"></div>
+<script>
+	// The dialog is shown at opacity 0 and faded to 1 over 300ms by script, a step on each animation
+	// frame, so no CSS animation or transition runs for getAnimations() to report. Escape hides it.
+	// The fade is timed by the clock, not by frames, and the explorer waits for the opacity to hold, so
+	// the test does not depend on the machine's speed while the fade ends within SETTLE_SURFACE_MS.
+	const FADE_MS = 300;
+	const promo = document.getElementById("promo");
+
+	document.getElementById("fade-opener").addEventListener("click", () => {
+		const start = performance.now();
+		promo.style.opacity = "0";
+		promo.hidden = false;
+
+		const step = (now) => {
+			const opacity = Math.max(0, Math.min(1, (now - start) / FADE_MS));
+			promo.style.opacity = String(opacity);
+
+			if (opacity < 1 && !promo.hidden) {
+				requestAnimationFrame(step);
+			}
+		};
+
+		requestAnimationFrame(step);
+	});
+
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			promo.hidden = true;
+		}
+	});
+</script>
+</body></html>

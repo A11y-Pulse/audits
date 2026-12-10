@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Kettle</title></head><body>
+<main>
+<h1>Kettle</h1>
+<div id="tabs"></div>
+<div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview"><p>Boils a litre in two minutes.</p></div>
+<div id="panel-specs" role="tabpanel" aria-labelledby="tab-specs" hidden><p>Holds 1.7 litres.</p></div>
+<div id="panel-reviews" role="tabpanel" aria-labelledby="tab-reviews" hidden><p>Tell us what you think.</p><input id="review" name="review"></div>
+</main>
+<script>
+	// As in tabs-follow-focus.html, every tab is a tab stop and a tab is selected as soon as it has
+	// focus, so tabbing through the page leaves the last tab selected. The tablist is also rendered
+	// afresh, keeping the tab selected, whenever the viewport is resized, as a layout that renders
+	// another one at a breakpoint does: the resize and reflow audits replace it after the tab pass.
+	const TABS = [
+		["overview", "Overview"],
+		["specs", "Specs"],
+		["reviews", "Reviews"],
+	];
+	let selected = 0;
+	window.__tablistMounts = 0;
+
+	function select(index) {
+		selected = index;
+
+		for (const [position, [name]] of TABS.entries()) {
+			document.getElementById(`tab-${name}`).setAttribute("aria-selected", String(position === index));
+			document.getElementById(`panel-${name}`).hidden = position !== index;
+		}
+	}
+
+	function render() {
+		window.__tablistMounts += 1;
+		document.getElementById("tabs").innerHTML = `<div role="tablist" aria-label="Details">${TABS.map(
+			([name, label], position) =>
+				`<button id="tab-${name}" type="button" role="tab" aria-selected="${position === selected}" aria-controls="panel-${name}" tabindex="0">${label}</button>`,
+		).join("")}</div>`;
+	}
+
+	function onTab(event) {
+		const tab = event.target instanceof Element ? event.target.closest("[role=tab]") : null;
+
+		if (tab) {
+			select(TABS.findIndex(([name]) => tab.id === `tab-${name}`));
+		}
+	}
+
+	document.addEventListener("focusin", onTab);
+	document.addEventListener("click", onTab);
+	window.addEventListener("resize", render);
+	render();
+</script>
+</body></html>

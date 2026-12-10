@@ -356,6 +356,84 @@ describeEachEngine<BrowserAdaptor>(
 			expect(after).toEqual(before);
 		});
 
+		it("expands again the item an accordion that keeps one open collapsed, and passes every item", async () => {
+			const { result, before, after } = await runFixture("bootstrap-accordion.html");
+
+			expect(before.expanded).toEqual({ "item-1": "true", "item-2": "false", "item-3": "false" });
+			expect(result.failed).toEqual([]);
+			expect(result.needsReview).toEqual([]);
+			expect(selectors(result.passed)).toEqual(["#item-1", "#item-2", "#item-3"]);
+
+			for (const trigger of result.passed) {
+				expect(trigger).toMatchObject({
+					signals: [],
+					keysTried: ["Enter", "Space"],
+					attempts: [
+						{ key: "Enter", contentChanged: true, restoredBy: "Enter" },
+						{ key: "Space", contentChanged: true, restoredBy: "Space" },
+					],
+					restored: true,
+				});
+				expect(trigger).not.toHaveProperty("leftCollapsed");
+			}
+
+			expect(after.expanded["item-1"]).toBe("true");
+			expect(after).toEqual(before);
+		});
+
+		it("names an item it collapsed and could not expand again, without saying the one it operated was left open", async () => {
+			const { result, after } = await runFixture("accordion-locks-step.html");
+
+			expect(result.failed).toEqual([]);
+			expect(result.needsReview).toEqual([]);
+			expect(selectors(result.passed)).toEqual([
+				"#basket-toggle",
+				"#delivery-toggle",
+				"#gifts-toggle",
+			]);
+			// Delivery opened, closed and works from the keyboard. Opening it locked the basket shut.
+			expect(result.passed[1]).toMatchObject({
+				signals: [],
+				attempts: [
+					{ key: "Enter", expandedAfter: "true", contentChanged: true, restoredBy: "Enter" },
+					{ key: "Space", expandedAfter: "true", contentChanged: true, restoredBy: "Space" },
+				],
+				restored: false,
+				leftCollapsed: ["#basket-toggle"],
+			});
+			// The basket was already shut when the gift options were operated.
+			for (const index of [0, 2]) {
+				expect(result.passed[index]).toMatchObject({ signals: [], restored: true });
+				expect(result.passed[index]).not.toHaveProperty("leftCollapsed");
+			}
+
+			expect(after.expanded).toEqual({
+				"basket-toggle": "false",
+				"delivery-toggle": "false",
+				"gifts-toggle": "false",
+			});
+			expect(after.leftovers).toEqual([]);
+		});
+
+		it("names a trigger it skipped that another collapsed, and never operates it", async () => {
+			const { result, after } = await runFixture("accordion-locks-step.html", {
+				options: { exclude: "#basket-toggle" },
+			});
+
+			expect(after.counters).toEqual({ basketClicks: 0 });
+			expect(result.skipped).toEqual([
+				expect.objectContaining({ selector: "#basket-toggle", reason: "excluded" }),
+			]);
+			expect(result.needsReview).toEqual([]);
+			expect(selectors(result.passed)).toEqual(["#delivery-toggle", "#gifts-toggle"]);
+			expect(result.passed[0]).toMatchObject({
+				signals: [],
+				restored: false,
+				leftCollapsed: ["#basket-toggle"],
+			});
+			expect(after.expanded["basket-toggle"]).toBe("false");
+		});
+
 		it("passes a menu button that moves focus into its menu and closes on Escape", async () => {
 			const { result, before, after } = await runFixture("menu-button.html");
 

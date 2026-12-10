@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tabs whose panels fade in</title>
+<style>
+	.tab-pane { display: none; }
+	.tab-pane.active { display: block; }
+	.fade { transition: opacity 150ms linear; }
+	.fade:not(.show) { opacity: 0; }
+</style>
+</head><body>
+<div role="tablist" aria-label="Account">
+	<button id="home-tab" type="button" role="tab" aria-selected="true" aria-controls="home">Home</button>
+	<button id="profile-tab" type="button" role="tab" aria-selected="false" aria-controls="profile" tabindex="-1">Profile</button>
+</div>
+<div id="home" class="tab-pane fade show active" role="tabpanel" aria-labelledby="home-tab"><p>Home</p><input name="home"></div>
+<div id="profile" class="tab-pane fade" role="tabpanel" aria-labelledby="profile-tab"><p>Profile</p><input name="profile"></div>
+<button id="more" type="button" aria-expanded="false" aria-controls="more-panel">More</button>
+<div id="more-panel" hidden><p>More</p></div>
+<script>
+	// Follows Bootstrap 5.3.3's tabs with fading panes (tab.js), timed as measured in Chromium,
+	// Firefox and WebKit. The tab is selected at once. The pane being shown gets `active` at once,
+	// which displays it at opacity 0, and `show` only when a 155ms timer fires: Bootstrap waits for a
+	// transition that never starts, so it falls back to the 150ms transition time and a 5ms margin.
+	// Nothing animates in those 155ms. Then the pane fades in over 150ms. The pane being hidden loses
+	// `active` at once and `show` on its own 155ms timer. Like Bootstrap, nothing cancels a timer.
+	// The explorer waits for the opacity to hold above 0, not for a time, so the test does not depend
+	// on the machine's speed while the 305ms fade ends within SETTLE_SURFACE_MS.
+	const FALLBACK_MS = 155;
+
+	for (const tab of document.querySelectorAll("[role=tab]")) {
+		tab.addEventListener("click", () => {
+			for (const other of document.querySelectorAll("[role=tab]")) {
+				const selected = other === tab;
+				const pane = document.getElementById(other.getAttribute("aria-controls"));
+
+				if (selected === pane.classList.contains("active")) {
+					continue;
+				}
+
+				other.setAttribute("aria-selected", String(selected));
+				other.tabIndex = selected ? 0 : -1;
+				pane.classList.toggle("active", selected);
+				setTimeout(() => pane.classList.toggle("show", selected), FALLBACK_MS);
+			}
+		});
+	}
+
+	// A disclosure after the tabs, as the next control explored once the first tab is selected again.
+	const more = document.getElementById("more");
+	more.addEventListener("click", () => {
+		const open = more.getAttribute("aria-expanded") !== "true";
+		more.setAttribute("aria-expanded", String(open));
+		document.getElementById("more-panel").hidden = !open;
+	});
+</script>
+</body></html>

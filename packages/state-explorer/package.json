@@ -1,7 +1,7 @@
 {
 	"name": "@a11y-pulse/state-explorer",
 	"version": "0.13.0",
-	"description": "Finds and opens collapsed disclosures, scans the content they reveal and puts the page back, for A11y Pulse audits.",
+	"description": "Finds and opens collapsed disclosures, unselected tabs and dialogs, scans the content they reveal and puts the page back, for A11y Pulse audits.",
 	"type": "module",
 	"license": "MIT",
 	"author": "A11y Pulse",

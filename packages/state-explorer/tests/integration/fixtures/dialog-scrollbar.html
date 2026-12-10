@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A drawer parked past the right edge of a page with a scrollbar</title><script src="dialogs.js"></script>
+<style>
+	::-webkit-scrollbar { width: 12px; height: 12px; }
+	::-webkit-scrollbar-thumb { background: grey; }
+	main { min-height: 300vh; }
+	.drawer { position: fixed; top: 0; right: 0; width: 20rem; height: 100%; background: white; transform: translateX(100%); transition: transform 150ms; }
+	.drawer.open { transform: none; }
+</style>
+</head><body>
+<main>
+	<button id="cart-opener" type="button" aria-haspopup="dialog">Cart</button>
+	<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+	<div id="ship" hidden><input name="postcode"></div>
+</main>
+<div id="cart" class="drawer" role="dialog" aria-label="Cart"><p>Cart</p><input name="cart"></div>
+<script src="toggle.js"></script>
+<script>
+	// The page is taller than the viewport, and its scrollbar is styled, so WebKit gives the
+	// scrollbar 12px of the viewport: `innerWidth` is 12px more than the root's client width. The
+	// cart drawer is parked just past the right edge with a transform, which leaves its left edge at
+	// the client width, where the scrollbar is. With `?modal` the drawer has aria-modal="true". Its
+	// opener slides it in, and Escape slides it out.
+	const cart = document.getElementById("cart");
+
+	if (new URLSearchParams(location.search).has("modal")) {
+		cart.setAttribute("aria-modal", "true");
+	}
+
+	document.getElementById("cart-opener").addEventListener("click", () => cart.classList.add("open"));
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			cart.classList.remove("open");
+		}
+	});
+	onShippingClick(() => setShipping(!shippingOpen()));
+</script>
+</body></html>

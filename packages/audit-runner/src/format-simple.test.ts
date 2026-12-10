@@ -235,6 +235,92 @@ describe("formatSimple", () => {
 		);
 	});
 
+	describe("telling apart controls with the same name", () => {
+		function found(target: string, ...steps: [text: string, selector: string][]) {
+			return {
+				target: [target],
+				html: "<input>",
+				any: [],
+				all: [],
+				none: [],
+				reproduce: steps.map(([text, selector]) => ({ action: "select", selector, text })),
+			};
+		}
+
+		function format(violations: unknown[], review: unknown[] = []): string {
+			return formatSimple(
+				results(
+					[violation({ id: "label", nodes: violations } as unknown as Partial<Result>)],
+					review.length > 0
+						? [violation({ id: "region", nodes: review } as unknown as Partial<Result>)]
+						: [],
+				),
+				false,
+			);
+		}
+
+		it("names the control of a step whose text another control's step shares, wherever it is printed", () => {
+			const output = format(
+				[found("#pills-email", ["Select the Profile tab.", "#pills-profile-tab"])],
+				[
+					found(
+						"#tabs-email",
+						["Open Settings.", "#settings"],
+						["Select the Profile tab.", "#tabs-profile-tab"],
+					),
+				],
+			);
+
+			expect(output).toContain(
+				"  › selector   #pills-email\n    reproduce  Select the Profile tab (#pills-profile-tab).\n",
+			);
+			expect(output).toContain(
+				"  › selector   #tabs-email\n    reproduce  Open Settings. → Select the Profile tab (#tabs-profile-tab).\n",
+			);
+		});
+
+		it("prints a step as it is when every step with its text opens the same control", () => {
+			const output = format([
+				found("#name", ["Open Details.", "#details"]),
+				found("#email", ["Open Details.", "#details"]),
+				found("#pills-email", ["Select the Profile tab.", "#pills-profile-tab"]),
+				found("#tabs-email", ["Select the Profile tab.", "#tabs-profile-tab"]),
+			]);
+
+			expect(output).toContain("  › selector   #name\n    reproduce  Open Details.\n");
+			expect(output).toContain("  › selector   #email\n    reproduce  Open Details.\n");
+			// Beside them, the steps that share a text with another control's are told apart.
+			expect(output).toContain("reproduce  Select the Profile tab (#pills-profile-tab).\n");
+			expect(output).toContain("reproduce  Select the Profile tab (#tabs-profile-tab).\n");
+		});
+
+		it("only counts the steps it prints", () => {
+			const shown = Array.from({ length: 5 }, (_, i) =>
+				found(`#card-${i}-name`, ["Open Details.", "#card-1-details"]),
+			);
+			const output = format([
+				...shown,
+				found("#card-9-name", ["Open Details.", "#card-9-details"]),
+			]);
+
+			expect(output).toContain("  › selector   #card-0-name\n    reproduce  Open Details.\n");
+			expect(output).not.toContain("#card-9");
+		});
+
+		it("keeps the line within its length when the selector is long", () => {
+			const long = `#${"x".repeat(400)}`;
+			const output = format([
+				found("#a", ["Open Details.", long]),
+				found("#b", ["Open Details.", "#short"]),
+			]);
+			const line = output.split("\n").find((text) => text.includes("reproduce  Open Details (#x"));
+
+			expect(line).toBeDefined();
+			expect(line!.replace("    reproduce  ", "")).toHaveLength(300);
+			expect(line!.endsWith("…")).toBe(true);
+		});
+	});
+
 	it("gives a state explorer run that stopped its reason on the why line", () => {
 		const stopped = violation({
 			id: "state-explorer",

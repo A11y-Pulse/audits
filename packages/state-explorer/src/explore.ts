@@ -5,35 +5,55 @@ import {
 	RequestBlockingUnavailableError,
 	unsafeRequest,
 } from "@a11y-pulse/browser-adaptor";
-import { nextPaintScript, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
 import {
-	clickScript,
+	DEFAULT_RISKY_NAME_PATTERN,
+	nextPaintScript,
+	truncateHtml,
+} from "@a11y-pulse/browser-adaptor/dom";
+import {
+	activateScript,
+	dismissScript,
+	escapeSafeScript,
+	focusMovedScript,
 	guardPopupsScript,
 	locateScript,
+	prepareCloseScript,
+	putBackScript,
 	releaseScript,
+	reopenedScript,
+	reopenOthersScript,
 	restoreFocusAndScrollScript,
+	restoreUrlScript,
+	settleReopenedScript,
+	settleSurfaceScript,
 	snapshotScript,
 	stateScript,
+	surfaceSelectorScript,
 	verifyScript,
 } from "./page-scripts.js";
 import { groupSignature } from "./signature.js";
 import {
+	type ActivationTarget,
 	type BlockedSideEffects,
+	CONTROL_KINDS,
+	type ControlCandidate,
 	type ControlCoverage,
+	type ControlKind,
 	type ControlOutcome,
-	type DisclosureCandidate,
+	type DismissStep,
 	type ExplorationResult,
 	type ExplorationStop,
 	type ExploreControl,
-	type ExploreDisclosureOptions,
-	type ExploreDisclosuresOptions,
-	type ExploreDisclosuresResult,
+	type ExploreControlOptions,
+	type ExploreControlsOptions,
+	type ExploreControlsResult,
 	type ExploredControl,
 	type Located,
+	type OpenControl,
 	type PageSnapshot,
 	type PageState,
-	RESTORE_CHECKS,
 	type ReproductionStep,
+	type RestoreMismatch,
 	type TriggerInfo,
 } from "./types.js";
 
@@ -45,23 +65,122 @@ export const MAX_BLOCKED_REQUESTS = 20;
 /** Keep blocking requests from delayed click handlers during restoration. */
 export const QUIET_AFTER_CLOSE_MS = 100;
 
+/** The longest wait for a tab's panel or a dialog to settle once it is open. */
+export const SETTLE_SURFACE_MS = 500;
+
+/**
+ * The names of a control inside a dialog that closes it, as the source of a case-insensitive
+ * pattern: Close, Dismiss or Cancel, maybe followed by dialog, modal, window or popup, or a lone
+ * multiplication sign or cross.
+ */
+export const DEFAULT_DISMISS_NAME_PATTERN =
+	"^(close|dismiss|cancel)( (this )?(dialog|modal|window|popup))?$|^[×✕✖]$";
+
 const OPEN_TIMEOUT_MS = 1_000;
 const SCROLL_TOLERANCE_PX = 1;
 const STASH_KEY = "__a11yPulseStateExplorer";
 const activeExplorations = new WeakSet<BrowserAdaptor>();
 
-type Disclosure = Pick<PageState, "expanded" | "panelRendered">;
+type Surface = Pick<PageState, "active" | "surfaceRendered" | "popover">;
 
 /** The loop's result, with every request and popup recorded during the run, in or out of a window. */
-type HeldResult<T> = ExploreDisclosuresResult<T> & { all: BlockedSideEffects };
+type HeldResult<T> = ExploreControlsResult<T> & { all: BlockedSideEffects };
 
-function isOpen(state: Disclosure): boolean {
-	return state.expanded === "true" && state.panelRendered !== false;
+/** The kind a control without one is explored as, or null to take the kind its markup says. */
+type DefaultKind = ControlKind | null;
+
+/**
+ * One way of putting a control back, given the state just read. Resolves to whether it acted: one
+ * that did not is not polled.
+ */
+type CloseStep = (adaptor: BrowserAdaptor, state: PageState) => Promise<boolean>;
+
+/** Activate the stashed `target`. Counts as acting even when the target has left the document. */
+function activate(target: ActivationTarget): CloseStep {
+	return async (adaptor) => {
+		await adaptor.evaluate(activateScript, STASH_KEY, target);
+
+		return true;
+	};
 }
 
-/** Whether the trigger and its panel are as they were before the first click. */
-function isAsBefore(state: Disclosure, before: Disclosure): boolean {
-	return state.expanded === before.expanded && state.panelRendered === before.panelRendered;
+/**
+ * Press Escape while a dialog is shown: the one key the explorer sends, to whatever has focus. Not
+ * while a modal dialog shown before the click, such as the consent dialog the opener sits in, would
+ * take it, unless the dialog is a `<dialog>` shown modally above that one.
+ */
+const pressEscape: CloseStep = async (adaptor, state) => {
+	if (state.surfaceRendered !== true || !(await adaptor.evaluate(escapeSafeScript, STASH_KEY))) {
+		return false;
+	}
+
+	await adaptor.pressKey("Escape");
+
+	return true;
+};
+
+/** Try one of a dialog's in-page close steps, which resolves to whether it found anything to do. */
+function dismiss(step: DismissStep): CloseStep {
+	return (adaptor) =>
+		adaptor.evaluate(dismissScript, STASH_KEY, step, DEFAULT_DISMISS_NAME_PATTERN);
+}
+
+/**
+ * How each kind is put back: steps tried in order while the control is not closed. A tab is put
+ * back by activating the tab that was selected before. A dialog is closed by the first step that
+ * works: Escape, its own `close()` with `hidePopover()` on any popover opened since the snapshot,
+ * its trigger while that is expanded, then a control inside it that dismisses it. Escape, `close()`
+ * and the dismissing control need the dialog to be shown, and the trigger is only clicked while it
+ * is shown or before it has been seen.
+ */
+const CLOSE_STEPS: Readonly<Record<ControlKind, readonly CloseStep[]>> = {
+	disclosure: [activate("trigger")],
+	tab: [activate("restorer")],
+	dialog: [
+		pressEscape,
+		dismiss("native-close"),
+		dismiss("expanded-trigger"),
+		dismiss("dismiss-control"),
+	],
+};
+
+/** The checks each kind's restoration is verified by, in report order, all reported when verifying throws. */
+const CHECKS_BY_KIND: Readonly<Record<ControlKind, readonly RestoreMismatch[]>> = {
+	disclosure: ["expanded", "panel", "others", "focus", "scroll", "url"],
+	tab: ["selected", "panel", "others", "focus", "scroll", "url"],
+	dialog: ["expanded", "dialog", "background", "others", "focus", "scroll", "url"],
+};
+
+/** Whether the control shows its surface. A dialog shows it whatever its trigger says. */
+function isOpen(kind: ControlKind, state: Surface): boolean {
+	return kind === "dialog"
+		? state.surfaceRendered === true
+		: state.active === "true" && state.surfaceRendered !== false;
+}
+
+/**
+ * Whether the control needs no more close steps. A disclosure's state is exactly as it was at the
+ * snapshot. A tab's is as it was, a missing `aria-selected` counting as `"false"` and a missing
+ * panel as a hidden one. A dialog is closed once none is shown that was not at the snapshot, no
+ * popover is open that was not open then, and its trigger has no `aria-expanded="true"` it did not
+ * have then.
+ */
+function isClosed(kind: ControlKind, state: Surface, before: Surface): boolean {
+	switch (kind) {
+		case "disclosure":
+			return state.active === before.active && state.surfaceRendered === before.surfaceRendered;
+		case "tab":
+			return (
+				(state.active === "true") === (before.active === "true") &&
+				(state.surfaceRendered === true) === (before.surfaceRendered === true)
+			);
+		case "dialog":
+			return (
+				state.surfaceRendered !== true &&
+				state.popover !== true &&
+				(state.active !== "true" || before.active === "true")
+			);
+	}
 }
 
 function sleep(ms: number): Promise<void> {
@@ -96,19 +215,20 @@ export function defaultTimeLimit(controlCount: number): number {
 	return Math.min(controlCount * DEFAULT_TIME_LIMIT_MS, MAX_DEFAULT_TIME_LIMIT_MS);
 }
 
-/** A selected candidate as a control to explore, carrying what it was selected by. */
-export function controlFromCandidate(candidate: DisclosureCandidate): ExploreControl {
+/** A selected candidate as a control to explore, carrying its kind and what it was selected by. */
+export function controlFromCandidate(candidate: ControlCandidate): ExploreControl {
 	return {
 		selector: candidate.selector,
+		kind: candidate.kind,
 		expect: { groupSignature: candidate.groupSignature, name: candidate.name },
 	};
 }
 
 /** Read the page's state every `POLL_INTERVAL_MS` until `settled` accepts it or `OPEN_TIMEOUT_MS` passes. */
-async function pollState(
-	read: () => Promise<PageState>,
-	settled: (state: PageState) => boolean,
-): Promise<PageState> {
+async function pollState<S = PageState>(
+	read: () => Promise<S>,
+	settled: (state: S) => boolean,
+): Promise<S> {
 	const until = performance.now() + OPEN_TIMEOUT_MS;
 	let state = await read();
 
@@ -135,13 +255,19 @@ function locatedStop(located: Located): ExplorationStop | null {
 
 /** The step a person follows to reach the open state, before its window has closed. */
 function reproductionStep(trigger: TriggerInfo, role: string | null): ReproductionStep {
-	const { selector, name } = trigger;
+	const { selector, name, kind } = trigger;
+	const select = kind === "tab";
 
 	return {
-		action: "open",
+		action: select ? "select" : "open",
+		kind,
 		selector,
 		name,
-		text: `Open ${name || selector}.`,
+		text: select
+			? name
+				? `Select the ${name} tab.`
+				: `Select ${selector}.`
+			: `Open ${name || selector}.`,
 		groupSignature: trigger.groupSignature,
 		role,
 		panelId: null,
@@ -176,11 +302,16 @@ function outcomeOf(result: ExplorationResult<unknown>): ControlOutcome {
 	return result.scan !== null ? "explored" : "not-opened";
 }
 
-function coverageOf(control: ExploreControl, result: ExplorationResult<unknown>): ControlCoverage {
+function coverageOf(
+	control: ExploreControl,
+	result: ExplorationResult<unknown>,
+	defaultKind: DefaultKind,
+): ControlCoverage {
 	return {
 		selector: control.selector,
 		groupSignature: control.expect?.groupSignature ?? result.trigger?.groupSignature ?? null,
 		name: control.expect?.name ?? result.trigger?.name ?? null,
+		kind: result.trigger?.kind ?? control.kind ?? defaultKind,
 		outcome: outcomeOf(result),
 		stopped: result.stopped,
 	};
@@ -201,22 +332,35 @@ function haltedBy(entries: readonly ExploredControl<unknown>[]): ExplorationStop
 	return null;
 }
 
-function refuseAll<T>(controls: readonly ExploreControl[]): HeldResult<T> {
+function refuseAll<T>(
+	controls: readonly ExploreControl[],
+	defaultKind: DefaultKind,
+): HeldResult<T> {
 	return {
 		controls: controls.map((control) => {
 			const result = emptyResult<T>();
 			result.stopped = { reason: "requests-unblockable" };
 
-			return { control, result, coverage: coverageOf(control, result) };
+			return { control, result, coverage: coverageOf(control, result, defaultKind) };
 		}),
 		blocked: nothingBlocked(),
 		all: nothingBlocked(),
 	};
 }
 
+/** Refuse, before touching the page, a control whose kind the explorer does not know. */
+function checkKinds(controls: readonly ExploreControl[]): void {
+	for (const { kind } of controls) {
+		if (kind !== undefined && !CONTROL_KINDS.includes(kind)) {
+			throw new RangeError(`kind must be one of ${CONTROL_KINDS.join(", ")}, not ${kind}.`);
+		}
+	}
+}
+
 async function exploreHeld<T>(
 	adaptor: BrowserAdaptor,
-	options: ExploreDisclosuresOptions<T>,
+	options: ExploreControlsOptions<T>,
+	defaultKind: DefaultKind,
 ): Promise<HeldResult<T>> {
 	const { controls } = options;
 	const deadline = performance.now() + (options.timeLimit ?? defaultTimeLimit(controls.length));
@@ -228,7 +372,7 @@ async function exploreHeld<T>(
 	let inWindow: ExplorationResult<T> | null = null;
 
 	if (!adaptor.blockRequests) {
-		return refuseAll(controls);
+		return refuseAll(controls, defaultKind);
 	}
 
 	const exploreOne = async (control: ExploreControl, result: ExplorationResult<T>) => {
@@ -236,6 +380,8 @@ async function exploreHeld<T>(
 			result.stopped ??= reason;
 		};
 		const escaped = (): boolean => result.stopped?.reason === "popup-escaped";
+		// The kind it is located as. Restoration only runs once it has been.
+		let kind: ControlKind = control.kind ?? defaultKind ?? "disclosure";
 		let before: PageSnapshot | null = null;
 		let clicked = false;
 
@@ -247,12 +393,18 @@ async function exploreHeld<T>(
 		};
 
 		const openAndScan = async (): Promise<void> => {
-			const located = await adaptor.evaluate(locateScript, control.selector, STASH_KEY);
+			const located = await adaptor.evaluate(
+				locateScript,
+				control.selector,
+				STASH_KEY,
+				control.kind ?? defaultKind,
+			);
 
 			if (located.found === "one") {
 				const { selector, html, name, role } = located.trigger;
-				const signature = groupSignature(located.trigger.groupKey);
-				const trigger = { selector, html, name, groupSignature: signature };
+				kind = located.trigger.kind;
+				const signature = groupSignature(located.trigger.groupKey, kind);
+				const trigger = { selector, html, name, groupSignature: signature, kind };
 				result.trigger = { ...trigger, html: truncateHtml(html) };
 				result.step = reproductionStep(trigger, role);
 
@@ -284,25 +436,49 @@ async function exploreHeld<T>(
 
 			clicked = true;
 			inWindow = result;
-			await adaptor.evaluate(clickScript, STASH_KEY);
-			await pollState(readState, isOpen);
+			await adaptor.evaluate(activateScript, STASH_KEY, "trigger");
+			await pollState(readState, (state) => isOpen(kind, state));
 			await adaptor.evaluate(nextPaintScript);
 
 			if (escaped()) {
 				return;
 			}
 
-			const opened = await readState();
+			let opened = await readState();
 
-			if (!isOpen(opened)) {
+			if (!isOpen(kind, opened)) {
+				stop({ reason: "did-not-open" });
+
+				return;
+			}
+
+			await adaptor.evaluate(settleSurfaceScript, STASH_KEY, SETTLE_SURFACE_MS, "trigger");
+
+			if (escaped()) {
+				return;
+			}
+
+			opened = await readState();
+
+			if (!isOpen(kind, opened)) {
 				stop({ reason: "did-not-open" });
 
 				return;
 			}
 
 			if (result.step) {
-				result.step.panelId = opened.panelId;
+				result.step.panelId = opened.surfaceId;
 			}
+
+			const surfaceSelector = await adaptor
+				.evaluate(surfaceSelectorScript, STASH_KEY)
+				.catch(() => null);
+			const open: OpenControl = {
+				kind,
+				selector: control.selector,
+				panelId: opened.surfaceId,
+				surfaceSelector: surfaceSelector ?? null,
+			};
 
 			if (spent()) {
 				stop({ reason: "time-limit" });
@@ -311,7 +487,7 @@ async function exploreHeld<T>(
 			}
 
 			try {
-				result.scan = await options.scan();
+				result.scan = await options.scan(open);
 			} catch (error) {
 				stop({
 					reason: "scan-failed",
@@ -325,27 +501,106 @@ async function exploreHeld<T>(
 		};
 
 		const restore = async (snapshot: PageSnapshot): Promise<void> => {
-			const settled = (state: PageState) => isAsBefore(state, snapshot);
+			const closed = (state: PageState) => isClosed(kind, state, snapshot);
+			let last: PageState | null = null;
 
+			// A library can ignore a click made while it is animating, as Bootstrap's collapse does.
 			try {
-				if (!settled(await readState())) {
-					await adaptor.evaluate(clickScript, STASH_KEY);
-					await pollState(readState, settled);
+				await adaptor.evaluate(prepareCloseScript, STASH_KEY, SETTLE_SURFACE_MS);
+			} catch {}
+
+			for (const step of CLOSE_STEPS[kind]) {
+				try {
+					last = await readState();
+
+					if (closed(last)) {
+						break;
+					}
+
+					if (await step(adaptor, last)) {
+						last = await pollState(readState, closed);
+					}
+				} catch {}
+			}
+
+			const putBack = last !== null && closed(last);
+
+			// A library can lift what a dialog locked behind it, and move focus, a while after the
+			// dialog stops being shown, and render the first tab's panel a while after it is selected
+			// again. A control left open is not waited for.
+			if (kind !== "disclosure" && putBack) {
+				try {
+					await pollState(
+						async () =>
+							closed(await readState()) &&
+							(await adaptor.evaluate(putBackScript, STASH_KEY)) === true,
+						Boolean,
+					);
+
+					// Bootstrap fades the first tab's pane in again over 305ms, which the next control's
+					// scan would otherwise see.
+					if (kind === "tab") {
+						await adaptor.evaluate(settleSurfaceScript, STASH_KEY, SETTLE_SURFACE_MS, "restorer");
+					}
+				} catch {}
+			}
+
+			// Opening the control can collapse another, as an accordion that keeps one item open does.
+			// Each one the explorer may click is expanded again, and given time to settle, as the next
+			// control's click could be ignored while it grows.
+			if (putBack) {
+				try {
+					const clicked = await adaptor.evaluate(
+						reopenOthersScript,
+						STASH_KEY,
+						SETTLE_SURFACE_MS,
+						DEFAULT_RISKY_NAME_PATTERN,
+					);
+
+					if (clicked > 0) {
+						await pollState(() => adaptor.evaluate(reopenedScript, STASH_KEY), Boolean);
+						await adaptor.evaluate(settleReopenedScript, STASH_KEY, SETTLE_SURFACE_MS);
+					}
+				} catch {}
+			}
+
+			const putFocusBack = async (): Promise<void> => {
+				try {
+					await adaptor.evaluate(
+						restoreFocusAndScrollScript,
+						STASH_KEY,
+						snapshot.scrollX,
+						snapshot.scrollY,
+						snapshot.url,
+					);
+					await adaptor.evaluate(nextPaintScript);
+				} catch {}
+
+				// Closing the panel can schedule focus or scroll changes after the next paint.
+				await sleep(QUIET_AFTER_CLOSE_MS);
+			};
+
+			await putFocusBack();
+
+			// A library can move focus later than it unlocks the page: Radix's dialog focuses its trigger
+			// from a timer. Focus, and the scroll that can move with it, are put back once more, and a
+			// page that moves focus again within the quiet period after is still reported.
+			if (kind !== "disclosure") {
+				let moved = false;
+
+				try {
+					moved = await adaptor.evaluate(focusMovedScript, STASH_KEY);
+				} catch {}
+
+				if (moved) {
+					await putFocusBack();
 				}
-			} catch {}
+			}
 
+			// A page can also write its URL in that time, after it was put back.
 			try {
-				await adaptor.evaluate(
-					restoreFocusAndScrollScript,
-					STASH_KEY,
-					snapshot.scrollX,
-					snapshot.scrollY,
-				);
-				await adaptor.evaluate(nextPaintScript);
+				await adaptor.evaluate(restoreUrlScript, snapshot.url);
 			} catch {}
-
-			// Closing the panel can schedule focus or scroll changes after the next paint.
-			await sleep(QUIET_AFTER_CLOSE_MS);
 
 			try {
 				const mismatches = await adaptor.evaluate(
@@ -356,7 +611,7 @@ async function exploreHeld<T>(
 				);
 				result.restoration = { restored: mismatches.length === 0, mismatches };
 			} catch {
-				result.restoration = { restored: false, mismatches: [...RESTORE_CHECKS] };
+				result.restoration = { restored: false, mismatches: [...CHECKS_BY_KIND[kind]] };
 			}
 
 			try {
@@ -404,7 +659,7 @@ async function exploreHeld<T>(
 			throw error;
 		}
 
-		return refuseAll(controls);
+		return refuseAll(controls, defaultKind);
 	}
 
 	let guarded = false;
@@ -425,7 +680,7 @@ async function exploreHeld<T>(
 				await exploreOne(control, result);
 			}
 
-			entries.push({ control, result, coverage: coverageOf(control, result) });
+			entries.push({ control, result, coverage: coverageOf(control, result, defaultKind) });
 		}
 	} finally {
 		try {
@@ -445,7 +700,7 @@ async function exploreHeld<T>(
 /** Run `explore` while holding the adaptor, refusing a second exploration on it. */
 async function holding<R>(adaptor: BrowserAdaptor, explore: () => Promise<R>): Promise<R> {
 	if (activeExplorations.has(adaptor)) {
-		throw new Error("A disclosure exploration is already active on this adaptor");
+		throw new Error("An exploration is already active on this adaptor");
 	}
 
 	activeExplorations.add(adaptor);
@@ -457,41 +712,80 @@ async function holding<R>(adaptor: BrowserAdaptor, explore: () => Promise<R>): P
 	}
 }
 
-/**
- * Explore each control in the order given, under one request block and popup guard, and give each
- * a coverage record. A request blocked in a control's window, from its click until its restoration
- * ends, belongs to that control; one blocked outside every window goes in the result's `blocked`.
- * A control that was not put back, or let a popup escape, stops the loop: no later control is
- * located or clicked.
- */
-export async function exploreDisclosures<T>(
+/** `exploreControls` with `defaultKind` for a control that gives none. */
+async function exploreMany<T>(
 	adaptor: BrowserAdaptor,
-	options: ExploreDisclosuresOptions<T>,
-): Promise<ExploreDisclosuresResult<T>> {
-	const { controls, blocked } = await holding(adaptor, () => exploreHeld(adaptor, options));
+	options: ExploreControlsOptions<T>,
+	defaultKind: DefaultKind,
+): Promise<ExploreControlsResult<T>> {
+	checkKinds(options.controls);
+	const { controls, blocked } = await holding(adaptor, () =>
+		exploreHeld(adaptor, options, defaultKind),
+	);
 
 	return { controls, blocked };
 }
 
-/**
- * Open the disclosure matching `selector`, run `scan` while it is open, then restore and
- * check the page state. Request and popup guards remain active through restoration.
- * An escaped popup stops exploration because its first request may have reached the server.
- * The explorer records successful blocks and continues scanning.
- *
- * If the adaptor cannot block requests, the explorer returns before interacting with the page.
- * It attempts restoration only if it clicked the trigger. Concurrent explorations on the
- * same adaptor or page throw.
- */
-export async function exploreDisclosure<T>(
+/** `exploreControl` with `defaultKind` when the options give no kind. */
+async function exploreOnly<T>(
 	adaptor: BrowserAdaptor,
-	options: ExploreDisclosureOptions<T>,
+	options: ExploreControlOptions<T>,
+	defaultKind: DefaultKind,
 ): Promise<ExplorationResult<T>> {
-	const { selector, scan, timeLimit } = options;
+	const { selector, kind, scan, timeLimit } = options;
+	const control: ExploreControl = kind === undefined ? { selector } : { selector, kind };
+	checkKinds([control]);
 	const { controls, all } = await holding(adaptor, () =>
-		exploreHeld(adaptor, { controls: [{ selector }], scan, timeLimit }),
+		exploreHeld(adaptor, { controls: [control], scan, timeLimit }, defaultKind),
 	);
 	const [only] = controls;
 
 	return { ...only!.result, blocked: all };
+}
+
+/**
+ * Explore each control in the order given, under one request block and popup guard, and give each
+ * a coverage record. A control without a `kind` is explored as the kind its markup says. A request
+ * blocked in a control's window, from its activation until its restoration ends, belongs to that
+ * control; one blocked outside every window goes in the result's `blocked`. A control that was not
+ * put back, or let a popup escape, stops the loop: no later control is located or activated.
+ */
+export function exploreControls<T>(
+	adaptor: BrowserAdaptor,
+	options: ExploreControlsOptions<T>,
+): Promise<ExploreControlsResult<T>> {
+	return exploreMany(adaptor, options, null);
+}
+
+/** `exploreControls`, exploring a control without a `kind` as a disclosure. */
+export function exploreDisclosures<T>(
+	adaptor: BrowserAdaptor,
+	options: ExploreControlsOptions<T>,
+): Promise<ExploreControlsResult<T>> {
+	return exploreMany(adaptor, options, "disclosure");
+}
+
+/**
+ * Open the control matching `selector`, as `kind` or else the kind its markup says, run `scan`
+ * while it is open, then restore and check the page state. Request and popup guards remain active
+ * through restoration. An escaped popup stops exploration because its first request may have
+ * reached the server. The explorer records successful blocks and continues scanning.
+ *
+ * If the adaptor cannot block requests, the explorer returns before interacting with the page.
+ * It attempts restoration only if it activated the trigger. Concurrent explorations on the
+ * same adaptor or page throw.
+ */
+export function exploreControl<T>(
+	adaptor: BrowserAdaptor,
+	options: ExploreControlOptions<T>,
+): Promise<ExplorationResult<T>> {
+	return exploreOnly(adaptor, options, null);
+}
+
+/** `exploreControl`, exploring the control as a disclosure unless `kind` says otherwise. */
+export function exploreDisclosure<T>(
+	adaptor: BrowserAdaptor,
+	options: ExploreControlOptions<T>,
+): Promise<ExplorationResult<T>> {
+	return exploreOnly(adaptor, options, "disclosure");
 }

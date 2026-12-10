@@ -580,6 +580,20 @@ it("exits 1 when --explore-auto is not a positive whole number", async () => {
 	expect(stderr).toContain("--explore-auto needs a whole number of controls, 1 or more.");
 });
 
+it("exits 1 when --explore-kind or --explore-kinds is given without the flag it qualifies", async () => {
+	const kind = await start(["https://example.com", "--explore-kind", "tab"]).exit;
+
+	expect(kind.code).toBe(1);
+	expect(kind.stdout).toBe("");
+	expect(kind.stderr).toContain("--explore-kind requires --explore.");
+
+	const kinds = await start(["https://example.com", "--explore", "#a", "--explore-kinds", "tab"])
+		.exit;
+
+	expect(kinds.code).toBe(1);
+	expect(kinds.stderr).toContain("--explore-kinds requires --explore-auto.");
+});
+
 it("exits 1 when --explore is given with axe-core skipped", async () => {
 	const { code, stdout, stderr } = await start([
 		"https://example.com",

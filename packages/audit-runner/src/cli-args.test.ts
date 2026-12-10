@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseArgs } from "./cli-args.js";
+import { parseArgs, stateExplorerOptions } from "./cli-args.js";
 
 describe("parseArgs", () => {
 	it("accepts a single http(s) url, defaulting to puppeteer and chromium", () => {
@@ -280,7 +280,136 @@ describe("parseArgs", () => {
 		).toMatchObject({ explore: "#ship-toggle", exploreAuto: 2 });
 	});
 
+	it("accepts --explore-kind for the --explore control, in either order", () => {
+		for (const kind of ["disclosure", "tab", "dialog"]) {
+			expect(
+				parseArgs(["https://example.com", "--explore-kind", kind, "--explore", "#specs"]),
+			).toMatchObject({ kind: "run", explore: "#specs", exploreKind: kind });
+		}
+
+		expect(
+			parseArgs(["https://example.com", "--explore=#specs", "--explore-kind=tab"]),
+		).toMatchObject({ exploreKind: "tab" });
+		expect(parseArgs(["https://example.com", "--explore", "#specs"])).not.toHaveProperty(
+			"exploreKind",
+		);
+	});
+
+	it.each(["modal", "Tab", "tabs"])("rejects --explore-kind %s", (value) => {
+		expect(parseArgs(["https://example.com", "--explore", "#a", "--explore-kind", value])).toEqual({
+			kind: "error",
+			message: `Unsupported kind for --explore-kind: ${value}. Expected disclosure, tab or dialog.`,
+		});
+	});
+
+	it("rejects --explore-kind without --explore, and given twice", () => {
+		expect(parseArgs(["https://example.com", "--explore-kind", "tab"])).toEqual({
+			kind: "error",
+			message: "--explore-kind requires --explore.",
+		});
+		expect(
+			parseArgs(["https://example.com", "--explore-auto", "2", "--explore-kind", "tab"]),
+		).toEqual({ kind: "error", message: "--explore-kind requires --explore." });
+		expect(
+			parseArgs([
+				"https://example.com",
+				"--explore",
+				"#a",
+				"--explore-kind",
+				"tab",
+				"--explore-kind=tab",
+			]),
+		).toEqual({ kind: "error", message: "Only one --explore-kind may be given." });
+		expect(parseArgs(["https://example.com", "--explore", "#a", "--explore-kind"])).toEqual({
+			kind: "error",
+			message: "Missing value for --explore-kind.",
+		});
+	});
+
+	it("accepts --explore-kinds for --explore-auto, trimmed and without duplicates", () => {
+		expect(
+			parseArgs([
+				"https://example.com",
+				"--explore-kinds",
+				"tab, dialog,tab",
+				"--explore-auto",
+				"3",
+			]),
+		).toMatchObject({ kind: "run", exploreAuto: 3, exploreKinds: ["tab", "dialog"] });
+		expect(
+			parseArgs(["https://example.com", "--explore-auto=2", "--explore-kinds=disclosure"]),
+		).toMatchObject({ exploreKinds: ["disclosure"] });
+		expect(parseArgs(["https://example.com", "--explore-auto", "2"])).not.toHaveProperty(
+			"exploreKinds",
+		);
+	});
+
+	it.each([
+		["tab,modal", "modal"],
+		["popover,menu", "popover, menu"],
+		["tab,", "tab,"],
+		["tab,,dialog", "tab,,dialog"],
+		[",", ","],
+		[" ", " "],
+	])("rejects --explore-kinds %j, naming %j", (value, named) => {
+		expect(
+			parseArgs(["https://example.com", "--explore-auto", "2", `--explore-kinds=${value}`]),
+		).toEqual({
+			kind: "error",
+			message: `Invalid value for --explore-kinds: ${named}. Expected disclosure, tab or dialog, separated by commas.`,
+		});
+	});
+
+	it("rejects --explore-kinds without --explore-auto, and given twice", () => {
+		expect(parseArgs(["https://example.com", "--explore-kinds", "tab"])).toEqual({
+			kind: "error",
+			message: "--explore-kinds requires --explore-auto.",
+		});
+		expect(parseArgs(["https://example.com", "--explore", "#a", "--explore-kinds", "tab"])).toEqual(
+			{ kind: "error", message: "--explore-kinds requires --explore-auto." },
+		);
+		expect(
+			parseArgs([
+				"https://example.com",
+				"--explore-auto",
+				"2",
+				"--explore-kinds",
+				"tab",
+				"--explore-kinds",
+				"dialog",
+			]),
+		).toEqual({ kind: "error", message: "Only one --explore-kinds may be given." });
+	});
+
 	it("reports --list-audits without needing a url", () => {
 		expect(parseArgs(["--list-audits"])).toEqual({ kind: "list-audits" });
+	});
+});
+
+describe("stateExplorerOptions", () => {
+	it("asks for nothing without --explore or --explore-auto", () => {
+		expect(stateExplorerOptions({})).toBeUndefined();
+	});
+
+	it("names the --explore control by its selector alone unless given a kind", () => {
+		expect(stateExplorerOptions({ explore: "#a" })).toStrictEqual({ allow: "#a" });
+		expect(stateExplorerOptions({ explore: "#a", exploreKind: "dialog" })).toStrictEqual({
+			allow: { selector: "#a", kind: "dialog" },
+		});
+	});
+
+	it("passes --explore-kinds to discovery only when given", () => {
+		expect(stateExplorerOptions({ exploreAuto: 2 })).toStrictEqual({ discover: { max: 2 } });
+		expect(
+			stateExplorerOptions({
+				explore: "#a",
+				exploreKind: "tab",
+				exploreAuto: 3,
+				exploreKinds: ["tab", "dialog"],
+			}),
+		).toStrictEqual({
+			allow: { selector: "#a", kind: "tab" },
+			discover: { max: 3, kinds: ["tab", "dialog"] },
+		});
 	});
 });

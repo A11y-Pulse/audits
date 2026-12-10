@@ -19,6 +19,7 @@ import {
 	type DisclosureReading,
 	installDisclosureScript,
 } from "./browser-scripts.js";
+import { classifyTrigger } from "./classify.js";
 
 const TIMEOUT = 100;
 
@@ -61,6 +62,8 @@ type FakeTrigger = {
 	clicks: number;
 	/** Whether a transition is still playing. */
 	settling: boolean;
+	/** One the audit skipped: it can be collapsed by another trigger, but must never be operated. */
+	skipped: boolean;
 	blocked: DisclosureReading["blocked"];
 	onKey?: (key: string, self: FakeTrigger) => void;
 	onClick?: (self: FakeTrigger) => void;
@@ -85,6 +88,7 @@ function fake(overrides: Partial<FakeTrigger> = {}): FakeTrigger {
 		behindModal: false,
 		clicks: 0,
 		settling: false,
+		skipped: false,
 		blocked: { submits: 0, navigations: 0, requests: 0 },
 		...overrides,
 	};
@@ -112,7 +116,10 @@ function fakeProbe(triggers: FakeTrigger[]) {
 	const log: string[] = [];
 	/** Enter and Space presses that landed somewhere other than on the trigger. */
 	const stray: string[] = [];
-	let current = 0;
+	/** The trigger with keyboard focus, where a key press lands. */
+	let focused = 0;
+	/** The other triggers that were expanded when the current one was begun. */
+	let expandedAtBegin: number[] = [];
 	let reads = 0;
 	let replaced = false;
 
@@ -121,6 +128,9 @@ function fakeProbe(triggers: FakeTrigger[]) {
 			throw new DocumentReplacedError();
 		}
 	};
+
+	const collapsedSinceBegin = () =>
+		expandedAtBegin.filter((index) => triggers[index]!.connected && !triggers[index]!.open);
 
 	const read = (index: number): DisclosureReading => {
 		guard();
@@ -134,17 +144,22 @@ function fakeProbe(triggers: FakeTrigger[]) {
 			expanded: self.exposesState ? String(self.open) : "false",
 			controlled: self.controlled ? self.open : null,
 			appeared: (self.controlled ? 0 : Number(self.open)) + self.noise,
-			disappeared: 0,
+			// The panel of each other trigger that was open at begin and is closed now.
+			disappeared: collapsedSinceBegin().length,
 			focused: self.focused,
 			settling: self.settling,
 			clicks: self.clicks,
+			collapsed: collapsedSinceBegin().length,
 			blocked: { ...self.blocked },
 		};
 	};
 
 	const probe: DisclosureProbe = {
 		begin: async (index) => {
-			current = index;
+			focused = index;
+			expandedAtBegin = triggers.flatMap((other, i) =>
+				i !== index && other.connected && other.exposesState && other.open ? [i] : [],
+			);
 			reads = 0;
 			triggers[index]!.clicks = 0;
 			triggers[index]!.blocked = { submits: 0, navigations: 0, requests: 0 };
@@ -158,7 +173,15 @@ function fakeProbe(triggers: FakeTrigger[]) {
 			const self = triggers[index]!;
 
 			if (self.focusable && !self.trapped && !self.focused) {
+				for (const other of triggers) {
+					if (other.focused) {
+						other.focused = false;
+						other.onBlur?.(other);
+					}
+				}
+
 				self.focused = true;
+				focused = index;
 				self.onFocus?.(self);
 			}
 
@@ -180,6 +203,16 @@ function fakeProbe(triggers: FakeTrigger[]) {
 
 			return action === "key" ? self.focused : true;
 		},
+		collapsed: async () => {
+			guard();
+
+			return collapsedSinceBegin().map((index) => ({
+				index,
+				operable: !triggers[index]!.skipped,
+				controlled: triggers[index]!.controlled ? true : null,
+				selector: `#page-${index}`,
+			}));
+		},
 		blur: async (index) => {
 			const self = triggers[index]!;
 
@@ -191,11 +224,13 @@ function fakeProbe(triggers: FakeTrigger[]) {
 			guard();
 			log.push(key);
 
-			if (key !== "Escape" && !triggers[current]!.focused) {
+			const target = triggers[focused]!;
+
+			if (key !== "Escape" && !target.focused) {
 				stray.push(key);
 			}
 
-			triggers[current]!.onKey?.(key, triggers[current]!);
+			target.onKey?.(key, target);
 		},
 		click: async (index) => {
 			guard();
@@ -650,6 +685,255 @@ describe("runDisclosureLoop", () => {
 	});
 });
 
+/** Buttons of one accordion that keeps a single item open: opening one closes the others. */
+function accordion(items: FakeTrigger[]): FakeTrigger[] {
+	for (const item of items) {
+		item.onClick = (self) => {
+			for (const other of items) {
+				if (!self.open && other !== self) {
+					other.open = false;
+				}
+			}
+
+			self.open = !self.open;
+		};
+	}
+
+	return items;
+}
+
+describe("runDisclosureLoop on triggers that collapse each other", () => {
+	it("expands again the item that opening another collapsed, and passes every item", async () => {
+		const items = accordion([button({ open: true }), button(), button()]);
+		const page = fakeProbe(items);
+		const { exercised } = await runDisclosureLoop(
+			page.probe,
+			[trigger({ expanded: "true" }), trigger(), trigger()],
+			TIMEOUT,
+		);
+
+		for (const { observation, leftCollapsed } of exercised) {
+			expect(observation.attempts.map(({ restoredBy }) => restoredBy)).toEqual(["Enter", "Space"]);
+			expect(observation.restored).toBe(true);
+			expect(leftCollapsed).toEqual([]);
+			expect(classifyTrigger(observation)).toEqual({ verdict: null, signals: [] });
+		}
+
+		// The first item is pressed again after each key on the second and third, and nothing is
+		// clicked: a click would only have opened the item being put back again.
+		expect(page.log.slice(page.log.indexOf("begin 1"))).toEqual([
+			"begin 1",
+			"Enter",
+			"Enter",
+			"Enter",
+			"Space",
+			"Space",
+			"Enter",
+			"end 1",
+			"begin 2",
+			"Enter",
+			"Enter",
+			"Enter",
+			"Space",
+			"Space",
+			"Enter",
+			"end 2",
+		]);
+		expect(items.map(({ open }) => open)).toEqual([true, false, false]);
+	});
+
+	it("expands it again on a page that changes by itself, where only the trigger itself is trusted", async () => {
+		const ticker = (self: FakeTrigger) => {
+			self.noise++;
+		};
+		const items = accordion([button({ open: true, onRead: ticker }), button({ onRead: ticker })]);
+		const { exercised } = await runDisclosureLoop(
+			fakeProbe(items).probe,
+			[trigger({ expanded: "true" }), trigger()],
+			TIMEOUT,
+		);
+
+		expect(exercised[1]?.observation.restored).toBe(true);
+		expect(exercised[1]?.leftCollapsed).toEqual([]);
+		expect(items.map(({ open }) => open)).toEqual([true, false]);
+	});
+
+	it("waits for every panel to stop moving before expanding the other item again", async () => {
+		// Each panel animates for a few reads, and a click while any of them does is ignored.
+		let ignored = 0;
+		const playing = new Map<FakeTrigger, number>();
+		const items = accordion([button({ open: true }), button()]);
+
+		for (const item of items) {
+			const toggle = item.onClick!;
+
+			item.onClick = (self) => {
+				if (items.some((other) => other.settling)) {
+					ignored++;
+					return;
+				}
+
+				const before = items.map(({ open }) => open);
+
+				toggle(self);
+
+				for (const [i, other] of items.entries()) {
+					if (other.open !== before[i]) {
+						other.settling = true;
+						playing.set(other, 6);
+					}
+				}
+			};
+			item.onRead = () => {
+				for (const [other, left] of playing) {
+					other.settling = left > 1;
+					playing.set(other, left - 1);
+				}
+			};
+		}
+
+		const { exercised } = await runDisclosureLoop(
+			fakeProbe(items).probe,
+			[trigger({ expanded: "true" }), trigger()],
+			TIMEOUT,
+		);
+
+		expect(ignored).toBe(0);
+		expect(exercised[1]?.leftCollapsed).toEqual([]);
+		expect(items.map(({ open }) => open)).toEqual([true, false]);
+	});
+
+	it("names an item it could not expand again, and judges the one it operated as if it had not collapsed it", async () => {
+		// Opening a later step locks the open one shut. Its own button still opens and closes it.
+		const locked = new Set<FakeTrigger>();
+		const steps = [button({ open: true }), button()];
+
+		steps[0]!.onClick = (self) => {
+			if (!locked.has(self)) {
+				self.open = !self.open;
+			}
+		};
+		steps[1]!.onClick = (self) => {
+			if (!self.open && steps[0]!.open) {
+				steps[0]!.open = false;
+				locked.add(steps[0]!);
+			}
+
+			self.open = !self.open;
+		};
+
+		const page = fakeProbe(steps);
+		const { exercised } = await runDisclosureLoop(
+			page.probe,
+			[trigger({ expanded: "true" }), trigger()],
+			TIMEOUT,
+		);
+		const delivery = exercised[1]!;
+		const alone = await exercise(button());
+
+		expect(delivery.leftCollapsed).toEqual([{ index: 0, selector: "#page-0" }]);
+		expect(delivery.observation.restored).toBe(true);
+		expect(delivery.observation.attempts).toEqual(alone.observation.attempts);
+		expect(classifyTrigger(delivery.observation)).toEqual(classifyTrigger(alone.observation));
+		// The step is pressed once, with Escape and a click, and the second key does not try again.
+		// The operated step is never clicked open again.
+		expect(page.log.slice(page.log.indexOf("begin 1"))).toEqual([
+			"begin 1",
+			"Enter",
+			"Enter",
+			"Enter",
+			"Escape",
+			"click",
+			"Space",
+			"Space",
+			"end 1",
+		]);
+		expect(steps.map(({ open }) => open)).toEqual([false, false]);
+	});
+
+	it("does not name an item that came back after the audit gave up on it", async () => {
+		// The first item's handler runs, but the page only shows it open on its next render, which
+		// comes after the audit has stopped waiting for it.
+		let rendering = false;
+		const items = accordion([button({ open: true }), button()]);
+		const toggle = items[0]!.onClick!;
+
+		items[0]!.onClick = () => {
+			rendering = true;
+		};
+		items[1]!.onRead = () => {
+			if (rendering) {
+				rendering = false;
+				toggle(items[0]!);
+			}
+		};
+
+		const { exercised } = await runDisclosureLoop(
+			fakeProbe(items).probe,
+			[trigger({ expanded: "true" }), trigger({ link: true, spaceExpected: false })],
+			TIMEOUT,
+		);
+
+		expect(exercised[1]?.leftCollapsed).toEqual([]);
+		expect(exercised[1]?.observation.restored).toBe(true);
+		expect(items.map(({ open }) => open)).toEqual([true, false]);
+	});
+
+	it("never operates a trigger it skipped that another collapsed, and names it", async () => {
+		let touched = 0;
+		const skipped = button({
+			open: true,
+			skipped: true,
+			onKey: () => {
+				touched++;
+			},
+			onClick: () => {
+				touched++;
+			},
+		});
+		const opener = button({
+			onClick: (self) => {
+				skipped.open = false;
+				self.open = !self.open;
+			},
+		});
+		const { exercised } = await runDisclosureLoop(
+			fakeProbe([opener, skipped]).probe,
+			[trigger()],
+			TIMEOUT,
+		);
+
+		expect(touched).toBe(0);
+		expect(exercised[0]?.leftCollapsed).toEqual([{ index: 1, selector: "#page-1" }]);
+		expect(exercised[0]?.observation.restored).toBe(true);
+		expect(skipped.open).toBe(false);
+	});
+
+	it("expands again a trigger past the sample, which the audit could have operated", async () => {
+		const items = accordion([button(), button({ open: true })]);
+		const { exercised } = await runDisclosureLoop(fakeProbe(items).probe, [trigger()], TIMEOUT);
+
+		expect(exercised[0]?.leftCollapsed).toEqual([]);
+		expect(items.map(({ open }) => open)).toEqual([false, true]);
+	});
+
+	it("asks nothing more of a page where operating a trigger collapses nothing", async () => {
+		const page = fakeProbe([button({ open: true }), button()]);
+		let asked = 0;
+		const collapsed = page.probe.collapsed;
+
+		page.probe.collapsed = (index) => {
+			asked++;
+
+			return collapsed(index);
+		};
+
+		await runDisclosureLoop(page.probe, [trigger({ expanded: "true" }), trigger()], TIMEOUT);
+
+		expect(asked).toBe(0);
+	});
+});
+
 describe("runDisclosureOperabilityAudit", () => {
 	function fakePage(collection: DisclosureCollection) {
 		return fakeStashAdaptor(installDisclosureScript, collection, "trigger");
@@ -726,15 +1010,20 @@ describe("runDisclosureOperabilityAudit with request blocking", () => {
 
 	/**
 	 * A page whose triggers are `models`, driven through the adaptor as the real audit drives it.
-	 * `report` stands for the network layer stopping a request.
+	 * `report` stands for the network layer stopping a request. Only the first `operated` are
+	 * operated; the rest are there to be collapsed.
 	 */
-	function blockingPage(models: FakeTrigger[], blocking: Blocking = "held") {
+	function blockingPage(
+		models: FakeTrigger[],
+		blocking: Blocking = "held",
+		operated = models.length,
+	) {
 		const page = fakeProbe(models);
 		const collection: DisclosureCollection = {
-			triggers: models.map(() => trigger()),
+			triggers: models.slice(0, operated).map(() => trigger()),
 			skipped: [],
 			skippedTotal: 0,
-			eligible: models.length,
+			eligible: operated,
 		};
 		const stash = fakeStashAdaptor(installDisclosureScript, collection, "trigger");
 		const calls: string[] = [];
@@ -1033,6 +1322,41 @@ describe("runDisclosureOperabilityAudit with request blocking", () => {
 			summary: { checked: 0, unchecked: 2 },
 		});
 		expect(page.calls.at(-1)).toBe("finish");
+	});
+
+	it("passes a trigger that works but left others collapsed, naming them and saying it was not restored", async () => {
+		// Opening the second step locks the first shut, and closes a panel the audit skipped.
+		const locked = new Set<FakeTrigger>();
+		const steps = [button({ open: true }), button(), button({ open: true, skipped: true })];
+
+		steps[0]!.onClick = (self) => {
+			if (!locked.has(self)) {
+				self.open = !self.open;
+			}
+		};
+		steps[1]!.onClick = (self) => {
+			if (!self.open) {
+				steps[0]!.open = false;
+				steps[2]!.open = false;
+				locked.add(steps[0]!);
+			}
+
+			self.open = !self.open;
+		};
+
+		const result = await blockingPage(steps, "held", 2).run();
+
+		expect(result.failed).toEqual([]);
+		expect(result.needsReview).toEqual([]);
+		expect(result.passed[0]).toMatchObject({ selector: "#trigger-0", restored: true });
+		expect(result.passed[0]).not.toHaveProperty("leftCollapsed");
+		// The selector it lists the first step under, and the one the page gave the skipped panel.
+		expect(result.passed[1]).toMatchObject({
+			selector: "#trigger-1",
+			signals: [],
+			restored: false,
+			leftCollapsed: ["#trigger-0", "#page-2"],
+		});
 	});
 
 	it("throws any other error from blockRequests before touching the page", async () => {

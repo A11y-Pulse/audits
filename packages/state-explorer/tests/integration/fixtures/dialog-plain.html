@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A dialog opener with no hint in its markup</title><script src="dialogs.js"></script></head><body>
+<button id="plain" type="button">Settings</button>
+<script>
+	document.getElementById("plain").addEventListener("click", () => {
+		mountDialog("settings", '<p>Settings</p><label>Name <input name="name"></label>', (dialog) =>
+			dialog.remove(),
+		);
+	});
+</script>
+</body></html>

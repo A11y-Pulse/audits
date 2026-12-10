@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Panels that arrive after their tab is selected</title></head><body>
+<div role="tablist" aria-label="Reviews">
+	<button id="tab-1" type="button" role="tab" aria-selected="true" aria-controls="panel-1">Summary</button>
+	<button id="tab-2" type="button" role="tab" aria-selected="false" aria-controls="panel-2" tabindex="-1">Reviews</button>
+</div>
+<div id="panels"><div id="panel-1" role="tabpanel" aria-labelledby="tab-1"><input name="summary"></div></div>
+<script>
+	// Selecting a tab marks it selected and removes the other panel at once, but puts its own panel in
+	// the document only 250ms later. The delay stands for content fetched from the server. The first
+	// tab's panel comes back just as late when the explorer selects that tab again. The explorer waits
+	// for each panel to appear, not for a time, so the test does not depend on the machine's speed.
+	const FETCH_MS = 250;
+	const tabs = document.querySelectorAll("[role=tab]");
+	const panels = document.getElementById("panels");
+	let pending;
+
+	for (const tab of tabs) {
+		tab.addEventListener("click", () => {
+			clearTimeout(pending);
+
+			for (const other of tabs) {
+				other.setAttribute("aria-selected", String(other === tab));
+			}
+
+			panels.replaceChildren();
+			pending = setTimeout(() => {
+				const panel = document.createElement("div");
+				panel.id = tab.getAttribute("aria-controls");
+				panel.setAttribute("role", "tabpanel");
+				panel.setAttribute("aria-labelledby", tab.id);
+				panel.innerHTML = `<input name="${tab.textContent.toLowerCase()}">`;
+				panels.append(panel);
+			}, FETCH_MS);
+		});
+	}
+</script>
+</body></html>

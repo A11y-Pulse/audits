@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Account</title></head><body>
+<main>
+<h1>Account</h1>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><p>Ships in two days.</p></div>
+<button id="help-opener" type="button" aria-haspopup="dialog" aria-controls="help">Help</button>
+<dialog id="help" aria-labelledby="help-title">
+	<h2 id="help-title">Help</h2>
+	<p>Ask us anything.</p>
+	<input id="question" name="question">
+	<button id="help-close" type="button">Close</button>
+</dialog>
+</main>
+<script src="toggle-shipping.js"></script>
+<script>
+	// The Help dialog is shown modally from its opener and closed by its Close button or Escape.
+	window.__helpOpened = 0;
+
+	const help = document.getElementById("help");
+
+	document.getElementById("help-opener").addEventListener("click", () => {
+		window.__helpOpened += 1;
+		help.showModal();
+	});
+	document.getElementById("help-close").addEventListener("click", () => help.close());
+</script>
+</body></html>

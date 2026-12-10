@@ -72,6 +72,14 @@ const MESSAGES: Record<DisclosureSignal, (trigger: DisclosureTrigger) => string>
 		"Activating this control opened a window that the browser adaptor could see but could not stop, so a request the window made may have been sent. A control with aria-expanded should expand content in place.",
 };
 
+/** What became of the other controls operating this one collapsed and that stayed collapsed. */
+function leftCollapsedMessage(selectors: readonly string[]): string {
+	const one = selectors.length === 1;
+	const named = one ? selectors[0] : `${selectors.slice(0, -1).join(", ")} and ${selectors.at(-1)}`;
+
+	return `Operating this control collapsed ${one ? "another" : "others"}, ${named}, which could not be expanded again and ${one ? "was" : "were"} left collapsed.`;
+}
+
 /** `count` disclosure triggers found, and the verb that agrees with it. */
 function triggersFound(count: number): string {
 	return count === 1 ? "1 disclosure trigger found was" : `${count} disclosure triggers found were`;
@@ -94,13 +102,20 @@ function toAuditNode(trigger: DisclosureTrigger): AuditNode {
 				pointer: trigger.pointer,
 				openedOnFocus: trigger.openedOnFocus,
 				restored: trigger.restored,
+				...(trigger.leftCollapsed && { leftCollapsed: trigger.leftCollapsed }),
 				blockedRequest: trigger.blockedRequest,
 			},
 		},
 	};
 
 	if (trigger.signals.length > 0) {
-		node.failureSummary = trigger.signals.map((signal) => MESSAGES[signal](trigger)).join(" ");
+		const messages = trigger.signals.map((signal) => MESSAGES[signal](trigger));
+
+		if (trigger.leftCollapsed) {
+			messages.push(leftCollapsedMessage(trigger.leftCollapsed));
+		}
+
+		node.failureSummary = messages.join(" ");
 	}
 
 	return node;

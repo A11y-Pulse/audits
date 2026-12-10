@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A modal dialog</title><script src="dialogs.js"></script></head><body>
+<input id="search" aria-label="Search">
+<button id="help-opener" type="button" aria-haspopup="dialog" aria-controls="help">Help</button>
+<button id="tools-opener" type="button" aria-haspopup="dialog" aria-controls="toolbar help">Help with tools</button>
+<div id="toolbar" role="toolbar" aria-label="Tools"><button type="button">Bold</button></div>
+<dialog id="help" aria-labelledby="help-title">
+	<h2 id="help-title">Help</h2>
+	<label>Question <input name="question"></label>
+</dialog>
+<script>
+	opensModal(document.getElementById("help-opener"), document.getElementById("help"));
+	opensModal(document.getElementById("tools-opener"), document.getElementById("help"));
+</script>
+</body></html>

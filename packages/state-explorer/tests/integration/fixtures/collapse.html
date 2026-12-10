@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Disclosures that grow open as Bootstrap's collapse does</title>
+<style>
+	.collapse:not(.show) { display: none; }
+	.collapsing { height: 0; overflow: hidden; transition: height 350ms ease; }
+	.slow .collapsing { transition-duration: 800ms; }
+	.card { padding: 1rem; }
+</style>
+</head><body>
+<button id="details-toggle" type="button" data-bs-toggle="collapse" aria-expanded="false" aria-controls="details">Details</button>
+<div id="details" class="collapse"><div class="card"><p>Details</p><p>Line two</p><p>Line three</p><input name="details"></div></div>
+<button id="faq-toggle" type="button" data-bs-toggle="collapse" aria-expanded="false" aria-controls="faq">Question</button>
+<div id="faq" class="collapse"><div class="card"><p>Answer</p><input name="faq"></div></div>
+<script>
+	// Follows Bootstrap 5.3.3's collapse (collapse.js, _transitions.scss). Showing sets
+	// aria-expanded="true" at once, swaps `collapse` for `collapsing` at height 0 and grows the panel
+	// to its full height over a 350ms height transition with overflow hidden; once the transition
+	// ends (or a fallback timer of the duration and 5ms fires), the panel gets `collapse show`.
+	// Hiding runs the same in reverse. While either runs, a click on the toggle does nothing, as
+	// show() and hide() return early when a transition is under way. `?slow` makes the transition
+	// 800ms, longer than the explorer waits for a panel to settle.
+	if (new URLSearchParams(location.search).has("slow")) {
+		document.documentElement.classList.add("slow");
+	}
+
+	const PADDING_MS = 5;
+
+	const afterTransition = (panel, done) => {
+		const duration = Number.parseFloat(getComputedStyle(panel).transitionDuration) * 1000;
+		let called = false;
+		const finish = (event) => {
+			if (called || (event && event.target !== panel)) {
+				return;
+			}
+
+			called = true;
+			panel.removeEventListener("transitionend", finish);
+			done();
+		};
+		panel.addEventListener("transitionend", finish);
+		setTimeout(() => finish(), duration + PADDING_MS);
+	};
+
+	for (const toggle of document.querySelectorAll("[data-bs-toggle=collapse]")) {
+		const panel = document.getElementById(toggle.getAttribute("aria-controls"));
+		let transitioning = false;
+
+		toggle.addEventListener("click", () => {
+			if (transitioning) {
+				return;
+			}
+
+			transitioning = true;
+
+			if (panel.classList.contains("show")) {
+				panel.style.height = `${panel.getBoundingClientRect().height}px`;
+				panel.offsetHeight;
+				panel.classList.add("collapsing");
+				panel.classList.remove("collapse", "show");
+				toggle.setAttribute("aria-expanded", "false");
+				panel.style.height = "";
+				afterTransition(panel, () => {
+					transitioning = false;
+					panel.classList.remove("collapsing");
+					panel.classList.add("collapse");
+				});
+
+				return;
+			}
+
+			panel.classList.remove("collapse");
+			panel.classList.add("collapsing");
+			panel.style.height = "0px";
+			toggle.setAttribute("aria-expanded", "true");
+			afterTransition(panel, () => {
+				transitioning = false;
+				panel.classList.remove("collapsing");
+				panel.classList.add("collapse", "show");
+				panel.style.height = "";
+			});
+			panel.style.height = `${panel.scrollHeight}px`;
+		});
+	}
+</script>
+</body></html>

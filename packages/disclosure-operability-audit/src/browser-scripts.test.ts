@@ -385,6 +385,7 @@ describe("installDisclosureScript: driving a trigger", () => {
 			focused: false,
 			settling: false,
 			clicks: 0,
+			collapsed: 0,
 			blocked: { submits: 0, navigations: 0, requests: 0 },
 		});
 
@@ -586,6 +587,87 @@ describe("installDisclosureScript: driving a trigger", () => {
 
 		byId("toggle").remove();
 		expect(call<boolean>("ready", 0, "click")).toBe(false);
+	});
+
+	describe("triggers that operating another collapsed", () => {
+		// Two operated, one past the sample, one skipped for its name, one not on show.
+		function accordion() {
+			document.body.innerHTML = `
+				<button id="a" type="button" aria-expanded="true" aria-controls="pa">A</button><div id="pa">A</div>
+				<button id="b" type="button" aria-expanded="false" aria-controls="pb">B</button><div id="pb" hidden>B</div>
+				<button id="c" type="button" aria-expanded="true">C</button>
+				<button id="d" type="button" aria-expanded="true">Delete</button>
+				<div hidden><button id="e" type="button" aria-expanded="true">E</button></div>
+			`;
+			install(2, 10, 5000, { riskyNamePattern: "\\bdelete\\b" });
+		}
+
+		function collapse(...elementIds: string[]): void {
+			for (const id of elementIds) {
+				byId(id).setAttribute("aria-expanded", "false");
+			}
+		}
+
+		it("lists those that were expanded and on show when the trigger was begun, with what the host needs", () => {
+			accordion();
+			expect(ids(stash())).toEqual(["a", "b", "d", "e"]);
+
+			call("begin", 1);
+			expect(call<DisclosureReading>("read", 1).collapsed).toBe(0);
+			expect(call("collapsed")).toEqual([]);
+
+			collapse("a", "c", "d", "e");
+			byId("pa").hidden = true;
+
+			expect(call<DisclosureReading>("read", 1).collapsed).toBe(3);
+			expect(call("collapsed")).toEqual([
+				// The host has the selectors of the triggers it operates.
+				{ index: 0, operable: true, controlled: true, selector: null },
+				{ index: 2, operable: true, controlled: null, selector: "#c" },
+				{ index: 3, operable: false, controlled: null, selector: "#d" },
+			]);
+
+			// One expanded again is no longer listed, nor is one that has left the page.
+			byId("a").setAttribute("aria-expanded", "true");
+			byId("c").remove();
+
+			expect(call("collapsed")).toEqual([
+				{ index: 3, operable: false, controlled: null, selector: "#d" },
+			]);
+		});
+
+		it("drives one past the sample by its index", () => {
+			accordion();
+			let clicked = 0;
+
+			byId("c").addEventListener("click", () => {
+				clicked++;
+			});
+			call("begin", 1);
+
+			expect(call<boolean>("focus", 2)).toBe(true);
+			expect(call<DisclosureReading>("read", 2)).toMatchObject({ expanded: "true", focused: true });
+
+			call("click", 2);
+			expect(clicked).toBe(1);
+		});
+
+		it("is ready to click another trigger while focus is on the one being operated", () => {
+			accordion();
+			call("begin", 1);
+			call("focus", 1);
+
+			expect(call<boolean>("ready", 0, "click")).toBe(true);
+			expect(call<boolean>("ready", 0, "key")).toBe(false);
+		});
+
+		it("only takes a box measured for the same trigger last time to have changed size", () => {
+			accordion();
+			call("begin", 1);
+			call("read", 0);
+
+			expect(call<DisclosureReading>("read", 1).settling).toBe(false);
+		});
 	});
 
 	it("is ready for a trigger inside the modal dialog itself", () => {

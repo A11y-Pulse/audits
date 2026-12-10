@@ -23,7 +23,7 @@ npm install @a11y-pulse/browser-adaptor
 | `@a11y-pulse/browser-adaptor` | `BrowserAdaptor`, `ElementRef`, `Rect`, `bufferedClip`, `captureElementScreenshot`, `contrastRatio`, `parseOpaqueRgb`, `relativeLuminance`, `stashedElementHandle`, `stashedElementSelectors`, `releaseStashedElements`, and the page scripts `captureElementScreenshot` is built on |
 | `@a11y-pulse/browser-adaptor/puppeteer` | `PuppeteerAdaptor` |
 | `@a11y-pulse/browser-adaptor/playwright` | `PlaywrightAdaptor` |
-| `@a11y-pulse/browser-adaptor/dom` | `getSelector`, `resolveSelector`, `truncateHtml`, `withHelpers`, `nextPaintScript`, the trigger checks `navigatesAway`, `submitsForm`, `triggerName` and `triggerRole`, and the disclosure trigger helpers `findDisclosureTriggers`, `everyElement`, `isShown`, `ariaRole`, `controlledElements`, `DISCLOSURE_TRIGGER_HELPERS` and `DEFAULT_RISKY_NAME_PATTERN` |
+| `@a11y-pulse/browser-adaptor/dom` | `getSelector`, `resolveSelector`, `truncateHtml`, `withHelpers`, `nextPaintScript`, the trigger checks `navigatesAway`, `submitsForm`, `triggerName` and `triggerRole`, and the disclosure trigger helpers `findDisclosureTriggers`, `everyElement`, `isShown`, `ariaRole`, `controlledElements`, `isDisabledControl`, `isCheckableControl`, `isTextEntryControl`, `isStateOnContainer`, `excludedElements`, `DISCLOSURE_TRIGGER_HELPERS` and `DEFAULT_RISKY_NAME_PATTERN` |
 
 ## Quickstart
 
@@ -68,7 +68,7 @@ Consumers may ignore methods they do not need. `ensureFocusReporting` is best-ef
 
 **Blocking requests.** `blockRequests` reports each request that matches the filter, then aborts it. Call the returned function to release the block. Both adaptors report new popup windows with `popup: true` regardless of the filter.
 
-Playwright intercepts popup requests across the browser context, including the first request, and reports `prevented: true`. It ignores other tabs that were already open. Puppeteer detects a new window after its first request and reports `prevented: false`. Use an in-page popup guard as `@a11y-pulse/state-explorer` does. If `popupEscaped(request)` returns true, the popup may have sent a request.
+Playwright intercepts popup requests across the browser context, including the first request, and reports `prevented: true`. It ignores other tabs that were already open. When the block is released, it first closes each window the page opened while the block was held, so a window that had not made its first request yet never sends it. For two seconds after that (`POPUP_GRACE_MS`, exported from `@a11y-pulse/browser-adaptor/playwright`) it still aborts the requests of, and closes, any window the page opens, without reporting it. Playwright reports a window only once it is ready, so a window the page was opening when the block was released appears later, and cannot be told from one the page opens just after. The page's own requests are let through as soon as the block is released. It leaves alone any tab the caller opens. Puppeteer detects a new window after its first request and reports `prevented: false`. Use an in-page popup guard as `@a11y-pulse/state-explorer` does. If `popupEscaped(request)` returns true, the popup may have sent a request.
 
 Both bundled adaptors take a `dismissDialogs` option:
 
