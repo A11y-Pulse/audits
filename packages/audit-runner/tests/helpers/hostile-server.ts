@@ -17,18 +17,6 @@ const PAGES: Record<string, string> = {
 		`${SKIP_LINK}<main id="main" tabindex="-1"><h1>Orders</h1><p><a href="/other.html">Other</a></p></main>`,
 	),
 	"/other.html": page("Somewhere else", "<main><h1>Somewhere else</h1></main>"),
-	// A toolbar that cycles Tab between its own buttons and ignores Escape. A keyboard trap is only
-	// ever reported for review, so this page has no failed audit to show for it.
-	"/trap.html": page(
-		"A page with a keyboard trap",
-		`${SKIP_LINK}<main id="main" tabindex="-1"><h1>Editor</h1>` +
-			`<div id="toolbar"><button id="bold">Bold</button><button id="italic">Italic</button></div>` +
-			`<p><a id="after" href="/other.html">After the toolbar</a></p></main>` +
-			`<script>const buttons = [...document.querySelectorAll("#toolbar button")];` +
-			`document.getElementById("toolbar").addEventListener("keydown", (event) => {` +
-			`if (event.key !== "Tab") return; event.preventDefault();` +
-			"buttons[(buttons.indexOf(document.activeElement) + 1) % buttons.length].focus(); });</script>",
-	),
 	// Focusing the search field leaves the page, the way a badly wired autocomplete does. It sits
 	// past the first few tab stops, which the skip link audit tabs through on its own.
 	"/nav-on-focus.html": page(

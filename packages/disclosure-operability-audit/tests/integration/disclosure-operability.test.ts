@@ -552,19 +552,22 @@ describeEachEngine<BrowserAdaptor>(
 			"keys-open-after-post.html",
 			"captured-submit-on-activate.html",
 		]);
+		// Above every hand-written fixture's trigger count, so only the generated long page is sampled.
+		const COMPARED_TRIGGER_LIMIT = 8;
 		const fixtures = readdirSync(FIXTURES).filter(
 			(name) => name.endsWith(".html") && !exempt.has(name),
 		);
 
 		it.each(fixtures)("does not change results on the existing fixtures: %s", async (fixture) => {
-			const unguarded = await runFixture(fixture, { unguarded: true });
+			const options = { triggerLimit: COMPARED_TRIGGER_LIMIT };
+			const unguarded = await runFixture(fixture, { options, unguarded: true });
 
 			// Asserted by the navigation tests above.
 			if (fixture === "navigates-on-activate.html" && !unguarded.before.canStopNavigation) {
 				return;
 			}
 
-			const guarded = await runFixture(fixture);
+			const guarded = await runFixture(fixture, { options });
 
 			expect(withoutBlockingDetail(guarded.result)).toEqual(
 				withoutBlockingDetail(unguarded.result),

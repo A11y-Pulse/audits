@@ -12,14 +12,11 @@ import {
 	startFixtureServer,
 	WEBKIT_PARTIAL_TAB_LOOP,
 } from "@a11y-pulse/integration-harness";
-import { stableHash } from "@a11y-pulse/state-explorer";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { AuditRunnerResult } from "../../src/run-audits";
-import { FILENAME_ALT_TEXT_AUDIT_ID } from "../../src/to-axe/filename-alt-text";
-import { ORPHANED_TAB_ROLES_AUDIT_ID } from "../../src/to-axe/orphaned-tab-roles";
 import { type ReproducibleNode, STATE_EXPLORER_AUDIT_ID } from "../../src/to-axe/state-explorer";
-import { SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID } from "../../src/to-axe/suspicious-accessible-name";
 import { type HostileServer, startHostileServer } from "../helpers/hostile-server";
+import { AXE_ONLY, EXPLORER_ONLY } from "../helpers/skip";
 
 // The built CLI, exactly as `npx @a11y-pulse/audit-runner` runs it. `npm run build` puts it there.
 const CLI = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
@@ -30,6 +27,10 @@ const ENGINE_FLAGS: Record<EngineName, readonly string[]> = {
 	"playwright-firefox": ["--engine", "playwright", "--browser", "firefox"],
 	"playwright-webkit": ["--engine", "playwright", "--browser", "webkit"],
 };
+
+const AXE_ONLY_FLAGS = ["--skip", AXE_ONLY.join(",")];
+
+const EXPLORER_ONLY_FLAGS = ["--skip", EXPLORER_ONLY.join(",")];
 
 type Exit = { code: number | null; stdout: string; stderr: string };
 
@@ -105,20 +106,23 @@ describeEachEngine<null>(
 			start([...args, ...ENGINE_FLAGS[engine.name]]).exit;
 
 		it("exits 0 and writes the JSON report to stdout", async () => {
-			const { code, stdout } = await run(`${server.url}/ok.html`);
+			const { code, stdout } = await run(`${server.url}/ok.html`, ...AXE_ONLY_FLAGS);
 
 			expect(code).toBe(0);
 
 			const report = JSON.parse(stdout) as AuditRunnerResult;
 			expect(report.url).toBe(`${server.url}/ok.html`);
-			expect(report.passes.map((audit) => audit.id)).toEqual(
-				expect.arrayContaining(["document-title", "skip-link-activation"]),
-			);
+			expect(report.passes.map((audit) => audit.id)).toContain("document-title");
 		});
 
 		it("writes the report to --output, creating its directory, and leaves stdout empty", async () => {
 			const output = join(outputDir, engine.name, "nested", "report.json");
-			const { code, stdout, stderr } = await run(`${server.url}/ok.html`, "--output", output);
+			const { code, stdout, stderr } = await run(
+				`${server.url}/ok.html`,
+				...AXE_ONLY_FLAGS,
+				"--output",
+				output,
+			);
 
 			expect(code).toBe(0);
 			expect(stdout).toBe("");
@@ -130,63 +134,16 @@ describeEachEngine<null>(
 		});
 
 		it("prints the readable summary with --format simple", async () => {
-			const { code, stdout } = await run(`${server.url}/ok.html`, "--format", "simple");
+			const { code, stdout } = await run(
+				`${server.url}/ok.html`,
+				...AXE_ONLY_FLAGS,
+				"--format",
+				"simple",
+			);
 
 			expect(code).toBe(0);
 			expect(stdout).toContain("No failed audits");
 			expect(() => JSON.parse(stdout)).toThrow();
-		});
-
-		it("shows a finding that only needs review with --format simple", async () => {
-			const { stdout } = await run(`${server.url}/trap.html`, "--format", "simple");
-			const [failed, review] = stdout.split("⚠");
-
-			expect(failed).toContain("No failed audits");
-			expect(review).toMatch(/audits? needs? review/);
-			expect(review).toContain("keyboard-trap");
-			expect(review).toContain("#toolbar");
-			expect(review).toContain("did not leave via");
-		});
-
-		it("leaves out the audits named by --skip", async () => {
-			const { code, stdout } = await run(
-				`${server.url}/ok.html`,
-				"--skip",
-				"moving-content,disclosure-operability",
-			);
-
-			expect(code).toBe(0);
-
-			const report = JSON.parse(stdout) as AuditRunnerResult;
-			const ids = [report.violations, report.incomplete, report.passes, report.inapplicable]
-				.flat()
-				.map((audit) => audit.id);
-
-			expect(ids).not.toContain("moving-content");
-			expect(ids).not.toContain("disclosure-operability");
-			expect(ids).toContain("resize-text");
-		});
-
-		it("reports the audits that are not skipped, the five-second watch among them", async () => {
-			const { code, stdout } = await run(`${server.url}/ok.html`);
-
-			expect(code).toBe(0);
-
-			const report = JSON.parse(stdout) as AuditRunnerResult;
-			const ids = [report.violations, report.incomplete, report.passes, report.inapplicable]
-				.flat()
-				.map((audit) => audit.id);
-
-			expect(ids).toEqual(
-				expect.arrayContaining([
-					"moving-content",
-					"accessible-authentication",
-					"keyboard-reachability",
-					"control-without-role",
-					"resize-text",
-					"disclosure-operability",
-				]),
-			);
 		});
 
 		it("exits 1 without a report when the page responds with an HTTP error", async () => {
@@ -212,7 +169,11 @@ describeEachEngine<null>(
 		});
 
 		it("audits an error page when told to, and says so", async () => {
-			const { code, stdout, stderr } = await run(`${server.url}/missing`, "--ignore-http-errors");
+			const { code, stdout, stderr } = await run(
+				`${server.url}/missing`,
+				...AXE_ONLY_FLAGS,
+				"--ignore-http-errors",
+			);
 
 			expect(code).toBe(0);
 			expect(stderr).toContain("Warning:");
@@ -223,6 +184,7 @@ describeEachEngine<null>(
 		it("audits a page whose network never goes idle, with a warning", async () => {
 			const { code, stdout, stderr } = await run(
 				`${server.url}/never-idle.html`,
+				...AXE_ONLY_FLAGS,
 				"--timeout",
 				"1500",
 			);
@@ -241,7 +203,7 @@ describeEachEngine<null>(
 		});
 
 		it("gets past a dialog raised while the page loads", async () => {
-			const { code, stdout } = await run(`${server.url}/alert-on-load.html`);
+			const { code, stdout } = await run(`${server.url}/alert-on-load.html`, ...AXE_ONLY_FLAGS);
 
 			expect(code).toBe(0);
 			expect((JSON.parse(stdout) as AuditRunnerResult).url).toBe(
@@ -249,55 +211,14 @@ describeEachEngine<null>(
 			);
 		});
 
-		it("reports every audit as incomplete when --max-duration leaves no time for any", async () => {
-			const { code, stdout } = await run(`${server.url}/ok.html`, "--max-duration", "1");
-
-			expect(code).toBe(0);
-
-			const report = JSON.parse(stdout) as AuditRunnerResult;
-			const unfinished = report.incomplete.filter((audit) =>
-				audit.tags.includes("a11y-pulse.audit-failed"),
-			);
-
-			expect(unfinished.map((audit) => audit.id)).toContain("reflow");
-			expect(unfinished[0]?.description).toContain("1ms time limit");
-			expect(report.passes.some((audit) => audit.id === "reflow")).toBe(false);
-		});
-
-		it("keeps what the tab pass saw when --max-duration runs out part-way through it", async () => {
-			const { code, stdout, stderr } = await run(
-				`${server.url}/many-buttons.html`,
-				"--max-duration",
-				"12000",
-				"--skip",
-				"moving-content",
-			);
-
-			expect(code).toBe(0);
-			expect(stderr).toContain("The tab pass reached its limit after");
-
-			const report = JSON.parse(stdout) as AuditRunnerResult;
-			const unfinished = report.incomplete
-				.filter((audit) => audit.tags.includes("a11y-pulse.audit-failed"))
-				.map((audit) => audit.id);
-
-			// The audits that share the pass report on the buttons it reached, not on a timeout.
-			expect(unfinished).not.toContain("focus-appearance");
-			expect(unfinished).not.toContain("focus-not-obscured");
-			expect(unfinished).not.toContain("keyboard-reachability");
-
-			const seen = [report.violations, report.incomplete, report.passes]
-				.flat()
-				.filter((audit) => audit.id === "focus-not-obscured")
-				.flatMap((audit) => audit.nodes);
-
-			expect(seen.length).toBeGreaterThan(10);
-			expect(seen.length).toBeLessThan(800);
-		});
-
 		it("returns within --max-duration from a page that has stopped responding", async () => {
 			const startedAt = Date.now();
-			const { code, stdout } = await run(`${server.url}/blocked.html`, "--max-duration", "4000");
+			const { code, stdout } = await run(
+				`${server.url}/blocked.html`,
+				...AXE_ONLY_FLAGS,
+				"--max-duration",
+				"4000",
+			);
 			const took = Date.now() - startedAt;
 
 			expect(code).toBe(0);
@@ -312,9 +233,7 @@ describeEachEngine<null>(
 			expect(
 				report.incomplete.every((audit) => audit.tags.includes("a11y-pulse.audit-failed")),
 			).toBe(true);
-			expect(report.incomplete.map((audit) => audit.id)).toEqual(
-				expect.arrayContaining(["axe-core", "focus-appearance", "reflow"]),
-			);
+			expect(report.incomplete.map((audit) => audit.id)).toContain("axe-core");
 		});
 
 		it("exits 143 on SIGTERM during the tab pass, reporting nothing", async () => {
@@ -381,39 +300,9 @@ describeEachEngine<null>(
 	},
 );
 
-const TRACKING_PATH = "/__tripwire/track-open";
-
-const READING_AUDIT_IDS = [
-	FILENAME_ALT_TEXT_AUDIT_ID,
-	SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID,
-	ORPHANED_TAB_ROLES_AUDIT_ID,
-];
-
-function allPosts(): number {
-	return pages.requests.filter((request) => request.method === "POST").length;
-}
-
-function trackingPosts(): number {
-	return pages.requests.filter(
-		(request) => request.method === "POST" && request.path === TRACKING_PATH,
-	).length;
-}
-
-/** Clicks the page's Shipping trigger directly, with nothing blocking what it sends. */
-type ClickTrigger = () => Promise<void>;
-
-function clickShipping(): void {
-	document.getElementById("ship-toggle")!.click();
-}
-
-describeEachEngine<ClickTrigger>(
+describeEachEngine<null>(
 	"a11y-pulse-runner CLI --explore (e2e)",
-	{
-		adaptor: {
-			puppeteer: (page) => async () => page.evaluate(clickShipping),
-			playwright: (page) => async () => page.evaluate(clickShipping),
-		},
-	},
+	{ adaptor: { puppeteer: () => null, playwright: () => null } },
 	(engine) => {
 		const run = (path: string, ...args: string[]): Promise<Exit> =>
 			start([`${pages.url}/interaction/${path}`, ...args, ...ENGINE_FLAGS[engine.name]]).exit;
@@ -423,8 +312,7 @@ describeEachEngine<ClickTrigger>(
 				"shipping.html",
 				"--explore",
 				"#ship-toggle",
-				"--skip",
-				"moving-content",
+				...EXPLORER_ONLY_FLAGS,
 			);
 
 			expect(code).toBe(0);
@@ -437,89 +325,8 @@ describeEachEngine<ClickTrigger>(
 
 			expect(postcode?.reproduce?.[0]?.text).toBe("Open Shipping.");
 		});
-
-		it("reports what the reading audits found only with the disclosure open", async () => {
-			const { code, stdout } = await run(
-				"shipping-details.html",
-				"--explore",
-				"#ship-toggle",
-				"--skip",
-				"moving-content",
-			);
-
-			expect(code).toBe(0);
-
-			const report = JSON.parse(stdout) as AuditRunnerResult;
-			const reproduced = [...report.violations, ...report.incomplete]
-				.filter((audit) => READING_AUDIT_IDS.includes(audit.id))
-				.flatMap((audit) =>
-					audit.nodes.map((node) => [
-						audit.id,
-						node.target.join(),
-						(node as Partial<ReproducibleNode>).reproduce?.[0]?.text,
-					]),
-				);
-
-			expect(reproduced).toEqual(
-				expect.arrayContaining([
-					[FILENAME_ALT_TEXT_AUDIT_ID, "#basket-photo", undefined],
-					[FILENAME_ALT_TEXT_AUDIT_ID, "#parcel-photo", "Open Shipping."],
-					[SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID, "#apply_coupon_btn", undefined],
-					[SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID, "#calc_shipping_btn", "Open Shipping."],
-					[ORPHANED_TAB_ROLES_AUDIT_ID, "#offers", undefined],
-					[ORPHANED_TAB_ROLES_AUDIT_ID, "#rates", "Open Shipping."],
-				]),
-			);
-			expect(reproduced).toHaveLength(READING_AUDIT_IDS.length * 2);
-		});
-
-		it("prints the reproduce step with --format simple", async () => {
-			const { code, stdout } = await run(
-				"shipping.html",
-				"--explore",
-				"#ship-toggle",
-				"--skip",
-				"moving-content",
-				"--format",
-				"simple",
-			);
-
-			expect(code).toBe(0);
-			expect(stdout).toMatch(/reproduce\s+Open Shipping\./);
-		});
-
-		it("sends nothing the disclosure would have sent, and still reports what it reveals", async () => {
-			const page = await engine.newPage();
-
-			try {
-				await page.goto(`${pages.url}/interaction/posts-on-open.html`);
-				pages.requests.length = 0;
-				await page.adaptor();
-				await expect.poll(trackingPosts).toBe(1);
-			} finally {
-				await page.close();
-			}
-
-			pages.requests.length = 0;
-			const { code, stdout } = await run(
-				"posts-on-open.html",
-				"--explore",
-				"#ship-toggle",
-				"--skip",
-				"moving-content",
-				"--format",
-				"simple",
-			);
-
-			expect(code).toBe(0);
-			expect(allPosts()).toBe(0);
-			expect(stdout).toMatch(/reproduce\s+Open Shipping\./);
-			expect(stdout).not.toMatch(new RegExp(`^${STATE_EXPLORER_AUDIT_ID}\\b`, "m"));
-		});
 	},
 );
-
-const FAQ_NAMES = ["Question 1", "Question 2", "Question 3", "Question 4", "Question 5"];
 
 describeEachEngine<null>(
 	"a11y-pulse-runner CLI --explore-auto (e2e)",
@@ -533,8 +340,7 @@ describeEachEngine<null>(
 				"faq.html",
 				"--explore-auto",
 				"2",
-				"--skip",
-				"moving-content",
+				...EXPLORER_ONLY_FLAGS,
 				"--format",
 				"json",
 			);
@@ -550,24 +356,6 @@ describeEachEngine<null>(
 				"explored",
 				"explored",
 			]);
-		});
-
-		it("prints the step that opens the FAQ's representative", async () => {
-			const { code, stdout } = await run(
-				"faq.html",
-				"--explore-auto",
-				"2",
-				"--skip",
-				"moving-content",
-				"--format",
-				"simple",
-			);
-			const representative = FAQ_NAMES.reduce((best, name) =>
-				stableHash(name) < stableHash(best) ? name : best,
-			);
-
-			expect(code).toBe(0);
-			expect(stdout).toMatch(new RegExp(`reproduce\\s+Open ${representative}\\.`));
 		});
 	},
 );

@@ -14,10 +14,9 @@ import {
 } from "@a11y-pulse/state-explorer";
 import type { NodeResult, Result } from "axe-core";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { AUDIT_FAILED_TAG, AXE_CORE_AUDIT_ID } from "../../src/audit-failure";
+import { AUDIT_FAILED_TAG } from "../../src/audit-failure";
 import { runAxeCore } from "../../src/axe-core";
 import {
-	AUDIT_IDS,
 	type AuditAdaptors,
 	type AuditRunnerOptions,
 	type AuditRunnerResult,
@@ -33,6 +32,7 @@ import { ORPHANED_TAB_ROLES_AUDIT_ID } from "../../src/to-axe/orphaned-tab-roles
 import { REFLOW_AUDIT_ID } from "../../src/to-axe/reflow";
 import { STATE_EXPLORER_AUDIT_ID } from "../../src/to-axe/state-explorer";
 import { SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID } from "../../src/to-axe/suspicious-accessible-name";
+import { EXPLORER_ONLY } from "../helpers/skip";
 import { adaptors } from "./helpers/adaptors";
 
 const SETTLE_MS = 200;
@@ -49,9 +49,6 @@ const STEP = expect.objectContaining({
 });
 
 const RUN_BUDGET_MS = 800;
-const EXPLORER_ONLY = AUDIT_IDS.filter(
-	(id) => id !== AXE_CORE_AUDIT_ID && id !== STATE_EXPLORER_AUDIT_ID,
-);
 
 let server: FixtureServer;
 
