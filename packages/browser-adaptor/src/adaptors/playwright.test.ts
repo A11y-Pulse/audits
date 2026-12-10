@@ -1,6 +1,6 @@
 import type { Page } from "playwright-core";
-import { describe, expect, it, vi } from "vitest";
-import { PlaywrightAdaptor } from "./playwright.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PlaywrightAdaptor, POPUP_GRACE_MS } from "./playwright.js";
 
 type EvaluateMock = ReturnType<typeof vi.fn>;
 
@@ -423,6 +423,10 @@ describe("PlaywrightAdaptor.blockRequests", () => {
 
 	const blockPosts = (request: { method: string }): boolean => request.method === "POST";
 
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
 	it("aborts a request the filter blocks and reports it", async () => {
 		const { page, send } = routingPage();
 		const onBlocked = vi.fn();
@@ -589,19 +593,88 @@ describe("PlaywrightAdaptor.blockRequests", () => {
 			popup: true,
 			prevented: true,
 		});
-		expect(pageListeners).toHaveLength(0);
 	});
 
-	it("takes its context route off on release", async () => {
-		const { page, contextHandlers, contextUnroute } = routingPage();
+	it("takes its page route off on release, and its context route and listener once the time after is up", async () => {
+		vi.useFakeTimers();
+		const { page, handlers, contextHandlers, contextUnroute, pageListeners } = routingPage();
 		const release = await new PlaywrightAdaptor(page).blockRequests(blockPosts, () => {});
 
 		expect(contextHandlers).toHaveLength(1);
 
 		await Promise.all([release(), release()]);
 
+		expect(handlers).toHaveLength(0);
+		expect(contextHandlers).toHaveLength(1);
+		expect(pageListeners).toHaveLength(1);
+
+		await vi.advanceTimersByTimeAsync(POPUP_GRACE_MS - 1);
+
+		expect(contextHandlers).toHaveLength(1);
+
+		await vi.advanceTimersByTimeAsync(1);
+
 		expect(contextHandlers).toHaveLength(0);
 		expect(contextUnroute).toHaveBeenCalledTimes(1);
+		expect(pageListeners).toHaveLength(0);
+	});
+
+	it("still aborts a request from a window with no page once released, and reports nothing", async () => {
+		const { page, send } = routingPage();
+		const onBlocked = vi.fn();
+		const release = await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+		await release();
+
+		const route = await send("POST", "https://example.test/order", { owner: "none" });
+
+		expect(route.abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
+		expect(route.fallback).not.toHaveBeenCalled();
+		expect(onBlocked).not.toHaveBeenCalled();
+	});
+
+	it("still aborts a request from a window whose opener cannot be read once released", async () => {
+		const { page, send } = routingPage();
+		const release = await new PlaywrightAdaptor(page).blockRequests(blockPosts, () => {});
+		await release();
+
+		const route = await send("GET", "https://example.test/promo.html", {
+			owner: "popup",
+			navigation: true,
+		});
+
+		expect(route.abort).toHaveBeenCalledExactlyOnceWith("aborted");
+		expect(route.fallback).not.toHaveBeenCalled();
+	});
+
+	it("lets the page's own blocked kind of request through once released", async () => {
+		const { page, send } = routingPage();
+		const onBlocked = vi.fn();
+		const release = await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+		await release();
+
+		const route = await send("POST", "https://example.test/cart", { via: "context" });
+
+		expect(route.fallback).toHaveBeenCalledTimes(1);
+		expect(route.abort).not.toHaveBeenCalled();
+		expect(onBlocked).not.toHaveBeenCalled();
+	});
+
+	it("closes a window reported after the release without reporting it", async () => {
+		const { page, pageListeners } = routingPage();
+		const onBlocked = vi.fn();
+		const release = await new PlaywrightAdaptor(page).blockRequests(blockPosts, onBlocked);
+		await release();
+		const close = vi.fn(async () => {});
+		const stranger = vi.fn(async () => {});
+
+		for (const listener of [...pageListeners]) {
+			listener({ url: () => "about:blank", opener: async () => page, close });
+			listener({ url: () => "about:blank", opener: async () => null, close: stranger });
+		}
+
+		await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+		expect(stranger).not.toHaveBeenCalled();
+		expect(onBlocked).not.toHaveBeenCalled();
 	});
 
 	it("takes its routes back off when routing fails", async () => {

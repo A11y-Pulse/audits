@@ -4,7 +4,7 @@ import {
 	type InterceptedRequest,
 	RequestBlockingUnavailableError,
 } from "@a11y-pulse/browser-adaptor";
-import { PlaywrightAdaptor } from "@a11y-pulse/browser-adaptor/playwright";
+import { PlaywrightAdaptor, POPUP_GRACE_MS } from "@a11y-pulse/browser-adaptor/playwright";
 import {
 	PUPPETEER_OWN_REQUEST_LISTENERS,
 	PuppeteerAdaptor,
@@ -283,8 +283,58 @@ describeEachEngine<BrowserAdaptor>(
 			},
 		);
 
+		it.skipIf(engine.driver !== "playwright").each([
+			{ subject: "a form POST", fixture: "popup-form-post", method: "POST", path: "/order" },
+			{
+				subject: "a form's native submit()",
+				fixture: "popup-form-submit",
+				method: "POST",
+				path: "/order",
+			},
+			{ subject: "a link", fixture: "popup-link", method: "GET", path: "/elsewhere.html" },
+		])(
+			"sends nothing from a window $subject was opening when the block was released",
+			async ({ fixture, method, path }) => {
+				const page = await engine.newPage();
+
+				try {
+					await provesItSends(page, `${fixture}.html`, method, path);
+					const release = await page.adaptor.blockRequests!(blockUnsafe, vi.fn());
+					// Released at once, before Playwright has reported the window.
+					await page.adaptor.evaluate(clickGo);
+					await release();
+					await settle();
+					await settle();
+
+					expect(sent(method, path)).toBe(0);
+				} finally {
+					await page.close();
+				}
+			},
+		);
+
 		it.skipIf(engine.driver !== "playwright")(
-			"lets a window the page opens load once released",
+			"closes a window the page was opening when the block was released",
+			async () => {
+				const page = await engine.newPage();
+				const context = (rawPages.get(page.adaptor) as PlaywrightPage).context();
+
+				try {
+					await page.goto(`${server.url}/popup-link.html`);
+					const tabs = context.pages().length;
+					const release = await page.adaptor.blockRequests!(blockUnsafe, vi.fn());
+					await page.adaptor.evaluate(clickGo);
+					await release();
+
+					await expect.poll(() => context.pages().length).toBe(tabs);
+				} finally {
+					await page.close();
+				}
+			},
+		);
+
+		it.skipIf(engine.driver !== "playwright")(
+			"lets a window the page opens load once the time after the release is up",
 			async () => {
 				const page = await engine.newPage();
 
@@ -292,10 +342,59 @@ describeEachEngine<BrowserAdaptor>(
 					await page.goto(`${server.url}/popup-link.html`);
 					server.requests.length = 0;
 					await clickWhileBlocked(page);
+					await new Promise((resolve) => setTimeout(resolve, POPUP_GRACE_MS));
+					await settle();
 					await page.adaptor.evaluate(clickGo);
 					await settle();
 
 					expect(sent("GET", "/elsewhere.html")).toBe(1);
+				} finally {
+					await page.close();
+				}
+			},
+		);
+
+		it.skipIf(engine.driver !== "playwright")(
+			"lets a tab the caller opens just after the release load",
+			async () => {
+				const page = await engine.newPage();
+				// Playwright gives each harness page a context of its own, so the two tabs need a new one.
+				const context = await (rawPages.get(page.adaptor) as PlaywrightPage)
+					.context()
+					.browser()!
+					.newContext();
+
+				try {
+					const main = await context.newPage();
+					await main.goto(`${server.url}/popup-link.html`);
+					const release = await new PlaywrightAdaptor(main).blockRequests(blockUnsafe, vi.fn());
+					await release();
+					server.requests.length = 0;
+					const tab = await context.newPage();
+					await tab.goto(`${server.url}/elsewhere.html`);
+
+					expect(sent("GET", "/elsewhere.html")).toBe(1);
+				} finally {
+					await context.close();
+					await page.close();
+				}
+			},
+		);
+
+		it.skipIf(engine.driver !== "playwright")(
+			"lets the page's own requests through at once when released",
+			async () => {
+				const page = await engine.newPage();
+
+				try {
+					await page.goto(`${server.url}/fetch.html`);
+					server.requests.length = 0;
+					const release = await page.adaptor.blockRequests!(blockUnsafe, vi.fn());
+					await release();
+					await page.adaptor.evaluate(clickGo);
+					await settle();
+
+					expect(sent("POST", "/cart")).toBe(1);
 				} finally {
 					await page.close();
 				}

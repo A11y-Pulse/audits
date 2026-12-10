@@ -57,6 +57,13 @@ function cdpSession(page: Page): Promise<CDPSession | null> {
 const EVERY_URL = "**/*";
 
 /**
+ * How long after a request block is released a window the page opens is still stopped. A window
+ * the page was already opening cannot be told from one it opens just after, and Playwright only
+ * reports a window once it is ready, which can be after the release.
+ */
+export const POPUP_GRACE_MS = 2_000;
+
+/**
  * Whether `request` navigates `page`'s main frame. A service worker's requests have no frame.
  */
 function navigatesMainFrame(page: Page, request: Request): boolean {
@@ -244,6 +251,22 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 		// yet. Exclude service workers and tabs that were already open.
 		const siblings = new Set(context.pages().filter((open) => open !== page));
 
+		// Tabs that appeared while the block is held. Those the page opened are closed on release:
+		// one that has not made its first request yet would send it once the routes are gone.
+		const appeared = new Set<Page>();
+		let lifted = false;
+
+		/** Whether the page opened `tab`, itself or through a window it opened. */
+		const openedByPage = async (tab: Page): Promise<boolean> => {
+			for (let opener = await tab.opener(); opener !== null; opener = await opener.opener()) {
+				if (opener === page) {
+					return true;
+				}
+			}
+
+			return false;
+		};
+
 		const contextHandler = async (route: Route): Promise<void> => {
 			try {
 				const request = route.request();
@@ -256,29 +279,36 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 				}
 
 				if (owner === page || request.serviceWorker() !== null) {
-					await handler(route);
+					await (lifted ? route.fallback() : handler(route));
 
 					return;
 				}
 
-				await block(route, { method: request.method(), url: request.url(), ...FROM_POPUP });
-			} catch {}
-		};
+				if (!lifted) {
+					await block(route, { method: request.method(), url: request.url(), ...FROM_POPUP });
 
-		// Tabs that appeared while the block is held. Those the page opened are closed on release:
-		// one that has not made its first request yet would send it once the routes are gone.
-		const appeared = new Set<Page>();
-		let releasing = false;
-
-		/** Whether the page opened `tab`, itself or through a window it opened. */
-		const openedByPage = async (tab: Page): Promise<boolean> => {
-			for (let opener = await tab.opener(); opener !== null; opener = await opener.opener()) {
-				if (opener === page) {
-					return true;
+					return;
 				}
-			}
 
-			return false;
+				// Once lifted, only a window the page opens is still stopped, and nothing is reported.
+				// A window with no page yet is one: a tab the caller opens has its page from the start.
+				// So is one whose opener cannot be read.
+				let fromPage = true;
+
+				if (owner !== null) {
+					try {
+						fromPage = await openedByPage(owner);
+					} catch {}
+				}
+
+				if (!fromPage) {
+					await route.fallback();
+
+					return;
+				}
+
+				await route.abort(abortErrorFor(request.isNavigationRequest()));
+			} catch {}
 		};
 
 		const closeIfOpenedByPage = async (tab: Page): Promise<void> => {
@@ -294,14 +324,25 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 				return;
 			}
 
-			if (releasing) {
+			if (lifted) {
 				void closeIfOpenedByPage(opened);
-			} else {
-				appeared.add(opened);
+
+				return;
 			}
+
+			appeared.add(opened);
 
 			try {
 				onBlocked({ method: "GET", url: opened.url(), ...FROM_POPUP });
+			} catch {}
+		};
+
+		/** Remove what was left watching for a window the page was opening at the release. */
+		const stopWatching = async (): Promise<void> => {
+			context.off("page", onPage);
+
+			try {
+				await context.unroute(EVERY_URL, contextHandler);
 			} catch {}
 		};
 
@@ -309,13 +350,13 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 
 		const release = (): Promise<void> => {
 			released ??= (async () => {
-				releasing = true;
+				lifted = true;
 				await Promise.all(Array.from(appeared, closeIfOpenedByPage));
-				await Promise.all([
-					page.unroute(EVERY_URL, handler),
-					context.unroute(EVERY_URL, contextHandler),
-				]);
-				context.off("page", onPage);
+				await page.unroute(EVERY_URL, handler);
+				// Playwright reports a window only once it is ready. One the page was opening is
+				// reported after this, so its requests are still aborted and it is closed for a while.
+				const timer = setTimeout(() => void stopWatching(), POPUP_GRACE_MS);
+				timer.unref?.();
 			})();
 
 			return released;
@@ -327,7 +368,8 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 			await context.route(EVERY_URL, contextHandler);
 			await page.route(EVERY_URL, handler);
 		} catch (error) {
-			await release().catch(() => {});
+			await page.unroute(EVERY_URL, handler).catch(() => {});
+			await stopWatching();
 			throw error;
 		}
 
