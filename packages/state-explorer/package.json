@@ -46,7 +46,7 @@
 	"devDependencies": {
 		"@a11y-pulse/integration-harness": "*",
 		"happy-dom": "^21.0.4",
-		"playwright-core": "^1.65.0",
+		"playwright-core": "^1.65.2",
 		"puppeteer": "^25.17.0"
 	}
 }

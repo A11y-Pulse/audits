@@ -55,7 +55,7 @@
 		"@a11y-pulse/browser-adaptor": "0.14.0"
 	},
 	"devDependencies": {
-		"playwright-core": "^1.65.0",
+		"playwright-core": "^1.65.2",
 		"puppeteer": "^25.17.0"
 	}
 }
