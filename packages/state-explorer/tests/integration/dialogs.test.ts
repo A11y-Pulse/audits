@@ -11,6 +11,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import {
 	type ControlKind,
 	controlFromCandidate,
+	dialogsLast,
 	discoverControls,
 	type ExploreControl,
 	exploreControl,
@@ -52,6 +53,34 @@ function shownDialogs(): string[] {
 	return Array.from(document.querySelectorAll("dialog, [role=dialog]"))
 		.filter((dialog) => dialog.getBoundingClientRect().height > 0)
 		.map((dialog) => dialog.id);
+}
+
+/** The names of the inputs inside the element `selector` matches, or none without a selector. */
+function inputsIn(selector: string | null): string[] {
+	const root = selector ? document.querySelector(selector) : null;
+
+	return Array.from(
+		root?.querySelectorAll("input[name]") ?? [],
+		(input) => (input as HTMLInputElement).name,
+	);
+}
+
+/** Resolve, at most a second later, once the element with `id` is hidden. */
+function whenHidden(id: string): Promise<boolean> {
+	const until = performance.now() + 1_000;
+
+	return new Promise((resolve) => {
+		const check = () => {
+			const hidden = document.getElementById(id)!.hidden === true;
+
+			if (hidden || performance.now() > until) {
+				resolve(hidden);
+			} else {
+				setTimeout(check, 10);
+			}
+		};
+		check();
+	});
 }
 
 function focusedId(): string {
@@ -441,6 +470,611 @@ describeEachEngine<BrowserAdaptor>(
 				expect(result.controls[0]?.result.scan).toEqual(["colour"]);
 				expect(result.controls[0]?.result.restoration).toEqual(RESTORED);
 				expect(page.keyPresses).toEqual([]);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("puts focus back only once a modal closed in Bootstrap's order has unlocked the page, and carries on", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-bootstrap.html");
+				await page.adaptor.evaluate(focusSearch);
+				const { controls } = await exploreControls(page.adaptor, {
+					controls: [
+						{ selector: "#help-opener", kind: "dialog" },
+						{ selector: "#terms-opener", kind: "dialog" },
+						{ selector: "#more" },
+					],
+					scan: scanDialogs(page),
+				});
+
+				expect(controls.map(({ result }) => result.scan)).toEqual([["question"], ["terms"], []]);
+				expect(controls.map(({ result }) => result.restoration)).toEqual([
+					RESTORED,
+					RESTORED,
+					RESTORED,
+				]);
+				expect(controls.map(({ coverage }) => coverage.outcome)).toEqual([
+					"explored",
+					"explored",
+					"explored",
+				]);
+				expect(page.keyPresses).toEqual(["Escape", "Escape"]);
+				expect(await page.adaptor.evaluate(focusedId)).toBe("search");
+				expect(
+					await page.adaptor.evaluate(() => [
+						document.body.className,
+						document.querySelectorAll(".modal-backdrop").length,
+					]),
+				).toEqual(["", 0]);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it.each([
+			["a drawer parked past the right edge, its opener naming nothing", "#cart-opener", "cart"],
+			["a sheet parked below the bottom edge, its opener naming it", "#filters-opener", "filters"],
+			["a dialog at opacity 0, its opener naming nothing", "#notice-opener", "notice"],
+			["a dialog at opacity 0, its opener naming it", "#promo-opener", "promo"],
+		])("opens, scans and closes %s", async (_name, selector, id) => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-parked.html");
+				const result = await exploreControl(page.adaptor, {
+					selector,
+					scan: (open) => page.adaptor.evaluate(inputsIn, open.surfaceSelector),
+				});
+
+				expect(result.stopped).toBeNull();
+				expect(result.scan).toEqual([id]);
+				expect(result.step?.panelId).toBe(id);
+				expect(result.restoration).toEqual(RESTORED);
+				expect(page.keyPresses).toEqual(["Escape"]);
+				expect(await page.adaptor.evaluate(() => document.querySelectorAll(".open").length)).toBe(
+					0,
+				);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("scans a dialog faded in by script once its opacity has held at 1", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-script-fade.html");
+				const result = await exploreControl(page.adaptor, {
+					selector: "#fade-opener",
+					scan: () =>
+						page.adaptor.evaluate(
+							() => getComputedStyle(document.getElementById("promo")!).opacity,
+						),
+				});
+
+				expect(result.stopped).toBeNull();
+				expect(result.scan).toBe("1");
+				expect(result.restoration).toEqual(RESTORED);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("clicks an opener again that says it is expanded though no dialog appeared, pressing no key", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-never.html");
+				const result = await exploreOne(page, "#broken");
+
+				expect(result.stopped).toEqual({ reason: "did-not-open" });
+				expect(result.scan).toBeNull();
+				expect(result.restoration).toEqual(RESTORED);
+				expect(await page.adaptor.evaluate(pageGlobal, "clicked")).toEqual(["broken", "broken"]);
+				expect(page.keyPresses).toEqual([]);
+				expect(
+					await page.adaptor.evaluate(() =>
+						document.getElementById("broken")!.getAttribute("aria-expanded"),
+					),
+				).toBe("false");
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("leaves an opener expanded rather than click it again once Escape has closed its dialog", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-stale-expanded.html");
+				const result = await exploreOne(page, "#opener");
+
+				expect(result.stopped).toBeNull();
+				expect(result.scan).toEqual(["question"]);
+				expect(result.restoration).toEqual({ restored: false, mismatches: ["expanded"] });
+				expect(page.keyPresses).toEqual(["Escape"]);
+				expect(await page.adaptor.evaluate(pageGlobal, "clicked")).toEqual(["opener"]);
+				expect(await page.adaptor.evaluate(shownDialogs)).toEqual([]);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("touches nothing behind a modal dialog shown at load, and explores a control inside it", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "behind-modal.html");
+				const { controls } = await exploreControls(page.adaptor, {
+					controls: [
+						{ selector: "#details" },
+						{ selector: "#tab-2" },
+						{ selector: "#help-opener" },
+						{ selector: "#consent-more" },
+					],
+					scan: () =>
+						page.adaptor.evaluate(() => !document.getElementById("consent-panel")!.hidden),
+				});
+				const behind = { reason: "not-eligible", detail: "behind-modal" };
+
+				expect(controls.map(({ result }) => result.stopped)).toEqual([
+					behind,
+					behind,
+					behind,
+					null,
+				]);
+				expect(controls.map(({ coverage }) => [coverage.kind, coverage.outcome])).toEqual([
+					["disclosure", "not-opened"],
+					["tab", "not-opened"],
+					["dialog", "not-opened"],
+					["disclosure", "explored"],
+				]);
+				expect(controls[3]?.result.scan).toBe(true);
+				expect(controls[3]?.result.restoration).toEqual(RESTORED);
+				expect(await page.adaptor.evaluate(pageGlobal, "clicked")).toEqual([
+					"consent-more",
+					"consent-more",
+				]);
+				expect(await page.adaptor.evaluate(pageGlobal, "presses")).toBe(0);
+				expect(page.keyPresses).toEqual([]);
+				expect(
+					await page.adaptor.evaluate(
+						() => (document.getElementById("consent") as HTMLDialogElement).open,
+					),
+				).toBe(true);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("reports a chat widget on show at load that the Escape closing a dialog closed too", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-chat-escape.html");
+				const result = await exploreOne(page, "#help-opener");
+
+				expect(result.scan).toEqual(["question"]);
+				expect(result.restoration).toEqual({ restored: false, mismatches: ["dialog"] });
+				expect(page.keyPresses).toEqual(["Escape"]);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it.each([
+			["two icon-only dismiss hooks, the confirm one first", "#pair-opener", "pair"],
+			["the one icon-only dismiss hook of an alertdialog", "#alert-opener", "alert"],
+		])("clicks neither of %s", async (_name, selector, input) => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-unnamed-hooks.html");
+				const result = await exploreControl(page.adaptor, {
+					selector,
+					scan: () => page.adaptor.evaluate(inputsIn, `#${input}-dialog`),
+				});
+
+				expect(result.scan).toEqual([input]);
+				expect(result.restoration.restored).toBe(false);
+				expect(result.restoration.mismatches).toContain("dialog");
+				expect(await page.adaptor.evaluate(pageGlobal, "clicked")).toEqual([selector.slice(1)]);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it.each([
+			["from a setTimeout(0), as Radix does", ""],
+			["on the next animation frame", "?focus=frame"],
+			["30ms after it closes", "?focus=30"],
+			["from a setTimeout(0), scrolling a tall page down to it", "?tall"],
+			["60ms after it closes, scrolling a tall page down to it", "?tall&focus=60"],
+		])(
+			"puts focus back again once a Radix dialog has focused its trigger %s",
+			async (_name, query) => {
+				const page = await engine.newPage();
+
+				try {
+					await load(page, `dialogs-radix.html${query}`);
+					const selectors = [
+						".site-header [data-dialog]",
+						"[data-dialog=share]",
+						"[data-dialog=settings]",
+						".site-footer [data-dialog]",
+					];
+					const { controls } = await exploreList(
+						page,
+						selectors.map((selector) => ({ selector })),
+					);
+
+					expect(controls.map(({ result }) => result.scan)).toEqual([
+						["email"],
+						["share-email"],
+						["theme"],
+						["email"],
+					]);
+					expect(controls.map(({ result }) => result.restoration)).toEqual(Array(4).fill(RESTORED));
+					expect(page.keyPresses).toEqual(Array(4).fill("Escape"));
+					expect(
+						await page.adaptor.evaluate(() => [document.activeElement?.localName, window.scrollY]),
+					).toEqual(["body", 0]);
+
+					if (query.includes("tall")) {
+						expect(
+							await page.adaptor.evaluate(
+								() =>
+									document.querySelector(".site-footer")!.getBoundingClientRect().top > innerHeight,
+							),
+						).toBe(true);
+					}
+				} finally {
+					await page.close();
+				}
+			},
+		);
+
+		it("puts focus back again once the page has moved it to the opener a moment after the dialog closed", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-late-focus.html");
+				await page.adaptor.evaluate(focusSearch);
+				const result = await exploreOne(page, "#once-opener");
+
+				expect(result.scan).toEqual(["once-opener"]);
+				expect(result.restoration).toEqual(RESTORED);
+				expect(await page.adaptor.evaluate(focusedId)).toBe("search");
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("reports focus that the page keeps moving after it is put back, putting it back only twice", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-late-focus.html");
+				await page.adaptor.evaluate(focusSearch);
+				const result = await exploreOne(page, "#keeps-opener");
+
+				expect(result.scan).toEqual(["keeps-opener"]);
+				expect(result.restoration).toEqual({ restored: false, mismatches: ["focus"] });
+				// Once by the test, then once by each of the explorer's two tries.
+				expect(await page.adaptor.evaluate(pageGlobal, "searchFocuses")).toBe(3);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("does not take a drawer parked under the scrollbar's place for one on show", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-scrollbar.html");
+				const result = await exploreControl(page.adaptor, {
+					selector: "#cart-opener",
+					scan: (open) => page.adaptor.evaluate(inputsIn, open.surfaceSelector),
+				});
+
+				expect(result.stopped).toBeNull();
+				expect(result.scan).toEqual(["cart"]);
+				expect(result.restoration).toEqual(RESTORED);
+				expect(await page.adaptor.evaluate(() => document.querySelectorAll(".open").length)).toBe(
+					0,
+				);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("finds and explores every control beside an aria-modal drawer parked under the scrollbar's place", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-scrollbar.html?modal");
+				const discovery = await discoverControls(page.adaptor);
+
+				expect(discovery.candidates.map(({ kind, selector }) => [kind, selector])).toEqual([
+					["dialog", "#cart-opener"],
+					["disclosure", "#ship-toggle"],
+				]);
+				expect(discovery.skipped).toEqual([]);
+
+				const { controls } = await exploreList(
+					page,
+					dialogsLast(discovery.candidates).map(controlFromCandidate),
+				);
+
+				expect(controls.map(({ coverage }) => coverage.outcome)).toEqual(["explored", "explored"]);
+				expect(await page.adaptor.evaluate(() => document.querySelectorAll(".open").length)).toBe(
+					0,
+				);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("measures the viewport of a page in quirks mode on body", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-quirks.html");
+				const result = await exploreControl(page.adaptor, {
+					selector: "#filters-opener",
+					scan: (open) => page.adaptor.evaluate(inputsIn, open.surfaceSelector),
+				});
+
+				expect(await page.adaptor.evaluate(() => document.compatMode)).toBe("BackCompat");
+				expect(result.stopped).toBeNull();
+				expect(result.scan).toEqual(["filters"]);
+				expect(result.restoration).toEqual(RESTORED);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it.each([
+			["a <dialog> shown modally", ""],
+			["an aria-modal dialog that hides the page", "?aria"],
+		])(
+			"touches nothing behind %s in a shadow root, and explores a control slotted into it",
+			async (_name, query) => {
+				const page = await engine.newPage();
+
+				try {
+					await load(page, `shadow-modal.html${query}`);
+					const { controls } = await exploreControls(page.adaptor, {
+						controls: [
+							{ selector: "#details" },
+							{ selector: "#help-opener" },
+							{ selector: "#consent-more" },
+						],
+						scan: () =>
+							page.adaptor.evaluate(() => !document.getElementById("consent-panel")!.hidden),
+					});
+					const behind = { reason: "not-eligible", detail: "behind-modal" };
+
+					expect(controls.map(({ result }) => result.stopped)).toEqual([behind, behind, null]);
+					expect(controls[2]?.result.scan).toBe(true);
+					expect(controls[2]?.result.restoration).toEqual(RESTORED);
+					expect(await page.adaptor.evaluate(pageGlobal, "clicked")).toEqual([
+						"consent-more",
+						"consent-more",
+					]);
+					expect(page.keyPresses).toEqual([]);
+					expect(await page.adaptor.evaluate(pageGlobal, "escapes")).toBe(0);
+					expect(await page.adaptor.evaluate(pageGlobal, "consentClosed")).toBe(false);
+				} finally {
+					await page.close();
+				}
+			},
+		);
+
+		it("closes a dialog opened inside a consent dialog without Escape, and a <dialog> shown modally above it with Escape", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-in-modal.html");
+				const { controls } = await exploreControls(page.adaptor, {
+					controls: [{ selector: "#prefs-opener" }, { selector: "#nested-opener" }],
+					scan: (open) => page.adaptor.evaluate(inputsIn, open.surfaceSelector),
+				});
+
+				expect(controls.map(({ result }) => result.scan)).toEqual([["prefs"], ["nested"]]);
+				expect(controls.map(({ result }) => result.restoration)).toEqual([RESTORED, RESTORED]);
+				expect(page.keyPresses).toEqual(["Escape"]);
+				expect(await page.adaptor.evaluate(pageGlobal, "clicked")).toEqual([
+					"prefs-opener",
+					"prefs-close",
+					"nested-opener",
+				]);
+				expect(await page.adaptor.evaluate(pageGlobal, "consentClosed")).toBe(0);
+				expect(
+					await page.adaptor.evaluate(
+						() => (document.getElementById("consent") as HTMLDialogElement).open,
+					),
+				).toBe(true);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("leaves open a dialog inside a consent dialog that only Escape would close, rather than close the consent dialog", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-in-modal.html");
+				const result = await exploreControl(page.adaptor, {
+					selector: "#stuck-opener",
+					scan: (open) => page.adaptor.evaluate(inputsIn, open.surfaceSelector),
+				});
+
+				expect(result.scan).toEqual(["stuck"]);
+				expect(result.restoration).toEqual({ restored: false, mismatches: ["dialog"] });
+				expect(page.keyPresses).toEqual([]);
+				expect(await page.adaptor.evaluate(pageGlobal, "consentClosed")).toBe(0);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("clicks a hook named Cancel over an icon-only one before it", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-unnamed-hooks.html");
+				const result = await exploreControl(page.adaptor, {
+					selector: "#cancel-opener",
+					scan: () => page.adaptor.evaluate(inputsIn, "#cancel-dialog"),
+				});
+
+				expect(result.scan).toEqual(["cancel"]);
+				expect(result.restoration).toEqual(RESTORED);
+				expect(await page.adaptor.evaluate(pageGlobal, "clicked")).toEqual([
+					"cancel-opener",
+					"cancel-cancel",
+				]);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("clicks neither an icon-only hook nor one named Save beside it", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-unnamed-hooks.html");
+				const result = await exploreControl(page.adaptor, {
+					selector: "#save-opener",
+					scan: () => page.adaptor.evaluate(inputsIn, "#save-dialog"),
+				});
+
+				expect(result.scan).toEqual(["save"]);
+				expect(result.restoration.mismatches).toContain("dialog");
+				expect(await page.adaptor.evaluate(pageGlobal, "clicked")).toEqual(["save-opener"]);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("puts focus back after an offcanvas that locks nothing focuses its opener once it has slid out", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "offcanvas.html");
+				await page.adaptor.evaluate(focusSearch);
+				const { controls } = await exploreList(page, [
+					{ selector: "#menu-opener", kind: "dialog" },
+					{ selector: "#more" },
+				]);
+
+				expect(controls.map(({ result }) => result.scan)).toEqual([["menu"], []]);
+				expect(controls.map(({ result }) => result.restoration)).toEqual([RESTORED, RESTORED]);
+				expect(await page.adaptor.evaluate(focusedId)).toBe("search");
+				expect(await page.adaptor.evaluate(() => document.getElementById("menu")!.className)).toBe(
+					"offcanvas",
+				);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it.each([["auto"], ["manual"]])(
+			"closes a %s popover a control asked to be explored as a dialog opened, still did-not-open",
+			async (popover) => {
+				const page = await engine.newPage();
+
+				try {
+					await load(page, "popover.html");
+					const result = await exploreOne(page, `#${popover}-opener`, "dialog");
+
+					expect(result.stopped).toEqual({ reason: "did-not-open" });
+					expect(result.restoration).toEqual(RESTORED);
+					expect(
+						await page.adaptor.evaluate(() => document.querySelectorAll(":popover-open").length),
+					).toBe(0);
+				} finally {
+					await page.close();
+				}
+			},
+		);
+
+		it("reports a popover that opens itself again once closed", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "popover.html");
+				const result = await exploreOne(page, "#stubborn-opener", "dialog");
+
+				expect(result.stopped).toEqual({ reason: "did-not-open" });
+				expect(result.restoration).toEqual({ restored: false, mismatches: ["dialog"] });
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("explores controls beside an aria-modal chat box in a corner, which blocks nothing", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "aria-modal.html?dialog=corner");
+				const { controls } = await exploreList(page, [
+					{ selector: "#faq-toggle" },
+					{ selector: "#help-opener" },
+				]);
+
+				expect(controls.map(({ coverage }) => coverage.outcome)).toEqual(["explored", "explored"]);
+				expect(controls.map(({ result }) => result.restoration)).toEqual([RESTORED, RESTORED]);
+				expect(await page.adaptor.evaluate(shownDialogs)).toEqual(["chat"]);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it.each([
+			["a centred one with a full-screen backdrop", "centred"],
+			["a small one off the centre whose library hides the rest of the page", "hidden"],
+		])(
+			"touches nothing behind an aria-modal dialog that blocks the page: %s",
+			async (_name, dialog) => {
+				const page = await engine.newPage();
+
+				try {
+					await load(page, `aria-modal.html?dialog=${dialog}`);
+					const { controls } = await exploreList(page, [
+						{ selector: "#faq-toggle" },
+						{ selector: "#help-opener" },
+					]);
+					const behind = { reason: "not-eligible", detail: "behind-modal" };
+
+					expect(controls.map(({ result }) => result.stopped)).toEqual([behind, behind]);
+					expect(await page.adaptor.evaluate(pageGlobal, "clicked")).toEqual([]);
+					expect(page.keyPresses).toEqual([]);
+				} finally {
+					await page.close();
+				}
+			},
+		);
+
+		it("does not report a dialog on show at load that hid by itself while another was explored", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "dialog-greeting.html");
+				const { controls } = await exploreControls(page.adaptor, {
+					controls: [{ selector: "#help-opener" }, { selector: "#more" }],
+					// The scan ends once the greeting has hidden, before the dialog is closed.
+					scan: () => page.adaptor.evaluate(whenHidden, "greeting"),
+				});
+
+				expect(controls[0]?.result.scan).toBe(true);
+				expect(controls.map(({ result }) => result.restoration)).toEqual([RESTORED, RESTORED]);
+				expect(controls.map(({ coverage }) => coverage.outcome)).toEqual(["explored", "explored"]);
+				expect(await page.adaptor.evaluate(shownDialogs)).toEqual([]);
 			} finally {
 				await page.close();
 			}

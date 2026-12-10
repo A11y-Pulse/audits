@@ -16,8 +16,10 @@ export type IneligibleReason =
 	| "already-selected"
 	/** A tab that could not be put back: its tablist has no one other usable selected tab. */
 	| "no-selected-tab"
-	/** A dialog opener with `aria-expanded="true"`, or whose dialog is rendered already. */
-	| "already-open";
+	/** A dialog opener with `aria-expanded="true"`, or whose dialog is shown already. */
+	| "already-open"
+	/** A modal dialog is shown and the control is not inside it. */
+	| "behind-modal";
 
 export type TriggerInfo = {
 	selector: string;
@@ -67,7 +69,10 @@ export type Located =
 export type PageSnapshot = {
 	/** The trigger's state attribute: `aria-selected` for a tab, else `aria-expanded`. Null once it is gone. */
 	active: string | null;
-	/** Whether the content the trigger reveals, for a dialog the dialog, is rendered. Null when none resolves. */
+	/**
+	 * Whether the content the trigger reveals is rendered, or for a dialog whether the dialog is
+	 * shown. Null when none resolves.
+	 */
 	surfaceRendered: boolean | null;
 	scrollX: number;
 	scrollY: number;
@@ -81,21 +86,27 @@ export type PageState = {
 	active: string | null;
 	surfaceRendered: boolean | null;
 	/**
-	 * The surface's id or null. The surface is the first `aria-controls` id that resolves, else for a
-	 * tab the tab panel `aria-labelledby` names it in. A dialog's is the element its `aria-controls`
-	 * or `commandfor` names while that is rendered, else the last dialog rendered since the snapshot.
+	 * The surface's id, or null when it has none or there is no surface. A disclosure's or tab's
+	 * surface is the first `aria-controls` id that resolves, else for a tab the tab panel whose
+	 * `aria-labelledby` names it. A dialog's is the element the opener names while that is shown,
+	 * else the last dialog element shown since the snapshot, else the element the opener names.
 	 */
 	surfaceId: string | null;
 	popups: number;
+	/** For a dialog, whether an element matches `:popover-open` that did not at the snapshot. */
+	popover?: boolean;
 };
 
-/** Which stashed element `activateScript` activates. A tab's restorer is the tab selected before. */
+/**
+ * Which stashed element `activateScript` activates, or whose surface `settleSurfaceScript` waits
+ * for. A tab's restorer is the tab selected before.
+ */
 export type ActivationTarget = "trigger" | "restorer";
 
 /** The ways `dismissScript` closes a dialog, after Escape, in the order they are tried. */
 export type DismissStep = "native-close" | "expanded-trigger" | "dismiss-control";
 
-/** Every restoration check, in the order mismatches are reported. */
+/** The restoration checks of every kind, in the order mismatches are reported. Each kind has some. */
 export const RESTORE_CHECKS = [
 	"expanded",
 	"selected",
@@ -135,11 +146,23 @@ export type BlockedSideEffects = {
 	popups: number;
 };
 
+/** What is open while `scan` runs, passed to it. */
+export type OpenControl = {
+	/** The kind it is explored as. */
+	kind: ControlKind;
+	/** The control's selector, as given. */
+	selector: string;
+	/** The surface's id when the open state was verified, else null: the step's `panelId`. */
+	panelId: string | null;
+	/** A selector that matched only the surface just before the scan, else null. */
+	surfaceSelector: string | null;
+};
+
 export type ExploreDisclosureOptions<T> = {
 	selector: string;
 	/** Explore it as this kind, whatever its markup says. */
 	kind?: ControlKind;
-	scan: () => Promise<T>;
+	scan: (open: OpenControl) => Promise<T>;
 	/** Deadline in milliseconds for starting work. An active scan can finish after the deadline. */
 	timeLimit?: number;
 };
@@ -179,7 +202,8 @@ export type ControlCoverage = {
 
 export type ExploreDisclosuresOptions<T> = {
 	controls: readonly ExploreControl[];
-	scan: () => Promise<T>;
+	/** Runs once for each control while it is open. */
+	scan: (open: OpenControl) => Promise<T>;
 	/** Milliseconds for the whole loop before no new work starts. A scan already running is let finish. */
 	timeLimit?: number;
 };
@@ -211,8 +235,9 @@ export type ExplorationResult<T> = {
 	stopped: ExplorationStop | null;
 	restoration: { restored: boolean; mismatches: RestoreMismatch[] };
 	/**
-	 * Request reports and popup attempts recorded in this control's window, from its click through
-	 * restoration. From `exploreDisclosure`, everything recorded during the run.
+	 * Request reports and popup attempts recorded in this control's window, from its activation
+	 * through restoration. From `exploreControl` and `exploreDisclosure`, everything recorded during
+	 * the run.
 	 */
 	blocked: BlockedSideEffects;
 };
@@ -231,8 +256,12 @@ export type DiscoverySkipReason =
 	| "no-selected-tab"
 	/** A tab past the first `maxTabsPerTablist` of its tablist. */
 	| "tablist-cap"
-	/** A dialog opener with `aria-expanded="true"`, or whose dialog is rendered already. */
-	| "already-open";
+	/** A dialog opener past the first `maxOpenersPerContainer` look-alikes among its siblings. */
+	| "opener-cap"
+	/** A dialog opener with `aria-expanded="true"`, or whose dialog is shown already. */
+	| "already-open"
+	/** A modal dialog is shown and the control is not inside it. */
+	| "behind-modal";
 
 /** Where a control sits, for a person-facing label. Never part of the group key. */
 export type Place = { landmark: string | null; heading: string | null };
@@ -294,7 +323,10 @@ export type DiscoveredPage = Omit<Discovery, "candidates"> & {
 export type DiscoverOptions = {
 	/** Selectors for controls the caller explores itself, left out as `excluded`. */
 	exclude?: string | readonly string[];
-	/** Replaces `DEFAULT_RISKY_NAME_PATTERN`. Never null. */
+	/**
+	 * Replaces `DEFAULT_RISKY_NAME_PATTERN`, and for dialog openers
+	 * `DEFAULT_RISKY_DIALOG_NAME_PATTERN`. Never null.
+	 */
 	riskyNamePattern?: string;
 	/**
 	 * Group signature to the name of the member that represented it last time. That member stays the
@@ -305,6 +337,11 @@ export type DiscoverOptions = {
 	kinds?: readonly ControlKind[];
 	/** How many tabs of one tablist may be candidates. A whole number of 1 or more. */
 	maxTabsPerTablist?: number;
+	/**
+	 * How many look-alike dialog openers among the children of one parent may be candidates, as they
+	 * may all open one dialog. A whole number of 1 or more.
+	 */
+	maxOpenersPerContainer?: number;
 };
 
 export type SelectOptions = {

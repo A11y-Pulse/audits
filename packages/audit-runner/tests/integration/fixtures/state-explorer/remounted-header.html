@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout</title></head><body>
+<header id="site-header"></header>
+<main>
+<h1>Checkout</h1>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><p>Ships in two days.</p></div>
+</main>
+<script src="toggle-shipping.js"></script>
+<script>
+	// The header is mounted afresh whenever the viewport is resized, as a layout that renders another
+	// header at a breakpoint does, and each mount gives its menu an id generated anew, as React's
+	// useId does. Its menu button has no name, so axe-core reports it at load, and its markup changes
+	// with the id once the resize and reflow audits have resized the viewport.
+	const header = document.getElementById("site-header");
+	let ids = 0;
+	window.__headerMounts = 0;
+
+	function mount() {
+		const id = `:r${ids}:`;
+		ids += 2;
+		window.__headerMounts += 1;
+		header.innerHTML = `<button type="button" class="menu-button" aria-controls="${id}"><svg aria-hidden="true" width="16" height="16"></svg></button><nav id="${id}" hidden><a href="#">Orders</a></nav>`;
+	}
+
+	window.addEventListener("resize", mount);
+	mount();
+</script>
+</body></html>

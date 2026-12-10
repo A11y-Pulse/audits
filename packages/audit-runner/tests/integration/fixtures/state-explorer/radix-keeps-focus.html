@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Account</title></head><body>
+<main>
+<h1>Account</h1>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><p>Ships in two days.</p></div>
+<button id="help-opener" type="button" aria-haspopup="dialog" aria-expanded="false" data-state="closed">Help</button>
+</main>
+<template id="help-content">
+	<h2 id="radix-r2">Help</h2>
+	<p>Ask us anything.</p>
+	<label for="question">Question</label>
+	<input id="question" type="text">
+	<button type="button" data-dialog-close>Close</button>
+</template>
+<!-- The Help dialog keeps focus and ignores Escape: only its Close button, or a click on its
+     trigger, closes it. -->
+<script src="toggle-shipping.js"></script>
+<script src="radix-dialog.js" data-escape="ignore"></script>
+</body></html>

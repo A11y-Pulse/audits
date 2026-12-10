@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Controls behind a consent dialog shown at load</title><script src="dialogs.js"></script><script src="tabs.js"></script></head><body>
+<button id="details" type="button" aria-expanded="false" aria-controls="details-panel">Details</button>
+<div id="details-panel" hidden><input name="details"></div>
+<div role="tablist" aria-label="Plans">
+	<button id="tab-1" type="button" role="tab" aria-selected="true" aria-controls="panel-1">Monthly</button>
+	<button id="tab-2" type="button" role="tab" aria-selected="false" aria-controls="panel-2" tabindex="-1">Yearly</button>
+</div>
+<div id="panel-1" role="tabpanel" aria-labelledby="tab-1"><input name="monthly"></div>
+<div id="panel-2" role="tabpanel" aria-labelledby="tab-2" hidden><input name="yearly"></div>
+<button id="help-opener" type="button" aria-haspopup="dialog" aria-controls="help">Help</button>
+<dialog id="help"><p>Help</p><input name="question"></dialog>
+<dialog id="consent" aria-label="Cookies">
+	<p>We use cookies.</p>
+	<button id="consent-more" type="button" aria-expanded="false" aria-controls="consent-panel">More about cookies</button>
+	<div id="consent-panel" hidden><input name="cookies"></div>
+</dialog>
+<script>
+	// A cookie consent dialog is shown modally at load, so everything outside it is inert. Escape
+	// would close it, so every Escape is counted. Each disclosure toggles its panel.
+	window.escapes = 0;
+	document.getElementById("consent").showModal();
+	opensModal(document.getElementById("help-opener"), document.getElementById("help"));
+
+	for (const toggle of document.querySelectorAll("[aria-expanded]")) {
+		toggle.addEventListener("click", () => {
+			const open = toggle.getAttribute("aria-expanded") !== "true";
+			toggle.setAttribute("aria-expanded", String(open));
+			document.getElementById(toggle.getAttribute("aria-controls")).hidden = !open;
+		});
+	}
+
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			window.escapes += 1;
+		}
+	});
+</script>
+</body></html>

@@ -30,6 +30,7 @@ import type {
 	ExploreControl,
 	ExploreDisclosureOptions,
 	Located,
+	OpenControl,
 	PageState,
 	RestoreMismatch,
 } from "./types.js";
@@ -79,13 +80,15 @@ const SCAN_RESULT = { count: 1 };
 const SLOW_SCAN_MS = 500;
 const SHORT_LIMIT_MS = 100;
 const SLOW_OPEN_POLLS = 3;
-// The read that sees it open, and the one after the paint.
-const READS_AFTER_OPENING = 2;
+// The read that sees it open, the one after the paint and the one after it settles.
+const READS_AFTER_OPENING = 3;
 
 type FakePage = PageState & {
 	block: (request: InterceptedRequest) => void;
 	/** The selector last located. */
 	selector: string;
+	/** Something a dialog changed behind it, or a tab around it, is not put back yet. */
+	locked?: boolean;
 };
 
 type FakeOptions = {
@@ -104,6 +107,10 @@ type FakeOptions = {
 	onState?: (page: FakePage, reads: number) => void;
 	/** Runs when focus and scrolling are put back. */
 	onRestore?: (page: FakePage) => void;
+	/** Whether focus has moved since it was put back. It has not by default. */
+	focusMoved?: (page: FakePage) => boolean;
+	/** Whether an Escape would go to the dialog. It would by default. */
+	escapeSafe?: boolean;
 	/** Runs just after the snapshot is taken. */
 	onSnapshot?: (page: FakePage) => void;
 	/** Runs on each wait for a paint, with how many there have been. */
@@ -123,6 +130,8 @@ type FakeOptions = {
 	locateThrows?: boolean;
 	/** Another exploration already holds the page. */
 	guardThrows?: boolean;
+	/** Reading a selector for the surface throws. */
+	surfaceSelectorThrows?: boolean;
 };
 
 function toggle(page: FakePage): void {
@@ -141,6 +150,8 @@ function fakeAdaptor(options: FakeOptions = {}) {
 	const keys: KeyName[] = [];
 	/** Each in-page close step tried, with the dismiss name pattern it was given, in order. */
 	const dismissed: [DismissStep, string][] = [];
+	/** Whose surface each wait to settle was for, in order. */
+	const settled: ActivationTarget[] = [];
 	let onBlocked: (request: InterceptedRequest) => void = () => {};
 	let clicks = 0;
 	let reads = 0;
@@ -207,7 +218,18 @@ function fakeAdaptor(options: FakeOptions = {}) {
 				surfaceRendered: page.surfaceRendered,
 				surfaceId: page.surfaceId,
 				popups: page.popups,
+				popover: page.popover,
 			};
+		},
+		putBackScript: () => !page.locked,
+		focusMovedScript: () => options.focusMoved?.(page) ?? false,
+		escapeSafeScript: () => options.escapeSafe ?? true,
+		surfaceSelectorScript: () => {
+			if (options.surfaceSelectorThrows) {
+				throw new Error("page crashed");
+			}
+
+			return page.surfaceId ? `#${page.surfaceId}` : null;
 		},
 		dismissScript: (_stashKey, step, pattern) => {
 			dismissed.push([step as DismissStep, pattern as string]);
@@ -215,7 +237,10 @@ function fakeAdaptor(options: FakeOptions = {}) {
 			return options.onDismiss?.(page, step as DismissStep) ?? false;
 		},
 		restoreFocusAndScrollScript: () => options.onRestore?.(page),
-		settleSurfaceScript: () => options.onSettle?.(page),
+		settleSurfaceScript: (_stashKey, _limit, target) => {
+			settled.push(target as ActivationTarget);
+			options.onSettle?.(page);
+		},
 		nextPaintScript: () => {
 			paints += 1;
 			options.onPaint?.(page, paints);
@@ -277,6 +302,7 @@ function fakeAdaptor(options: FakeOptions = {}) {
 		kinds,
 		keys,
 		dismissed,
+		settled,
 		page,
 		declined: !!options.declines,
 		guarded: !options.guardThrows,
@@ -1220,11 +1246,22 @@ describe("kinds", () => {
 		});
 	});
 
-	it("never settles a disclosure", async () => {
+	it("settles a disclosure's panel before the scan, and waits for it to stop moving before closing it", async () => {
 		const fake = fakeAdaptor();
-		await explore(fake);
+		let callsAtScan: string[] = [];
+		await explore(fake, {
+			scan: async () => {
+				callsAtScan = [...fake.calls];
 
-		expect(count(fake.calls, "settleSurfaceScript")).toBe(0);
+				return SCAN_RESULT;
+			},
+		});
+		const closedAt = fake.calls.lastIndexOf("activateScript");
+
+		expect(count(callsAtScan, "settleSurfaceScript")).toBe(1);
+		expect(fake.calls.lastIndexOf("prepareCloseScript")).toBeLessThan(closedAt);
+		expect(fake.calls.lastIndexOf("prepareCloseScript")).toBeGreaterThan(callsAtScan.length - 1);
+		expect(count(fake.calls, "settleSurfaceScript")).toBe(1);
 		expect(fake.targets).toEqual(["trigger", "trigger"]);
 	});
 
@@ -1656,5 +1693,374 @@ describe("DEFAULT_DISMISS_NAME_PATTERN", () => {
 		"",
 	])("leaves %j", (name) => {
 		expect(dismissName.test(name)).toBe(false);
+	});
+});
+
+/** How long the page takes to lift what it changed around a control once that is closed. */
+const LATE_PUT_BACK_MS = 250;
+
+/** Mark the page not put back, and put it back `LATE_PUT_BACK_MS` later. */
+function putBackLate(page: FakePage): void {
+	page.locked = true;
+	setTimeout(() => {
+		page.locked = false;
+	}, LATE_PUT_BACK_MS);
+}
+
+describe("putting the page back after a control closes", () => {
+	it("waits until the page behind a dialog is unlocked before putting focus back", async () => {
+		let lockedAtRestore: boolean | undefined;
+		const fake = dialogFake({
+			onKey: (page) => {
+				hideDialog(page);
+				putBackLate(page);
+			},
+			onRestore: (page) => {
+				lockedAtRestore = page.locked;
+			},
+		});
+		const result = await exploreDialog(fake);
+		const restoredAt = fake.calls.indexOf("restoreFocusAndScrollScript");
+
+		expect(result.restoration).toEqual({ restored: true, mismatches: [] });
+		expect(lockedAtRestore).toBe(false);
+		expect(fake.calls.lastIndexOf("putBackScript")).toBeLessThan(restoredAt);
+		expect(count(fake.calls, "putBackScript")).toBeGreaterThan(1);
+	});
+
+	it("gives up waiting for a page that never unlocks after the open timeout, and verifies", async () => {
+		const fake = dialogFake({
+			onKey: (page) => {
+				hideDialog(page);
+				page.locked = true;
+			},
+			verify: (page) => (page.locked ? ["background"] : []),
+		});
+		const result = await exploreDialog(fake);
+
+		expect(result.restoration).toEqual({ restored: false, mismatches: ["background"] });
+		expect(count(fake.calls, "putBackScript")).toBeGreaterThanOrEqual(1_000 / POLL_INTERVAL_MS);
+		expect(count(fake.calls, "restoreFocusAndScrollScript")).toBe(1);
+	});
+
+	it("does not wait for the page behind a dialog that was left open", async () => {
+		const fake = dialogFake({ onKey: () => {}, verify: ["dialog"] });
+		await exploreDialog(fake);
+
+		expect(count(fake.calls, "putBackScript")).toBe(0);
+	});
+
+	it("waits for the first tab's panel to be rendered again before putting focus back", async () => {
+		let lockedAtRestore: boolean | undefined;
+		const fake = fakeAdaptor({
+			located: tabPage,
+			onClick: (page, clicks) => {
+				toggle(page);
+
+				if (clicks === 2) {
+					putBackLate(page);
+				}
+			},
+			onRestore: (page) => {
+				lockedAtRestore = page.locked;
+			},
+		});
+		const result = await exploreTab(fake);
+
+		expect(result.restoration.restored).toBe(true);
+		expect(lockedAtRestore).toBe(false);
+	});
+
+	it("never waits after a disclosure, as before", async () => {
+		const fake = fakeAdaptor();
+		await explore(fake);
+
+		expect(count(fake.calls, "putBackScript")).toBe(0);
+	});
+});
+
+describe("a dialog trigger that says it is expanded though no dialog shows", () => {
+	it("clicks the trigger again, pressing no key and trying no step that needs a dialog", async () => {
+		const fake = dialogFake({
+			onClick: (page) => {
+				page.active = "true";
+			},
+			onDismiss: (page, step) => {
+				if (step !== "expanded-trigger") {
+					return false;
+				}
+
+				page.active = "false";
+
+				return true;
+			},
+		});
+		const result = await exploreDialog(fake);
+
+		expect(result.stopped).toEqual({ reason: "did-not-open" });
+		expect(result.restoration.restored).toBe(true);
+		expect(fake.keys).toEqual([]);
+		expect(fake.dismissed.map(([step]) => step)).toEqual(["native-close", "expanded-trigger"]);
+	});
+});
+
+describe("a tab's state compared loosely", () => {
+	it("takes a tab as put back once its missing aria-selected and panel read false and hidden", async () => {
+		const fake = fakeAdaptor({
+			located: tabPage,
+			onClick: (page, clicks) => {
+				page.active = clicks === 1 ? "true" : "false";
+				page.surfaceRendered = clicks === 1;
+			},
+		});
+		fake.page.active = null;
+		fake.page.surfaceRendered = null;
+		const result = await exploreTab(fake);
+		const restorerAt = fake.calls.lastIndexOf("activateScript");
+		const restoredAt = fake.calls.indexOf("restoreFocusAndScrollScript");
+
+		expect(result.restoration.restored).toBe(true);
+		expect(fake.targets).toEqual(["trigger", "restorer"]);
+		expect(readsBetween(fake.calls, restorerAt, restoredAt)).toBeLessThan(5);
+	});
+});
+
+describe("what the scan is told", () => {
+	it.each<[string, () => ReturnType<typeof fakeAdaptor>, string, object]>([
+		[
+			"a disclosure",
+			() => fakeAdaptor(),
+			SELECTOR,
+			{ kind: "disclosure", panelId: "ship", surfaceSelector: "#ship" },
+		],
+		[
+			"a tab",
+			() => fakeAdaptor({ located: tabPage }),
+			TAB_SELECTOR,
+			{ kind: "tab", panelId: "ship", surfaceSelector: "#ship" },
+		],
+		[
+			"a dialog",
+			() => dialogFake(),
+			DIALOG_SELECTOR,
+			{ kind: "dialog", panelId: "help-dialog", surfaceSelector: "#help-dialog" },
+		],
+	])("tells the scan of %s what is open", async (_name, make, selector, open) => {
+		const fake = make();
+		const scan = vi.fn(async () => SCAN_RESULT);
+		const pending = exploreControl(fake.adaptor, { selector, scan });
+		await vi.runAllTimersAsync();
+		await pending;
+
+		expect(scan).toHaveBeenCalledExactlyOnceWith({ selector, ...open });
+	});
+
+	it("gives a null surface selector when there is no surface, or reading one throws", async () => {
+		const scan = vi.fn(async (_open: OpenControl) => SCAN_RESULT);
+		const none = fakeAdaptor();
+		none.page.surfaceId = null;
+		await explore(none, { scan });
+		await explore(fakeAdaptor({ surfaceSelectorThrows: true }), { scan });
+
+		expect(scan.mock.calls.map(([open]) => open)).toEqual([
+			{ kind: "disclosure", selector: SELECTOR, panelId: null, surfaceSelector: null },
+			{ kind: "disclosure", selector: SELECTOR, panelId: "ship", surfaceSelector: null },
+		]);
+	});
+});
+
+/** The calls from the first time focus is put back to the check, in order. */
+function callsFromRestore(calls: readonly string[]): string[] {
+	return calls.slice(
+		calls.indexOf("restoreFocusAndScrollScript"),
+		calls.indexOf("verifyScript") + 1,
+	);
+}
+
+describe("focus a page moves after it was put back", () => {
+	/** Focus has moved once since it was put back, and stays put the second time. */
+	function movedOnce(): (page: FakePage) => boolean {
+		let checks = 0;
+
+		return () => {
+			checks += 1;
+
+			return checks === 1;
+		};
+	}
+
+	it.each<[string, () => ReturnType<typeof fakeAdaptor>, typeof exploreDialog]>([
+		["a dialog", () => dialogFake({ focusMoved: movedOnce() }), exploreDialog],
+		["a tab", () => fakeAdaptor({ located: tabPage, focusMoved: movedOnce() }), exploreTab],
+	])(
+		"is put back once more after %s, and given the quiet period again",
+		async (_name, make, run) => {
+			const fake = make();
+			const result = await run(fake);
+
+			expect(result.restoration).toEqual({ restored: true, mismatches: [] });
+			expect(callsFromRestore(fake.calls)).toEqual([
+				"restoreFocusAndScrollScript",
+				"nextPaintScript",
+				"focusMovedScript",
+				"restoreFocusAndScrollScript",
+				"nextPaintScript",
+				"restoreUrlScript",
+				"verifyScript",
+			]);
+		},
+	);
+
+	it("is put back only once more for a page that keeps moving it, which is reported", async () => {
+		const fake = dialogFake({ focusMoved: () => true, verify: ["focus"] });
+		const result = await exploreDialog(fake);
+
+		expect(result.restoration).toEqual({ restored: false, mismatches: ["focus"] });
+		expect(count(fake.calls, "focusMovedScript")).toBe(1);
+		expect(count(fake.calls, "restoreFocusAndScrollScript")).toBe(2);
+	});
+
+	it("is not put back again where it has not moved", async () => {
+		const fake = dialogFake();
+		await exploreDialog(fake);
+
+		expect(count(fake.calls, "focusMovedScript")).toBe(1);
+		expect(count(fake.calls, "restoreFocusAndScrollScript")).toBe(1);
+	});
+
+	it("is never looked at again after a disclosure, as before", async () => {
+		const fake = fakeAdaptor({ focusMoved: () => true });
+		await explore(fake);
+
+		expect(count(fake.calls, "focusMovedScript")).toBe(0);
+		expect(count(fake.calls, "restoreFocusAndScrollScript")).toBe(1);
+	});
+});
+
+describe("Escape while a modal dialog was shown before the click", () => {
+	it("is not pressed when it would go to that modal dialog, and the other steps are tried", async () => {
+		const fake = dialogFake({
+			escapeSafe: false,
+			onDismiss: (page, step) => {
+				if (step === "dismiss-control") {
+					hideDialog(page);
+
+					return true;
+				}
+
+				return false;
+			},
+		});
+		const result = await exploreDialog(fake);
+
+		expect(result.restoration.restored).toBe(true);
+		expect(fake.keys).toEqual([]);
+		expect(fake.dismissed.map(([step]) => step)).toEqual([
+			"native-close",
+			"expanded-trigger",
+			"dismiss-control",
+		]);
+	});
+
+	it("is pressed when it goes to the dialog", async () => {
+		const fake = dialogFake({ escapeSafe: true });
+		await exploreDialog(fake);
+
+		expect(fake.keys).toEqual(["Escape"]);
+		expect(fake.calls.indexOf("escapeSafeScript")).toBeLessThan(fake.calls.indexOf("pressKey"));
+	});
+});
+
+describe("waiting for what moves", () => {
+	it.each<[string, () => ReturnType<typeof fakeAdaptor>, typeof exploreDialog]>([
+		["a disclosure", () => fakeAdaptor(), explore],
+		["a tab", () => fakeAdaptor({ located: tabPage }), exploreTab],
+		["a dialog", () => dialogFake(), exploreDialog],
+	])("waits for %s to stop moving before its first close step", async (_name, make, run) => {
+		const fake = make();
+		await run(fake);
+		const prepared = fake.calls.indexOf("prepareCloseScript");
+		const firstStep = Math.min(
+			...["activateScript", "pressKey", "dismissScript"].map((call) => {
+				const at = fake.calls.indexOf(call, prepared);
+
+				return at === -1 ? Number.POSITIVE_INFINITY : at;
+			}),
+		);
+
+		expect(count(fake.calls, "prepareCloseScript")).toBe(1);
+		expect(prepared).toBeGreaterThan(fake.calls.indexOf("activateScript"));
+		expect(prepared).toBeLessThan(firstStep);
+	});
+
+	it("settles the first tab's panel once the tab is put back, before focus is put back", async () => {
+		const fake = fakeAdaptor({ located: tabPage });
+		await exploreTab(fake);
+
+		expect(fake.settled).toEqual(["trigger", "restorer"]);
+		expect(fake.calls.lastIndexOf("settleSurfaceScript")).toBeLessThan(
+			fake.calls.indexOf("restoreFocusAndScrollScript"),
+		);
+		expect(fake.calls.lastIndexOf("settleSurfaceScript")).toBeGreaterThan(
+			fake.calls.lastIndexOf("activateScript"),
+		);
+	});
+
+	it.each<[string, () => ReturnType<typeof fakeAdaptor>, typeof exploreDialog]>([
+		["a disclosure", () => fakeAdaptor(), explore],
+		["a dialog", () => dialogFake(), exploreDialog],
+	])("settles nothing more once %s is put back", async (_name, make, run) => {
+		const fake = make();
+		await run(fake);
+
+		expect(fake.settled).toEqual(["trigger"]);
+	});
+
+	it("does not settle a tab's restorer when the tab could not be put back", async () => {
+		const fake = fakeAdaptor({
+			located: tabPage,
+			// The tab stays selected whatever is clicked.
+			onClick: (page) => {
+				page.active = "true";
+				page.surfaceRendered = true;
+			},
+		});
+		await exploreTab(fake);
+
+		expect(fake.targets).toEqual(["trigger", "restorer"]);
+		expect(fake.settled).toEqual(["trigger"]);
+	});
+});
+
+describe("a dialog explored that opens a popover", () => {
+	it("tries close() and hidePopover() though no dialog shows, pressing no key, and stops did-not-open", async () => {
+		const fake = dialogFake({
+			onClick: (page) => {
+				page.popover = true;
+			},
+			onDismiss: (page, step) => {
+				if (step !== "native-close") {
+					return false;
+				}
+
+				page.popover = false;
+
+				return true;
+			},
+		});
+		const result = await exploreDialog(fake);
+
+		expect(result.stopped).toEqual({ reason: "did-not-open" });
+		expect(result.restoration.restored).toBe(true);
+		expect(fake.keys).toEqual([]);
+		expect(fake.dismissed.map(([step]) => step)).toEqual(["native-close"]);
+	});
+
+	it("tries no step when no popover opened and no dialog showed", async () => {
+		const fake = dialogFake({ onClick: () => {} });
+		const result = await exploreDialog(fake);
+
+		expect(result.stopped).toEqual({ reason: "did-not-open" });
+		expect(fake.dismissed).toEqual([]);
 	});
 });

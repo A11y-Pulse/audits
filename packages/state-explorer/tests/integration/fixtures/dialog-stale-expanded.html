@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>An opener left expanded once Escape has closed its dialog</title><script src="dialogs.js"></script></head><body>
+<button id="opener" type="button" aria-haspopup="dialog" aria-expanded="false">Help</button>
+<dialog id="help" aria-label="Help"><p>Help</p><input name="question"></dialog>
+<script>
+	// The opener's click only opens: it sets aria-expanded="true" and shows the dialog modally. The
+	// browser closes the dialog on Escape, and nothing sets aria-expanded back, so a second click
+	// would show the dialog again. The dialog has no button to close it.
+	const opener = document.getElementById("opener");
+	const help = document.getElementById("help");
+
+	opener.addEventListener("click", () => {
+		opener.setAttribute("aria-expanded", "true");
+		help.showModal();
+	});
+</script>
+</body></html>

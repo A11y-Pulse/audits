@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Kettle</title>
+<style>
+	[role="tab"] { color: #aaa; background: #fff; border: 1px solid #aaa; }
+</style>
+</head><body>
+<main>
+<h1>Kettle</h1>
+<div id="tablist" role="tablist" aria-label="Details"></div>
+<div id="panel-0" role="tabpanel" aria-labelledby="tab-0"><p>Boils a litre in two minutes.</p></div>
+<div id="panel-1" role="tabpanel" aria-labelledby="tab-1" hidden><p>Holds 1.7 litres.</p></div>
+<div id="panel-2" role="tabpanel" aria-labelledby="tab-2" hidden><p>Rated four stars.</p></div>
+</main>
+<script>
+	// Every selection renders the tabs afresh with innerHTML, as a framework without keys can: each
+	// tab is a new element with the same id, and its aria-selected and tabindex say whether it is the
+	// one selected. The tabs' grey text is too faint, so axe-core reports each of them at load.
+	const tablist = document.getElementById("tablist");
+	const NAMES = ["Overview", "Specs", "Reviews"];
+
+	function render(selected) {
+		tablist.innerHTML = NAMES.map(
+			(name, index) =>
+				`<button id="tab-${index}" type="button" role="tab" aria-selected="${index === selected}" aria-controls="panel-${index}" tabindex="${index === selected ? 0 : -1}">${name}</button>`,
+		).join("");
+
+		for (const [index] of NAMES.entries()) {
+			document.getElementById(`panel-${index}`).hidden = index !== selected;
+		}
+	}
+
+	tablist.addEventListener("click", (event) => {
+		const tab = event.target.closest("[role=tab]");
+
+		if (tab) {
+			render(Number(tab.id.slice("tab-".length)));
+		}
+	});
+
+	render(0);
+</script>
+</body></html>

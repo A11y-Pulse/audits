@@ -15,6 +15,7 @@ export {
 	isCheckableControl,
 	isDisabledControl,
 	isShown,
+	isStateOnContainer,
 	isTextEntryControl,
 	navigatesAway,
 	submitsForm,

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A greeting on show at load that hides by itself</title><script src="dialogs.js"></script></head><body>
+<button id="help-opener" type="button" aria-haspopup="dialog" aria-controls="help">Help</button>
+<button id="more" type="button" aria-expanded="false" aria-controls="more-panel">More</button>
+<div id="more-panel" hidden><input name="more"></div>
+<dialog id="help"><p>Help</p><input name="question"></dialog>
+<aside id="greeting" role="dialog" aria-label="Welcome" style="position: fixed; right: 1rem; bottom: 1rem">
+	<p>Welcome back</p>
+</aside>
+<script>
+	// The greeting is on show at load and hides itself on a timer, 150ms after the help dialog is
+	// opened, whatever the explorer does. Escape closes the help dialog and nothing else.
+	const HIDES_AFTER_MS = 150;
+	const help = document.getElementById("help");
+	document.getElementById("help-opener").addEventListener("click", () => {
+		help.showModal();
+		setTimeout(() => {
+			document.getElementById("greeting").hidden = true;
+		}, HIDES_AFTER_MS);
+	});
+
+	const more = document.getElementById("more");
+	more.addEventListener("click", () => {
+		const open = more.getAttribute("aria-expanded") !== "true";
+		more.setAttribute("aria-expanded", String(open));
+		document.getElementById("more-panel").hidden = !open;
+	});
+</script>
+</body></html>

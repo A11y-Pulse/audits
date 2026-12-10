@@ -15,6 +15,7 @@ import {
 import type { NodeResult, Result } from "axe-core";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { AUDIT_FAILED_TAG, AXE_CORE_AUDIT_ID } from "../../src/audit-failure";
+import { runAxeCore } from "../../src/axe-core";
 import {
 	AUDIT_IDS,
 	type AuditAdaptors,
@@ -26,8 +27,10 @@ import {
 import { AUDIT_INCONCLUSIVE_TAG } from "../../src/to-axe/audit-output";
 import { DISCLOSURE_OPERABILITY_AUDIT_ID } from "../../src/to-axe/disclosure-operability";
 import { FILENAME_ALT_TEXT_AUDIT_ID } from "../../src/to-axe/filename-alt-text";
+import { FOCUS_ORDER_AUDIT_ID } from "../../src/to-axe/focus-order";
 import { MOVING_CONTENT_AUDIT_ID } from "../../src/to-axe/moving-content";
 import { ORPHANED_TAB_ROLES_AUDIT_ID } from "../../src/to-axe/orphaned-tab-roles";
+import { REFLOW_AUDIT_ID } from "../../src/to-axe/reflow";
 import { STATE_EXPLORER_AUDIT_ID } from "../../src/to-axe/state-explorer";
 import { SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID } from "../../src/to-axe/suspicious-accessible-name";
 import { adaptors } from "./helpers/adaptors";
@@ -873,6 +876,40 @@ function selectedTab(): string | undefined {
 	return document.querySelector("[role=tab][aria-selected=true]")?.id;
 }
 
+/** The warning that the keyboard audits left the Reviews tab selected. */
+const TAB_MOVED =
+	"The selected tab changed after the page was scanned at load, by another audit or by the page itself: #tab-reviews is selected now, so its panel was not checked at load, and it will not be opened. Where another audit changed it, running with the other audits skipped lets the explorer check that panel.";
+
+function tablistMounts(): number {
+	return (window as unknown as { __tablistMounts: number }).__tablistMounts;
+}
+
+function headerMounts(): number {
+	return (window as unknown as { __headerMounts: number }).__headerMounts;
+}
+
+/** Enter or Space pressed while the Radix fixture's trigger had focus. */
+function helpKeys(): number {
+	return (window as unknown as { __helpKeys: number }).__helpKeys;
+}
+
+function closeHelp(): void {
+	document.querySelector<HTMLElement>("[data-dialog-close]")!.click();
+}
+
+/** Whether each target matches an element inside a dialog that is shown now. */
+function insideDialog(targets: string[]): boolean[] {
+	return targets.map((target) => document.querySelector(target)?.closest("[role=dialog]") != null);
+}
+
+/** The target of each node a rule reported, in either bucket. */
+function targetsOf(results: { violations: Result[]; incomplete: Result[] }, id: string): string[] {
+	return [results.violations, results.incomplete]
+		.flat()
+		.filter((entry) => entry.id === id)
+		.flatMap((entry) => entry.nodes.map((node) => node.target.join()));
+}
+
 function helpShown(): boolean {
 	return (document.getElementById("help") as HTMLDialogElement).open;
 }
@@ -992,6 +1029,329 @@ describeEachEngine<AuditAdaptors>(
 					outcome: "explored",
 				});
 				expect(await page.adaptor.browser.evaluate(selectedTab)).toBe("tab-overview");
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("keeps the disclosure audit off a dialog opener it will explore, so a dialog that keeps focus is explored", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/radix-keeps-focus.html");
+				const result = await autoExplore(page, { kinds: ["dialog"] });
+				const [entry] = entries(result, STATE_EXPLORER_AUDIT_ID);
+				const explored = explorerNodes(result);
+
+				expect(entry?.tags).not.toContain(AUDIT_INCONCLUSIVE_TAG);
+				expect(result.passes).toContain(entry);
+				expect(explored.map(({ node }) => node.target.join())).toEqual(["#help-opener"]);
+				expect(explored[0]?.data).toMatchObject({
+					stopped: null,
+					restoration: { restored: true, mismatches: [] },
+					coverage: { kind: "dialog", outcome: "explored" },
+				});
+				// The disclosure audit operated the other disclosure, and never pressed a key on the opener.
+				expect(
+					entries(result, DISCLOSURE_OPERABILITY_AUDIT_ID)
+						.flatMap((audit) => audit.nodes)
+						.map((node) => node.target.join()),
+				).toEqual(["#ship-toggle"]);
+				expect(await page.adaptor.browser.evaluate(helpKeys)).toBe(0);
+				expect(await page.adaptor.browser.evaluate(helpOpened)).toBe(1);
+			} finally {
+				await page.close();
+			}
+		});
+	},
+);
+
+/** What a node's markup says its panel is, from the width each panel gives its input. */
+function panelWidth(node: NodeResult): string | undefined {
+	return /width: (\d+)em/.exec(node.html)?.[1];
+}
+
+describeEachEngine<AuditAdaptors>(
+	"runAllAudits telling what a control revealed from what was there at load (integration)",
+	{ adaptor: adaptors, viewport: { width: 1280, height: 800 } },
+	(engine) => {
+		it("reports what each panel holds where only the active panel is kept, at one selector", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/tabs-active-panel.html");
+				const result = await autoExplore(page, { kinds: ["tab"] });
+				const inputs = nodesOf(result, "label");
+
+				expect(new Set(inputs.map((node) => node.target.join())).size).toBe(1);
+				expect(
+					Object.fromEntries(
+						inputs.map((node) => [panelWidth(node), reproduceOf(node)?.name ?? "load"]),
+					),
+				).toEqual({ 8: "load", 12: "Specs", 16: "Reviews" });
+				expect(inputs).toHaveLength(3);
+				expect(reproduceOf(inputs.find((node) => panelWidth(node) === "12"))).toMatchObject({
+					action: "select",
+					kind: "tab",
+					selector: "#tab-specs",
+				});
+				expect(explorerNodes(result).map(({ data }) => data.coverage.outcome)).toEqual([
+					"explored",
+					"explored",
+				]);
+				expect(await page.adaptor.browser.evaluate(selectedTab)).toBe("tab-overview");
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("reports what was there at load once, though a portaled dialog changes its selector", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/portal-dialog.html");
+				const result = await autoExplore(page, { kinds: ["dialog"] });
+				const inputs = nodesOf(result, "label");
+				const atLoad = inputs.filter((node) => reproduceOf(node) === undefined);
+
+				expect(atLoad).toHaveLength(1);
+				expect(inputs.filter((node) => reproduceOf(node) !== undefined)).toEqual([
+					expect.objectContaining({
+						reproduce: [
+							expect.objectContaining({ kind: "dialog", selector: "#help-opener", name: "Help" }),
+						],
+					}),
+				]);
+				expect(explorerNodes(result)[0]?.data).toMatchObject({
+					stopped: null,
+					restoration: { restored: true },
+					coverage: { kind: "dialog", outcome: "explored" },
+				});
+				expect(await page.adaptor.browser.evaluate(helpOpened)).toBe(1);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("reports nothing new when opening a disclosure renders what was there again", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/rerender.html");
+				const result = await explore(page);
+
+				expect(labelNodes(result, "#coupon")).toHaveLength(1);
+				expect(nodesWithReproduce(result)).toEqual([]);
+				expect(entries(result, STATE_EXPLORER_AUDIT_ID)[0]?.nodes[0]?.any[0]?.data).toMatchObject({
+					stopped: null,
+					restoration: { restored: true },
+				});
+			} finally {
+				await page.close();
+			}
+		});
+
+		it.each([
+			["countdown.html", "color-contrast", "span"],
+			["remounted-header.html", "button-name", ".menu-button"],
+			["rerender-state.html", "label", "#coupon"],
+		])(
+			"reports nothing new on %s, where the page draws again with other markup what was there at load",
+			async (fixture, rule, target) => {
+				const page = await engine.newPage();
+
+				try {
+					await load(page, `state-explorer/${fixture}`);
+					const result = await explore(page);
+
+					expect(nodesOf(result, rule).map((node) => node.target.join())).toEqual([target]);
+					expect(nodesWithReproduce(result)).toEqual([]);
+					expect(entries(result, STATE_EXPLORER_AUDIT_ID)[0]?.nodes[0]?.any[0]?.data).toMatchObject(
+						{
+							stopped: null,
+							restoration: { restored: true },
+						},
+					);
+
+					if (fixture === "remounted-header.html") {
+						expect(await page.adaptor.browser.evaluate(headerMounts)).toBeGreaterThan(1);
+					}
+				} finally {
+					await page.close();
+				}
+			},
+		);
+
+		it("reports what a tablist that renders its tabs afresh reported at load once, with no step", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/tabs-recreated.html");
+				const result = await autoExplore(page, { kinds: ["tab"] });
+
+				expect(
+					nodesOf(result, "color-contrast")
+						.map((node) => node.target.join())
+						.sort(),
+				).toEqual(["#tab-0", "#tab-1", "#tab-2"]);
+				expect(nodesWithReproduce(result)).toEqual([]);
+				expect(explorerNodes(result).map(({ data }) => data.coverage.outcome)).toEqual([
+					"explored",
+					"explored",
+				]);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("reports what each panel holds where only the active panel is kept, though every panel's markup is the same", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/tabs-identical-panels.html");
+				const result = await autoExplore(page, { kinds: ["tab"] });
+
+				for (const rule of ["label", "color-contrast"]) {
+					const nodes = nodesOf(result, rule);
+
+					expect(new Set(nodes.map((node) => node.html)).size, rule).toBe(1);
+					expect(nodes.map((node) => reproduceOf(node)?.name ?? "load").sort(), rule).toEqual([
+						"Reviews",
+						"Specs",
+						"load",
+					]);
+				}
+
+				expect(reproduceOf(nodesOf(result, "label").find(reproduceOf))).toMatchObject({
+					action: "select",
+					kind: "tab",
+				});
+				expect(await page.adaptor.browser.evaluate(selectedTab)).toBe("tab-overview");
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("credits a dialog only with what is inside it, though it hides focusable content behind it", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/radix-hides-page.html");
+				await page.adaptor.browser.evaluate(clickById, "help-opener");
+				const opened = await runAxeCore(page.adaptor.browser);
+				await page.adaptor.browser.evaluate(closeHelp);
+
+				// What the runner has to leave out: axe-core reports the page behind the dialog.
+				expect(targetsOf(opened, "aria-hidden-focus")).toContain("main");
+
+				await load(page, "state-explorer/radix-hides-page.html");
+				const result = await autoExplore(page, { kinds: ["dialog"] });
+				const revealed = nodesWithReproduce(result);
+
+				expect(labelNodes(result, "#question")).toEqual([
+					expect.objectContaining({
+						reproduce: [
+							expect.objectContaining({ kind: "dialog", selector: "#help-opener", name: "Help" }),
+						],
+					}),
+				]);
+				expect(nodesOf(result, "aria-hidden-focus")).toEqual([]);
+				expect(explorerNodes(result)[0]?.data).toMatchObject({
+					stopped: null,
+					restoration: { restored: true, mismatches: [] },
+					coverage: { kind: "dialog", outcome: "explored" },
+				});
+				expect(await page.adaptor.browser.evaluate(helpOpened)).toBe(1);
+
+				// Every node credited to the dialog is inside it, as the dialog shows once open again.
+				await page.adaptor.browser.evaluate(clickById, "help-opener");
+
+				expect(
+					await page.adaptor.browser.evaluate(
+						insideDialog,
+						revealed.map((node) => node.target.join()),
+					),
+				).toEqual(revealed.map(() => true));
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("warns that a tab the keyboard audits selected was not checked at load", async () => {
+			const page = await engine.newPage();
+			const warned = async (skip: readonly string[]) => {
+				await load(page, "state-explorer/tabs-follow-focus.html");
+				const onWarning = vi.fn();
+				const result = await autoExplore(page, { kinds: ["tab"] }, { skip, onWarning });
+
+				return {
+					warnings: onWarning.mock.calls.flat(),
+					skipped: explorerNodes(result)[0]?.data.discovery.skipped,
+					selected: await page.adaptor.browser.evaluate(selectedTab),
+				};
+			};
+
+			try {
+				// Without the tab pass nothing moves focus, and the tab selected at load stays selected.
+				expect(await warned(EXPLORER_ONLY)).toEqual({
+					warnings: [],
+					skipped: { "already-selected": 1 },
+					selected: "tab-overview",
+				});
+				expect(await warned(EXPLORER_ONLY.filter((id) => id !== FOCUS_ORDER_AUDIT_ID))).toEqual({
+					warnings: [TAB_MOVED],
+					skipped: { "already-selected": 1 },
+					selected: "tab-reviews",
+				});
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("warns that a named tab the keyboard audits selected was not checked at load", async () => {
+			const page = await engine.newPage();
+
+			try {
+				for (const allow of ["#tab-reviews", { selector: "#tab-reviews", kind: "tab" }] as const) {
+					await load(page, "state-explorer/tabs-follow-focus.html");
+					const onWarning = vi.fn();
+					const result = await explore(page, {
+						skip: EXPLORER_ONLY.filter((id) => id !== FOCUS_ORDER_AUDIT_ID),
+						stateExplorer: { allow },
+						onWarning,
+					});
+
+					expect(onWarning.mock.calls.flat(), JSON.stringify(allow)).toEqual([TAB_MOVED]);
+					expect(explorerNodes(result)[0]?.data.stopped).toEqual({
+						reason: "not-eligible",
+						detail: "already-selected",
+					});
+				}
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("warns about a tab selected since load in a tablist the page rendered afresh since", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/tabs-follow-focus-remounted.html");
+				const onWarning = vi.fn();
+				await autoExplore(
+					page,
+					{ kinds: ["tab"] },
+					{
+						skip: EXPLORER_ONLY.filter(
+							(id) => id !== FOCUS_ORDER_AUDIT_ID && id !== REFLOW_AUDIT_ID,
+						),
+						onWarning,
+					},
+				);
+
+				expect(onWarning.mock.calls.flat()).toEqual([TAB_MOVED]);
+				expect(await page.adaptor.browser.evaluate(tablistMounts)).toBeGreaterThan(1);
+				expect(await page.adaptor.browser.evaluate(selectedTab)).toBe("tab-reviews");
 			} finally {
 				await page.close();
 			}

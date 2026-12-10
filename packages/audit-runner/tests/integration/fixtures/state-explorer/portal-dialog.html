@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Account</title></head><body>
+<main>
+<h1>Account</h1>
+<p>Search your orders.</p>
+<input type="text">
+<button id="help-opener" type="button" aria-haspopup="dialog">Help</button>
+</main>
+<script>
+	// The Help dialog is created at the end of body when it opens and removed when it closes, as a
+	// portaled dialog is. Its input has the same markup as the one already on the page, so axe-core
+	// gives that one a longer selector while the dialog is open.
+	window.__helpOpened = 0;
+
+	const opener = document.getElementById("help-opener");
+	let dialog = null;
+
+	function close() {
+		dialog?.remove();
+		dialog = null;
+	}
+
+	opener.addEventListener("click", () => {
+		window.__helpOpened += 1;
+		dialog = document.createElement("div");
+		dialog.id = "help";
+		dialog.setAttribute("role", "dialog");
+		dialog.setAttribute("aria-labelledby", "help-title");
+		dialog.innerHTML =
+			'<h2 id="help-title">Help</h2><p>Ask us anything.</p><input type="text"><button type="button">Close</button>';
+		dialog.querySelector("button").addEventListener("click", close);
+		document.body.append(dialog);
+		dialog.querySelector("button").focus();
+	});
+
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			close();
+		}
+	});
+</script>
+</body></html>

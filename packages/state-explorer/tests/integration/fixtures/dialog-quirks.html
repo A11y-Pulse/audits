@@ -1,0 +1,24 @@
+<html lang="en"><head><meta charset="utf-8"><title>A sheet parked below the viewport of a page in quirks mode</title><script src="dialogs.js"></script>
+<style>
+	main { height: 3000px; }
+	.sheet { position: fixed; left: 0; right: 0; bottom: 0; height: 10rem; background: white; transform: translateY(100%); transition: transform 150ms; }
+	.sheet.open { transform: none; }
+</style>
+</head><body>
+<main>
+	<button id="filters-opener" type="button" aria-haspopup="dialog" aria-controls="filters">Filters</button>
+</main>
+<div id="filters" class="sheet" role="dialog" aria-label="Filters"><p>Filters</p><input name="filters"></div>
+<script>
+	// No doctype, so the page is in quirks mode, where the root element is as tall as the page and
+	// `body` is what measures the viewport. The filters sheet is parked just below the bottom edge
+	// with a transform. Its opener slides it in, and Escape slides it out.
+	const filters = document.getElementById("filters");
+	document.getElementById("filters-opener").addEventListener("click", () => filters.classList.add("open"));
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			filters.classList.remove("open");
+		}
+	});
+</script>
+</body></html>

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dialogs kept in the page while closed</title><script src="dialogs.js"></script>
+<style>
+	[role=dialog] { background: white; }
+	.drawer { position: fixed; top: 0; right: 0; width: 20rem; height: 100%; transform: translateX(100%); transition: transform 150ms; }
+	.sheet { position: fixed; left: 0; right: 0; bottom: 0; height: 10rem; transform: translateY(100%); transition: transform 150ms; }
+	.faded { position: absolute; top: 4rem; left: 4rem; opacity: 0; transition: opacity 150ms; }
+	.open { transform: none; opacity: 1; }
+</style>
+</head><body>
+<button id="cart-opener" type="button" aria-haspopup="dialog">Cart</button>
+<button id="filters-opener" type="button" aria-haspopup="dialog" aria-controls="filters">Filters</button>
+<button id="notice-opener" type="button" aria-haspopup="dialog">Notice</button>
+<button id="promo-opener" type="button" aria-haspopup="dialog" aria-controls="promo">Promotion</button>
+<div id="cart" class="drawer" role="dialog" aria-label="Cart"><p>Cart</p><input name="cart"></div>
+<div id="filters" class="sheet" role="dialog" aria-label="Filters"><p>Filters</p><input name="filters"></div>
+<div id="notice" class="faded" role="dialog" aria-label="Notice"><p>Notice</p><input name="notice"></div>
+<div id="promo" class="faded" role="dialog" aria-label="Promotion"><p>Promotion</p><input name="promo"></div>
+<script>
+	// Each dialog stays in the page while closed, parked where it cannot be seen but still has a box
+	// and is not hidden: a drawer moved past the right edge or a sheet below the bottom edge with a
+	// transform, or a panel at opacity 0. Its opener slides or fades it in by adding `open`, and
+	// Escape takes `open` away again. Only an opener with aria-controls names its dialog. The 150ms
+	// transitions are waited for as running animations, not as a time.
+	const DIALOGS = {
+		"cart-opener": "cart",
+		"filters-opener": "filters",
+		"notice-opener": "notice",
+		"promo-opener": "promo",
+	};
+
+	for (const [opener, dialog] of Object.entries(DIALOGS)) {
+		document.getElementById(opener).addEventListener("click", () => {
+			document.getElementById(dialog).classList.add("open");
+		});
+	}
+
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			for (const dialog of document.querySelectorAll(".open")) {
+				dialog.classList.remove("open");
+			}
+		}
+	});
+</script>
+</body></html>

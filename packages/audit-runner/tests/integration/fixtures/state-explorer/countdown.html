@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout</title>
+<style>
+	.ends { color: #aaa; }
+</style>
+</head><body>
+<main>
+<h1>Checkout</h1>
+<p id="sale"></p>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="ship" hidden><p>Ships in two days.</p></div>
+</main>
+<script src="toggle-shipping.js"></script>
+<script>
+	// A countdown drawn afresh with innerHTML every 500ms, so it is a new element each time, and its
+	// text, and so its markup, changes. Its faint text is reported at load.
+	const sale = document.getElementById("sale");
+	let left = 3600;
+
+	function draw() {
+		sale.innerHTML = `<span class="ends">Sale ends in ${left} seconds</span>`;
+		left -= 1;
+	}
+
+	setInterval(draw, 500);
+	draw();
+</script>
+</body></html>

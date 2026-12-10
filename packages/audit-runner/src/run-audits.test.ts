@@ -8,12 +8,13 @@ import {
 	controlFromCandidate,
 	type Discovery,
 	type ExplorationResult,
+	type OpenControl,
 	selectControls,
 } from "@a11y-pulse/state-explorer";
 import type { SuspiciousNameResult } from "@a11y-pulse/suspicious-accessible-name-audit";
 import type { AxeResults, NodeResult, Result } from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUDIT_FAILED_TAG, AXE_CORE_AUDIT_ID } from "./audit-failure.js";
+import { AUDIT_FAILED_TAG, AXE_CORE_AUDIT_ID, BrowserClosedError } from "./audit-failure.js";
 import {
 	AUDIT_IDS,
 	type AuditAdaptors,
@@ -137,13 +138,30 @@ const EXPLORATION: ExplorationResult<AxeResults> = {
 	blocked: { requests: [], requestCount: 0, popups: 0 },
 };
 
+/** What the explorer tells `scan` is open while it explores `EXPLORATION`'s control. */
+const OPEN: OpenControl = {
+	kind: "disclosure",
+	selector: SELECTOR,
+	panelId: "ship",
+	surfaceSelector: "#ship",
+};
+
 /**
  * A page that answers the runner's own scripts at once, with axe-core finding what `axeRuns` says
- * in turn, and nothing by default.
+ * in turn, and nothing by default. `scripts` answers the scripts it names instead.
  */
-function fakeAdaptors(axeRuns: readonly AxeResults[] = [AXE_RESULTS]): AuditAdaptors {
+function fakeAdaptors(
+	axeRuns: readonly AxeResults[] = [AXE_RESULTS],
+	scripts: Record<string, (...args: never[]) => unknown> = {},
+): AuditAdaptors {
 	let axeRun = 0;
-	const evaluate = async (script: { name: string }) => {
+	const evaluate = async (script: { name: string }, ...args: never[]) => {
+		const answer = scripts[script.name];
+
+		if (answer) {
+			return answer(...args);
+		}
+
 		if (script.name === "pageStateScript") {
 			return { href: URL, marked: true, loaded: true };
 		}
@@ -296,11 +314,13 @@ function reproduced(nodes: NodeResult[]): (string | undefined)[] {
 
 describe("runAllAudits with the reading audits in the explored state", () => {
 	beforeEach(() => {
-		explore.mockImplementation(async (_browser, options: { scan: () => Promise<unknown> }) => ({
-			...EXPLORATION,
-			stopped: null,
-			scan: await options.scan(),
-		}));
+		explore.mockImplementation(
+			async (_browser, options: { scan: (open: OpenControl) => Promise<unknown> }) => ({
+				...EXPLORATION,
+				stopped: null,
+				scan: await options.scan(OPEN),
+			}),
+		);
 	});
 
 	afterEach(() => {
@@ -549,12 +569,153 @@ describe("runAllAudits choosing what the state explorer opens", () => {
 		expect(discover.mock.calls[0]?.[1]).toMatchObject({ exclude: ["#billing", SELECTOR] });
 	});
 
+	it("keeps the disclosure audit off every dialog opener when it finds dialogs, after the named control", async () => {
+		const adaptors = fakeAdaptors(undefined, {
+			dialogOpenersScript: () => ["#help-opener", "#billing", SELECTOR, "#terms-opener"],
+		});
+		const withDisclosures = EXPLORER_ONLY.filter((id) => id !== DISCLOSURE_OPERABILITY_AUDIT_ID);
+
+		await runAllAudits(adaptors, {
+			skip: withDisclosures,
+			disclosureOperability: { exclude: "#billing", triggerLimit: 3 },
+			stateExplorer: { allow: SELECTOR, discover: { kinds: ["disclosure", "dialog"] } },
+		});
+		await runAllAudits(adaptors, {
+			skip: withDisclosures,
+			stateExplorer: { discover: { kinds: ["dialog"] } },
+		});
+
+		expect(disclosureOperability.mock.calls.map(([, options]) => options)).toStrictEqual([
+			{ exclude: ["#billing", SELECTOR, "#help-opener", "#terms-opener"], triggerLimit: 3 },
+			{ exclude: ["#help-opener", "#billing", SELECTOR, "#terms-opener"] },
+		]);
+		// Discovery still finds them, for the explorer to open.
+		expect(discover.mock.calls[0]?.[1]).toMatchObject({ exclude: ["#billing", SELECTOR] });
+	});
+
 	it.each([
-		[{ allow: SELECTOR }, "Opening the disclosure to explore"],
+		["finds no dialogs", { discover: { kinds: ["disclosure", "tab"] } }, [], false],
+		["is skipped", { discover: { kinds: ["dialog"] } }, [STATE_EXPLORER_AUDIT_ID], false],
+		["is not asked for", undefined, [], false],
+		[
+			"finds dialogs on a page with no dialog openers",
+			{ discover: { kinds: ["dialog"] } },
+			[],
+			true,
+		],
+	] as const)(
+		"gives the disclosure audit its own options when the explorer %s",
+		async (_when, stateExplorer, skip, asked) => {
+			const own = { exclude: ["#billing"], triggerLimit: 3 };
+			const adaptors = spied(undefined, {
+				dialogOpenersScript: () => (asked ? [] : ["#help-opener"]),
+			});
+
+			await runAllAudits(adaptors, {
+				skip: [...EXPLORER_ONLY.filter((id) => id !== DISCLOSURE_OPERABILITY_AUDIT_ID), ...skip],
+				disclosureOperability: own,
+				stateExplorer,
+			});
+
+			expect(disclosureOperability.mock.calls[0]?.[1]).toBe(own);
+			expect(own).toStrictEqual({ exclude: ["#billing"], triggerLimit: 3 });
+			expect(scriptsRun(adaptors).includes("dialogOpenersScript")).toBe(asked);
+		},
+	);
+
+	it("warns when the dialog openers cannot be listed, and still operates and explores", async () => {
+		const onWarning = vi.fn();
+		const own = { triggerLimit: 3 };
+
+		await runAllAudits(
+			fakeAdaptors(undefined, {
+				dialogOpenersScript: () => {
+					throw new Error("Something on the page threw.");
+				},
+			}),
+			{
+				skip: EXPLORER_ONLY.filter((id) => id !== DISCLOSURE_OPERABILITY_AUDIT_ID),
+				disclosureOperability: own,
+				stateExplorer: { allow: SELECTOR, discover: { kinds: ["dialog"] } },
+				onWarning,
+			},
+		);
+
+		expect(onWarning.mock.calls.flat()).toEqual([
+			"The page's dialog openers could not be listed (Something on the page threw.), so disclosure-operability was not kept off them: it operates any that has aria-expanded.",
+		]);
+		expect(disclosureOperability.mock.calls[0]?.[1]).toStrictEqual({ ...own, exclude: [SELECTOR] });
+		expect(explore).toHaveBeenCalledOnce();
+	});
+
+	it("stops the run when the browser goes while the dialog openers are listed", async () => {
+		const onWarning = vi.fn();
+		const running = runAllAudits(
+			fakeAdaptors(undefined, {
+				dialogOpenersScript: () => {
+					throw new Error("Target closed.");
+				},
+			}),
+			{
+				skip: EXPLORER_ONLY.filter((id) => id !== DISCLOSURE_OPERABILITY_AUDIT_ID),
+				stateExplorer: { allow: SELECTOR, discover: { kinds: ["dialog"] } },
+				onWarning,
+			},
+		);
+
+		await expect(running).rejects.toBeInstanceOf(BrowserClosedError);
+		expect(disclosureOperability).not.toHaveBeenCalled();
+		expect(onWarning).not.toHaveBeenCalled();
+	});
+
+	it("puts the controls discovery left behind a modal dialog in the evidence, as for any other reason", async () => {
+		const skipped = [
+			{
+				kind: "disclosure",
+				selector: "#faq-q",
+				html: '<button id="faq-q">',
+				reason: "behind-modal",
+			},
+			{ kind: "dialog", selector: "#help", html: '<button id="help">', reason: "behind-modal" },
+			{
+				kind: "disclosure",
+				selector: "#delete",
+				html: '<button id="delete">',
+				reason: "risky-name",
+			},
+		] as const;
+		discover.mockResolvedValue({
+			...discovery(),
+			found: 3,
+			skippedCounts: { "behind-modal": 2, "risky-name": 1 },
+			skipped,
+		});
+
+		const result = await runAllAudits(fakeAdaptors(), {
+			skip: EXPLORER_ONLY,
+			stateExplorer: { allow: SELECTOR, discover: { kinds: ["disclosure", "dialog"] } },
+		});
+
+		expect(explorerEntry(result)?.nodes[0]?.any[0]?.data.discovery).toEqual({
+			found: 3,
+			eligible: 0,
+			candidates: 0,
+			selected: 0,
+			skipped: { "behind-modal": 2, "risky-name": 1 },
+			skippedList: skipped,
+		});
+	});
+
+	it.each([
+		[{ allow: SELECTOR }, "Opening the control to explore"],
 		[{ allow: { selector: SELECTOR, kind: "disclosure" } }, "Opening the disclosure to explore"],
 		[{ allow: { selector: SELECTOR, kind: "tab" } }, "Opening the control to explore"],
 		[{ discover: {} }, "Opening disclosures to explore"],
-		[{ allow: SELECTOR, discover: { kinds: ["disclosure"] } }, "Opening disclosures to explore"],
+		[{ allow: SELECTOR, discover: { kinds: ["disclosure"] } }, "Opening controls to explore"],
+		[
+			{ allow: { selector: SELECTOR, kind: "disclosure" }, discover: { kinds: ["disclosure"] } },
+			"Opening disclosures to explore",
+		],
 		[{ discover: { kinds: ["disclosure", "dialog"] } }, "Opening controls to explore"],
 		[
 			{ allow: { selector: SELECTOR, kind: "dialog" }, discover: {} },
@@ -592,5 +753,408 @@ describe("runAllAudits choosing what the state explorer opens", () => {
 				stateExplorer: { discover: { kinds: [] } },
 			}),
 		).resolves.toBeDefined();
+	});
+});
+
+function axeFinding(...targets: NodeResult["target"][]): AxeResults {
+	return {
+		...AXE_RESULTS,
+		violations: [
+			{
+				id: "label",
+				help: "label",
+				description: "label",
+				helpUrl: "",
+				impact: "critical",
+				tags: [],
+				nodes: targets.map((target) => ({ target, html: "<input>", any: [], all: [], none: [] })),
+			},
+		],
+	} as unknown as AxeResults;
+}
+
+/** A page as `fakeAdaptors` makes it, with every script it is asked to run recorded. */
+function spied(...args: Parameters<typeof fakeAdaptors>): AuditAdaptors {
+	const adaptors = fakeAdaptors(...args);
+	vi.spyOn(adaptors.browser, "evaluate");
+
+	return adaptors;
+}
+
+/** The names of the scripts the runner ran in the page, in order. */
+function scriptsRun(adaptors: AuditAdaptors): string[] {
+	return vi.mocked(adaptors.browser.evaluate).mock.calls.map(([script]) => script.name);
+}
+
+/** A key for one run's load state, as `loadStateKey` makes them. */
+const STATE_KEY = expect.stringMatching(/^__a11yPulseRunnerLoadState:[0-9a-f-]{36}$/);
+
+/** The key each of the runner's load-state scripts was given, in the order they ran. */
+function stateKeys(adaptors: AuditAdaptors): { script: string; key: unknown }[] {
+	return vi
+		.mocked(adaptors.browser.evaluate)
+		.mock.calls.filter(([script]) => /(LoadState|OpenState|SinceLoad)Script$/.test(script.name))
+		.map(([script, key]) => ({ script: script.name, key }));
+}
+
+/** Explore as each test does by default, telling `scan` that `open` is what is open. */
+function scanning(open: OpenControl): void {
+	explore.mockImplementation(
+		async (_browser, options: { scan: (open: OpenControl) => Promise<unknown> }) => ({
+			...EXPLORATION,
+			stopped: null,
+			scan: await options.scan(open),
+		}),
+	);
+}
+
+describe("runAllAudits telling what a control revealed from what was there at load", () => {
+	let open = false;
+
+	beforeEach(() => {
+		explore.mockImplementation(
+			async (_browser, options: { scan: (open: OpenControl) => Promise<unknown> }) => {
+				open = true;
+				const scan = await options.scan(OPEN);
+				open = false;
+
+				return { ...EXPLORATION, stopped: null, scan };
+			},
+		);
+		discover.mockResolvedValue(discovery());
+		disclosureOperability.mockResolvedValue(NOTHING_OPERATED);
+	});
+
+	afterEach(() => {
+		for (const mock of [explore, discover, disclosureOperability]) {
+			mock.mockReset();
+		}
+	});
+
+	it("holds what axe-core found at load, and asks about each node while the control is open", async () => {
+		const asked: unknown[] = [];
+		const adaptors = spied([axeFinding(["input"]), axeFinding(["input"], ["main > input"])], {
+			matchOpenStateScript: (key: string, nodes: unknown[]) => {
+				asked.push({ open, key, nodes });
+
+				return ["new", "seen"];
+			},
+		});
+
+		const result = await runAllAudits(adaptors, {
+			skip: EXPLORER_ONLY,
+			stateExplorer: { allow: SELECTOR },
+		});
+
+		expect(adaptors.browser.evaluate).toHaveBeenCalledWith(
+			expect.objectContaining({ name: "holdLoadStateScript" }),
+			STATE_KEY,
+			[{ rule: "axe-core\nlabel", selector: "input" }],
+		);
+		expect(asked).toEqual([
+			{
+				open: true,
+				key: stateKeys(adaptors)[0]?.key,
+				nodes: [
+					{ rule: "axe-core\nlabel", selector: "input" },
+					{ rule: "axe-core\nlabel", selector: "main > input" },
+				],
+			},
+		]);
+		expect(reproduced(nodesOf(result.violations, "label"))).toEqual([undefined, "input"]);
+	});
+
+	it("holds and asks about a reading audit's findings under its own id", async () => {
+		filenameAltText
+			.mockResolvedValueOnce(sorted([image("#hero")]) as FilenameAltTextResult)
+			.mockResolvedValueOnce(sorted([image("#hero"), image("#parcel")]) as FilenameAltTextResult);
+		const asked: { selector: string }[] = [];
+		const adaptors = spied(undefined, {
+			matchOpenStateScript: (_key: string, nodes: { selector: string }[]) => {
+				asked.push(...nodes);
+
+				return nodes.map(({ selector }) => (selector === "#hero" ? "new" : "seen"));
+			},
+		});
+
+		try {
+			const result = await runAllAudits(adaptors, {
+				skip: [
+					...EXPLORER_AND_READING,
+					ORPHANED_TAB_ROLES_AUDIT_ID,
+					SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID,
+				],
+				stateExplorer: { allow: SELECTOR },
+			});
+			const rule = `${FILENAME_ALT_TEXT_AUDIT_ID}\n${FILENAME_ALT_TEXT_AUDIT_ID}`;
+
+			expect(adaptors.browser.evaluate).toHaveBeenCalledWith(
+				expect.objectContaining({ name: "holdLoadStateScript" }),
+				STATE_KEY,
+				[{ rule, selector: "#hero" }],
+			);
+			expect(asked).toEqual([
+				expect.objectContaining({ rule, selector: "#hero" }),
+				expect.objectContaining({ rule, selector: "#parcel" }),
+			]);
+			expect(reproduced(nodesOf(result.violations, FILENAME_ALT_TEXT_AUDIT_ID))).toEqual([
+				undefined,
+				"#hero",
+			]);
+		} finally {
+			filenameAltText.mockReset();
+		}
+	});
+
+	it("asks nothing about a target in a frame or a shadow root, and compares it by selector", async () => {
+		const asked: unknown[] = [];
+		const result = await runAllAudits(
+			spied([axeFinding(), axeFinding(["iframe", "#a"], [["my-form", "#b"]])], {
+				matchOpenStateScript: (_key: string, nodes: unknown[]) => {
+					asked.push(...nodes);
+
+					return nodes.map(() => "unknown");
+				},
+			}),
+			{ skip: EXPLORER_ONLY, stateExplorer: { allow: SELECTOR } },
+		);
+
+		expect(asked).toEqual([
+			{ rule: "axe-core\nlabel", selector: null },
+			{ rule: "axe-core\nlabel", selector: null },
+		]);
+		expect(reproduced(nodesOf(result.violations, "label"))).toEqual(["iframe,#a", "my-form,#b"]);
+	});
+
+	it("compares every node by selector when the page could not hold the load state", async () => {
+		const adaptors = spied([axeFinding(["input"]), axeFinding(["input"], ["main > input"])], {
+			holdLoadStateScript: () => {
+				throw new Error("Something on the page threw.");
+			},
+		});
+
+		const result = await runAllAudits(adaptors, {
+			skip: EXPLORER_ONLY,
+			stateExplorer: { allow: SELECTOR },
+		});
+
+		expect(scriptsRun(adaptors)).not.toContain("matchOpenStateScript");
+		expect(scriptsRun(adaptors)).not.toContain("releaseLoadStateScript");
+		expect(reproduced(nodesOf(result.violations, "label"))).toEqual([undefined, "main > input"]);
+	});
+
+	it("compares every node by selector when the page cannot say what it is", async () => {
+		const result = await runAllAudits(
+			spied([axeFinding(["input"]), axeFinding(["input"], ["main > input"])], {
+				matchOpenStateScript: () => {
+					throw new Error("Something on the page threw.");
+				},
+			}),
+			{ skip: EXPLORER_ONLY, stateExplorer: { allow: SELECTOR } },
+		);
+
+		expect(reproduced(nodesOf(result.violations, "label"))).toEqual([undefined, "main > input"]);
+		expect(explorerEntry(result)?.nodes[0]?.failureSummary).toBeUndefined();
+	});
+
+	it.each([
+		["dialog", true],
+		["tab", false],
+		["disclosure", false],
+	] as const)(
+		"tells the page what a %s opened, and to narrow to it only for a dialog",
+		async (kind, narrow) => {
+			scanning({ ...OPEN, kind, surfaceSelector: "#help" });
+			const asked: unknown[][] = [];
+
+			await runAllAudits(
+				spied([axeFinding(), axeFinding(["#question"])], {
+					matchOpenStateScript: (...args: unknown[]) => {
+						asked.push(args);
+
+						return ["new"];
+					},
+				}),
+				{ skip: EXPLORER_ONLY, stateExplorer: { allow: SELECTOR } },
+			);
+
+			expect(asked).toEqual([
+				[STATE_KEY, [{ rule: "axe-core\nlabel", selector: "#question" }], "#help", narrow],
+			]);
+		},
+	);
+
+	it("leaves out a node the page says is outside the dialog, though nothing reported it at load", async () => {
+		scanning({ ...OPEN, kind: "dialog", surfaceSelector: "#help" });
+
+		const result = await runAllAudits(
+			spied([axeFinding(), axeFinding(["#question"], ["main"])], {
+				matchOpenStateScript: () => ["new", "outside"],
+			}),
+			{ skip: EXPLORER_ONLY, stateExplorer: { allow: SELECTOR } },
+		);
+
+		expect(reproduced(nodesOf(result.violations, "label"))).toEqual(["#question"]);
+	});
+
+	it("asks which nodes are outside a dialog though the page could not hold the load state", async () => {
+		scanning({ ...OPEN, kind: "dialog", surfaceSelector: "#help" });
+		const asked: unknown[] = [];
+
+		const result = await runAllAudits(
+			spied([axeFinding(["input"]), axeFinding(["input"], ["main > input"], ["main"])], {
+				holdLoadStateScript: () => {
+					throw new Error("Something on the page threw.");
+				},
+				matchOpenStateScript: (key: string | null, _nodes: unknown, surface: string | null) => {
+					asked.push({ key, surface });
+
+					return ["unknown", "unknown", "outside"];
+				},
+			}),
+			{ skip: EXPLORER_ONLY, stateExplorer: { allow: SELECTOR } },
+		);
+
+		expect(asked).toEqual([{ key: null, surface: "#help" }]);
+		expect(reproduced(nodesOf(result.violations, "label"))).toEqual([undefined, "main > input"]);
+	});
+
+	it.each([
+		["ends", () => {}],
+		["throws", () => explore.mockRejectedValue(new Error("The explorer broke."))],
+	])("releases the load state once exploring %s", async (_outcome, arrange) => {
+		arrange();
+		const adaptors = spied();
+
+		await runAllAudits(adaptors, { skip: EXPLORER_ONLY, stateExplorer: { allow: SELECTOR } });
+
+		const run = scriptsRun(adaptors);
+
+		expect(run.filter((name) => name.endsWith("LoadStateScript"))).toEqual([
+			"holdLoadStateScript",
+			"releaseLoadStateScript",
+		]);
+		expect(run.lastIndexOf("runAxeScript")).toBeLessThan(run.indexOf("releaseLoadStateScript"));
+	});
+
+	it("releases the load state when the disclosure audit leaves the page unfit to explore", async () => {
+		disclosureOperability.mockResolvedValue({
+			...NOTHING_OPERATED,
+			passed: [{ selector: "#gift-toggle", restored: false }],
+		});
+		const adaptors = spied();
+
+		await runAllAudits(adaptors, {
+			skip: EXPLORER_ONLY.filter((id) => id !== DISCLOSURE_OPERABILITY_AUDIT_ID),
+			stateExplorer: { allow: SELECTOR },
+		});
+
+		expect(explore).not.toHaveBeenCalled();
+		expect(scriptsRun(adaptors)).toContain("releaseLoadStateScript");
+	});
+
+	it("releases the load state once an exploration the runner stopped waiting for ends", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+
+		try {
+			let finish: (value: unknown) => void = () => {};
+			explore.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+			const adaptors = spied();
+			const running = runAllAudits(adaptors, {
+				skip: EXPLORER_ONLY,
+				maxDuration: RUN_BUDGET_MS,
+				stateExplorer: { allow: SELECTOR },
+			});
+
+			await vi.advanceTimersByTimeAsync(LONGER_THAN_ANY_GRACE_MS);
+			await running;
+
+			expect(scriptsRun(adaptors)).not.toContain("releaseLoadStateScript");
+
+			finish({ ...EXPLORATION, stopped: null });
+			await vi.advanceTimersByTimeAsync(0);
+
+			expect(scriptsRun(adaptors)).toContain("releaseLoadStateScript");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("holds nothing in the page unless it explores", async () => {
+		const adaptors = spied();
+
+		await runAllAudits(adaptors, { skip: EXPLORER_ONLY });
+		await runAllAudits(adaptors, {
+			skip: [...EXPLORER_ONLY, STATE_EXPLORER_AUDIT_ID],
+			stateExplorer: { allow: SELECTOR },
+		});
+
+		expect(scriptsRun(adaptors).filter((name) => name.endsWith("LoadStateScript"))).toEqual([]);
+	});
+
+	it.each([
+		["finds tabs", { allow: SELECTOR, discover: { kinds: ["disclosure", "tab"] } }],
+		["finds no tabs", { allow: SELECTOR, discover: { kinds: ["disclosure", "dialog"] } }],
+		["only opens a named control", { allow: "#tab-reviews" }],
+	] as const)(
+		"warns about a tab selected since load when it %s, naming it",
+		async (_when, stateExplorer) => {
+			const onWarning = vi.fn();
+			const adaptors = spied(undefined, { selectedSinceLoadScript: () => ["#tab-reviews"] });
+
+			await runAllAudits(adaptors, { skip: EXPLORER_ONLY, stateExplorer, onWarning });
+
+			expect(onWarning.mock.calls.flat()).toEqual([
+				"The selected tab changed after the page was scanned at load, by another audit or by the page itself: #tab-reviews is selected now, so its panel was not checked at load, and it will not be opened. Where another audit changed it, running with the other audits skipped lets the explorer check that panel.",
+			]);
+		},
+	);
+
+	it("holds each run's load state under a key of its own, and uses it for every script", async () => {
+		const adaptors = spied([axeFinding(["input"])]);
+
+		await runAllAudits(adaptors, { skip: EXPLORER_ONLY, stateExplorer: { allow: SELECTOR } });
+		await runAllAudits(adaptors, { skip: EXPLORER_ONLY, stateExplorer: { allow: SELECTOR } });
+
+		const used = stateKeys(adaptors);
+		const [first, second] = [used[0]?.key, used.at(-1)?.key];
+
+		expect(first).toEqual(STATE_KEY);
+		expect(second).toEqual(STATE_KEY);
+		expect(second).not.toBe(first);
+		expect(used).toEqual(
+			[first, second].flatMap((key) =>
+				[
+					"holdLoadStateScript",
+					"selectedSinceLoadScript",
+					"matchOpenStateScript",
+					"releaseLoadStateScript",
+				].map((script) => ({ script, key })),
+			),
+		);
+	});
+
+	it.each([
+		["tab", "After putting back #ship-toggle"],
+		["dialog", "After putting back #ship-toggle"],
+		["disclosure", "After closing #ship-toggle"],
+	] as const)("words the warning for a %s that was not put back", async (kind, opening) => {
+		explore.mockResolvedValue({
+			...EXPLORATION,
+			trigger: { ...EXPLORATION.trigger!, kind },
+			stopped: null,
+			restoration: { restored: false, mismatches: ["focus"] },
+		});
+		const onWarning = vi.fn();
+
+		await runAllAudits(fakeAdaptors(), {
+			skip: EXPLORER_ONLY,
+			stateExplorer: { allow: SELECTOR },
+			onWarning,
+		});
+
+		expect(onWarning).toHaveBeenCalledWith(
+			`${opening}, these values still differed: focus. The report includes findings from a partial run.`,
+		);
 	});
 });

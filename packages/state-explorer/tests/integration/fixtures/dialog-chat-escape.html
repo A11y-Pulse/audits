@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A chat widget that Escape closes too</title><script src="dialogs.js"></script></head><body>
+<button id="help-opener" type="button" aria-haspopup="dialog" aria-controls="help">Help</button>
+<dialog id="help"><p>Help</p><input name="question"></dialog>
+<aside id="chat" role="dialog" aria-label="Chat" style="position: fixed; right: 1rem; bottom: 1rem">
+	<p>Chat with us</p><input name="message">
+</aside>
+<script>
+	// The chat widget is on show at load and hides on any Escape, wherever focus is, so the Escape
+	// that closes the help dialog closes it as well.
+	opensModal(document.getElementById("help-opener"), document.getElementById("help"));
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			document.getElementById("chat").hidden = true;
+		}
+	});
+</script>
+</body></html>

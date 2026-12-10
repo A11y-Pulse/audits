@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Panels unmounted while their tab is not selected</title></head><body>
+<div role="tablist" aria-label="Settings">
+	<button id="tab-1" type="button" role="tab" aria-selected="true" aria-controls="panel-1">Profile</button>
+	<button id="tab-2" type="button" role="tab" aria-selected="false" aria-controls="panel-2" tabindex="-1">Security</button>
+</div>
+<div id="panels"></div>
+<script>
+	// Only the selected tab's panel is in the document, as Radix renders tabs by default: selecting a
+	// tab removes the other panel and makes its own afresh. So an element focused in a panel is gone
+	// once another tab is selected, and a new one is in its place when its tab is selected again.
+	const tabs = document.querySelectorAll("[role=tab]");
+
+	function select(tab) {
+		for (const other of tabs) {
+			other.setAttribute("aria-selected", String(other === tab));
+		}
+
+		const panel = document.createElement("div");
+		panel.id = tab.getAttribute("aria-controls");
+		panel.setAttribute("role", "tabpanel");
+		panel.setAttribute("aria-labelledby", tab.id);
+		panel.innerHTML = `<label>${tab.textContent} <input name="${tab.textContent.toLowerCase()}"></label>`;
+		document.getElementById("panels").replaceChildren(panel);
+	}
+
+	for (const tab of tabs) {
+		tab.addEventListener("click", () => select(tab));
+	}
+
+	select(tabs[0]);
+</script>
+</body></html>

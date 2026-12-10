@@ -149,6 +149,7 @@ export {
 export type {
 	DiscoveryEvidence,
 	FailedOpenStateAudit,
+	OpenStateMatch,
 	ReproducibleNode,
 } from "./to-axe/state-explorer.js";
 export {

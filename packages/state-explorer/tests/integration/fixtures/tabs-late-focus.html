@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tabs that focus themselves a moment after they are selected</title><script src="tabs.js"></script></head><body>
+<input id="search" aria-label="Search">
+<div role="tablist" aria-label="Product">
+	<button id="tab-1" type="button" role="tab" aria-selected="true" aria-controls="panel-1">Overview</button>
+	<button id="tab-2" type="button" role="tab" aria-selected="false" aria-controls="panel-2" tabindex="-1">Specs</button>
+	<button id="tab-3" type="button" role="tab" aria-selected="false" aria-controls="panel-3" tabindex="-1">Reviews</button>
+</div>
+<div id="panel-1" role="tabpanel" aria-labelledby="tab-1"><p>Overview</p><input name="overview"></div>
+<div id="panel-2" role="tabpanel" aria-labelledby="tab-2" hidden><p>Specs</p><input name="specs"></div>
+<div id="panel-3" role="tabpanel" aria-labelledby="tab-3" hidden><p>Reviews</p><input name="reviews"></div>
+<script>
+	// As a component that moves focus in an effect run after it renders: 60ms after a tab is
+	// selected, it is focused. When the explorer selects the first tab again, that tab takes focus
+	// after the explorer has put focus back on the search field, but within its quiet period.
+	const FOCUS_AFTER_MS = 60;
+
+	document.addEventListener("click", (event) => {
+		const tab = event.target.closest("[role=tab]");
+
+		if (tab) {
+			setTimeout(() => tab.focus(), FOCUS_AFTER_MS);
+		}
+	});
+</script>
+</body></html>

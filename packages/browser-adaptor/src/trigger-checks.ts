@@ -244,6 +244,20 @@ export function isTextEntryControl(element: Element): boolean {
 }
 
 /**
+ * Whether the element only wraps a control: it is not focusable, has no `tabindex`, and holds
+ * something focusable, so a state or hint on it sits on a container.
+ */
+export function isStateOnContainer(element: Element): boolean {
+	const FOCUSABLE =
+		"a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=''],[contenteditable=true]";
+	const focusable = element instanceof HTMLElement && element.tabIndex >= 0;
+
+	return (
+		!focusable && !element.hasAttribute("tabindex") && element.querySelector(FOCUSABLE) !== null
+	);
+}
+
+/**
  * The elements `exclude` names. Each selector is resolved on its own and only counts when it matches
  * exactly one element in the main document; one the page cannot parse names nothing.
  */
@@ -306,8 +320,6 @@ export function findDisclosureTriggers(
 		"gridcell",
 	]);
 	const riskyName = options.riskyNamePattern ? new RegExp(options.riskyNamePattern, "i") : null;
-	const FOCUSABLE =
-		"a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=''],[contenteditable=true]";
 
 	function isButtonLike(element: Element): boolean {
 		const tag = element.localName;
@@ -398,13 +410,7 @@ export function findDisclosureTriggers(
 			return "risky-name";
 		}
 
-		const focusable = element instanceof HTMLElement && element.tabIndex >= 0;
-
-		if (!focusable && !element.hasAttribute("tabindex") && element.querySelector(FOCUSABLE)) {
-			return "state-on-container";
-		}
-
-		return null;
+		return isStateOnContainer(element) ? "state-on-container" : null;
 	}
 
 	const found: FoundDisclosureTriggers = { eligible: [], skipped: [] };
@@ -439,6 +445,7 @@ export const DISCLOSURE_TRIGGER_HELPERS: PageFunction[] = [
 	isDisabledControl,
 	isCheckableControl,
 	isTextEntryControl,
+	isStateOnContainer,
 	excludedElements,
 	findDisclosureTriggers,
 ];

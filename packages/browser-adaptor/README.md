@@ -23,7 +23,7 @@ npm install @a11y-pulse/browser-adaptor
 | `@a11y-pulse/browser-adaptor` | `BrowserAdaptor`, `ElementRef`, `Rect`, `bufferedClip`, `captureElementScreenshot`, `contrastRatio`, `parseOpaqueRgb`, `relativeLuminance`, `stashedElementHandle`, `stashedElementSelectors`, `releaseStashedElements`, and the page scripts `captureElementScreenshot` is built on |
 | `@a11y-pulse/browser-adaptor/puppeteer` | `PuppeteerAdaptor` |
 | `@a11y-pulse/browser-adaptor/playwright` | `PlaywrightAdaptor` |
-| `@a11y-pulse/browser-adaptor/dom` | `getSelector`, `resolveSelector`, `truncateHtml`, `withHelpers`, `nextPaintScript`, the trigger checks `navigatesAway`, `submitsForm`, `triggerName` and `triggerRole`, and the disclosure trigger helpers `findDisclosureTriggers`, `everyElement`, `isShown`, `ariaRole`, `controlledElements`, `isDisabledControl`, `isCheckableControl`, `isTextEntryControl`, `excludedElements`, `DISCLOSURE_TRIGGER_HELPERS` and `DEFAULT_RISKY_NAME_PATTERN` |
+| `@a11y-pulse/browser-adaptor/dom` | `getSelector`, `resolveSelector`, `truncateHtml`, `withHelpers`, `nextPaintScript`, the trigger checks `navigatesAway`, `submitsForm`, `triggerName` and `triggerRole`, and the disclosure trigger helpers `findDisclosureTriggers`, `everyElement`, `isShown`, `ariaRole`, `controlledElements`, `isDisabledControl`, `isCheckableControl`, `isTextEntryControl`, `isStateOnContainer`, `excludedElements`, `DISCLOSURE_TRIGGER_HELPERS` and `DEFAULT_RISKY_NAME_PATTERN` |
 
 ## Quickstart
 

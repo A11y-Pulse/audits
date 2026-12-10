@@ -4,6 +4,7 @@ import {
 	excludedElements,
 	isCheckableControl,
 	isDisabledControl,
+	isStateOnContainer,
 	isTextEntryControl,
 	navigatesAway,
 	submitsForm,
@@ -204,6 +205,26 @@ describe("isTextEntryControl", () => {
 		document.body.innerHTML = html;
 
 		expect(isTextEntryControl(byId("target"))).toBe(textEntry);
+	});
+});
+
+describe("isStateOnContainer", () => {
+	it.each([
+		['<div id="target" aria-expanded="false"><button>x</button></div>', true],
+		['<li id="target" aria-haspopup="dialog"><a href="#help">Help</a></li>', true],
+		['<div id="target"><span tabindex="-1">x</span></div>', true],
+		['<div id="target"><span contenteditable="true">x</span></div>', true],
+		['<div id="target" tabindex="-1"><button>x</button></div>', false],
+		['<div id="target" role="button" tabindex="0"><button>x</button></div>', false],
+		['<button id="target"><span>x</span></button>', false],
+		['<button id="target"><a href="#more">More</a></button>', false],
+		['<a id="target" href="#x"><span>x</span></a>', false],
+		['<div id="target"><a>no href</a><span>x</span></div>', false],
+		['<div id="target">x</div>', false],
+	])("for %s, answers %s", (html, container) => {
+		document.body.innerHTML = html;
+
+		expect(isStateOnContainer(byId("target"))).toBe(container);
 	});
 });
 

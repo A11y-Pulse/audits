@@ -46,9 +46,12 @@ import {
 	controlFromCandidate,
 	DEFAULT_DISCOVER_MAX,
 	defaultTimeLimit,
+	dialogOpeners,
+	dialogsLast,
 	discoverControls,
 	type ExploreControl,
 	exploreControls,
+	type OpenControl,
 	type ReproductionStep,
 	selectControls,
 } from "@a11y-pulse/state-explorer";
@@ -73,7 +76,7 @@ import {
 	type UnreachableControlsAdaptor,
 	type UnreachableControlsOptions,
 } from "@a11y-pulse/unreachable-controls-audit";
-import axe, { type AxeResults, type RunOptions as AxeRunOptions } from "axe-core";
+import axe, { type AxeResults, type RunOptions as AxeRunOptions, type NodeResult } from "axe-core";
 import {
 	AXE_CORE_AUDIT_ID,
 	BrowserClosedError,
@@ -83,6 +86,13 @@ import {
 	StepTimeoutError,
 } from "./audit-failure.js";
 import { runAxeCore } from "./axe-core.js";
+import {
+	holdLoadState,
+	loadStateKey,
+	matchOpenState,
+	releaseLoadState,
+	tabsSelectedSinceLoad,
+} from "./load-state.js";
 import {
 	type AuditOutput,
 	emptyOutput,
@@ -120,6 +130,7 @@ import { SKIP_LINK_AUDIT_ID, skipLinkToAxe } from "./to-axe/skip-link.js";
 import {
 	type DiscoveryEvidence,
 	type FailedOpenStateAudit,
+	type OpenStateMatch,
 	STATE_EXPLORER_AUDIT_ID,
 	METADATA as STATE_EXPLORER_METADATA,
 	type StateFindings,
@@ -789,6 +800,8 @@ type OpenStateScan = {
 	audits: ReadonlyMap<string, AuditOutput>;
 	/** The reading audits that threw while the control was open, so are missing from `audits`. */
 	failed: FailedOpenStateAudit[];
+	/** What the page said of each node of `axe` and `audits`. A node missing from it is unknown. */
+	matches: ReadonlyMap<NodeResult, OpenStateMatch>;
 };
 
 /**
@@ -869,17 +882,6 @@ function checkExplorerKinds(
 	if (maxTabs !== undefined && (!Number.isInteger(maxTabs) || maxTabs < 1)) {
 		throw new RangeError(`maxTabsPerTablist must be a whole number of 1 or more, not ${maxTabs}.`);
 	}
-}
-
-/**
- * The selected candidates as controls, dialogs after the rest and each kept in selection order. A
- * dialog that will not close stops every control after it.
- */
-function dialogsLast(selected: readonly ControlCandidate[]): ExploreControl[] {
-	return [
-		...selected.filter((candidate) => candidate.kind !== "dialog"),
-		...selected.filter((candidate) => candidate.kind === "dialog"),
-	].map(controlFromCandidate);
 }
 
 type Environment = Omit<AxeResults, "passes" | "violations" | "incomplete" | "inapplicable">;
@@ -1214,6 +1216,39 @@ export async function runAllAudits(
 		readings.push(reading);
 	}
 
+	const explore = wanted(STATE_EXPLORER) ? options.stateExplorer : undefined;
+	const kinds = explore?.discover?.kinds ?? DEFAULT_DISCOVER_KINDS;
+	const stateKey = loadStateKey();
+
+	// What the scans above found, held by element until exploring ends, so a node found while a
+	// control is open can be told from one reported at load whatever selector axe-core gives it
+	// then. Held before any audit drives the page, which can change which tab is selected.
+	const holdAtLoad = async (axeAtLoad: AxeResults): Promise<boolean> => {
+		const findings = new Map<string, StateFindings>([
+			[AXE_CORE_AUDIT_ID, axeAtLoad],
+			...readings.flatMap(({ audit, loaded }) =>
+				loaded ? [[audit.label.id, loaded] as const] : [],
+			),
+		]);
+
+		try {
+			return await steps.guard(async () => {
+				await holdLoadState(browser, stateKey, findings);
+
+				return true;
+			}, false);
+		} catch (error) {
+			if (error instanceof BrowserClosedError) {
+				throw error;
+			}
+
+			// Every open-state node is then compared by selector alone.
+			return false;
+		}
+	};
+	const loadStateHeld =
+		explore !== undefined && axeResults !== undefined && (await holdAtLoad(axeResults));
+
 	// Watched before anything presses a key or moves focus: content that pauses on focus, or that
 	// an audit has scrolled or resized, would no longer be moving the way a visitor finds it. The
 	// scans above only read the page. Nothing else may drive the page while this watches it, so the
@@ -1299,10 +1334,33 @@ export async function runAllAudits(
 			: await steps.run([KEYBOARD_TRAP], "Trying keyboard exits from a focus cycle", verify);
 
 	// Reserve the selected trigger for the explorer's request and popup guards.
-	const explore = wanted(STATE_EXPLORER) ? options.stateExplorer : undefined;
 	const named = explore?.allow === undefined ? undefined : namedControl(explore.allow);
 	const reserved = named?.selector;
+	const dialogsDiscovered = explore?.discover !== undefined && kinds.includes("dialog");
 	let pageLeftChanged: string | undefined;
+
+	// Every dialog opener too, when the explorer finds dialogs. The disclosure audit operates one
+	// that has aria-expanded, and a modal it cannot close, such as one that keeps focus and ignores
+	// Escape, leaves the page unfit to explore.
+	const explorerOpeners = async (): Promise<string[]> => {
+		if (!dialogsDiscovered) {
+			return [];
+		}
+
+		try {
+			return (await dialogOpeners(browser)) ?? [];
+		} catch (error) {
+			if (isClosed(error)) {
+				throw error;
+			}
+
+			onWarning(
+				`The page's dialog openers could not be listed (${errorMessage(error)}), so disclosure-operability was not kept off them: it operates any that has aria-expanded.`,
+			);
+
+			return [];
+		}
+	};
 
 	// Last, because it presses Enter and Space on the page's own controls: every other audit has
 	// already seen the page before anything was opened.
@@ -1314,14 +1372,16 @@ export async function runAllAudits(
 			pageLeftChanged =
 				"disclosure-operability did not finish, so it may have left a disclosure open";
 			await browser.evaluate(blurAndScrollToTopScript);
+			const excluded = toList(options.disclosureOperability?.exclude);
+			const openers = (await explorerOpeners()).filter(
+				(selector) => selector !== reserved && !excluded.includes(selector),
+			);
+			const kept = [...(reserved === undefined ? [] : [reserved]), ...openers];
 			const result = await runDisclosureOperabilityAudit(
 				browser,
-				reserved === undefined
+				kept.length === 0
 					? options.disclosureOperability
-					: {
-							...options.disclosureOperability,
-							exclude: [...toList(options.disclosureOperability?.exclude), reserved],
-						},
+					: { ...options.disclosureOperability, exclude: [...excluded, ...kept] },
 			);
 			pageLeftChanged = disclosuresLeftChanged(result);
 
@@ -1340,18 +1400,17 @@ export async function runAllAudits(
 	await onOriginalPage();
 
 	// Explore last because restoration can fail and leave a control open.
-	const kinds = explore?.discover?.kinds ?? DEFAULT_DISCOVER_KINDS;
-	// What progress and warnings call what is explored. Only a kind the caller gave counts, so a
-	// run that names a selector alone reads as it did before tabs and dialogs.
+	// What progress and warnings call what is explored. A named control given no kind is explored
+	// as its markup says, which only the explorer finds out.
 	const disclosuresOnly =
-		(named?.kind ?? "disclosure") === "disclosure" &&
+		(named === undefined || named.kind === "disclosure") &&
 		(!explore?.discover || kinds.every((kind) => kind === "disclosure"));
 	const [one, many] = disclosuresOnly ? ["disclosure", "disclosures"] : ["control", "controls"];
 	const progress = explore?.discover
 		? `Opening ${many} to explore`
 		: `Opening the ${one} to explore`;
 	let openStates: { results: OpenStateScan; step: ReproductionStep }[] = [];
-	let exploring = reserved ?? `the ${many} being explored`;
+	let exploring = reserved || `the ${many} being explored`;
 	let abandoned = false;
 	const overrun: StepOverrun = {
 		graceMs: EXPLORATION_GRACE_MS,
@@ -1362,13 +1421,25 @@ export async function runAllAudits(
 			);
 		},
 	};
+	// Exploring has ended once the step settles, even one the runner stopped waiting for.
+	const releasingLoadState =
+		<T>(work: () => Promise<T>) =>
+		async (): Promise<T> => {
+			try {
+				return await work();
+			} finally {
+				if (loadStateHeld) {
+					await releaseLoadState(browser, stateKey).catch(() => {});
+				}
+			}
+		};
 	const stateExplorer =
 		explore === undefined
 			? NO_OUTPUT
 			: await steps.run(
 					[STATE_EXPLORER],
 					progress,
-					async () => {
+					releasingLoadState(async () => {
 						if (axeResults === undefined) {
 							return inconclusiveOutput(
 								STATE_EXPLORER_METADATA,
@@ -1378,6 +1449,24 @@ export async function runAllAudits(
 
 						if (pageLeftChanged !== undefined) {
 							return inconclusiveOutput(STATE_EXPLORER_METADATA, pageLeftChanged);
+						}
+
+						// The explorer takes a tab selected now for one already checked, and leaves it, whether
+						// it was found or named.
+						if (loadStateHeld) {
+							const moved = await tabsSelectedSinceLoad(browser, stateKey).catch((error) => {
+								if (isClosed(error)) {
+									throw error;
+								}
+
+								return [];
+							});
+
+							for (const selector of moved) {
+								onWarning(
+									`The selected tab changed after the page was scanned at load, by another audit or by the page itself: ${selector} is selected now, so its panel was not checked at load, and it will not be opened. Where another audit changed it, running with the other audits skipped lets the explorer check that panel.`,
+								);
+							}
 						}
 
 						// An empty `allow` names no control, as it did when it could only be a string.
@@ -1419,7 +1508,8 @@ export async function runAllAudits(
 							};
 						}
 
-						const controls = [...first, ...dialogsLast(selected)];
+						// A dialog that will not close stops every control after it.
+						const controls = [...first, ...dialogsLast(selected).map(controlFromCandidate)];
 						const candidates = new Map(
 							selected.map((candidate) => [candidate.groupSignature, candidate]),
 						);
@@ -1432,7 +1522,7 @@ export async function runAllAudits(
 						const remaining = steps.remainingMs();
 						const explored = await exploreControls(browser, {
 							controls,
-							scan: async (): Promise<OpenStateScan> => {
+							scan: async (open: OpenControl): Promise<OpenStateScan> => {
 								const axe = await runAxeCore(browser, options.axe);
 								const audits = new Map<string, AuditOutput>();
 								const failed: FailedOpenStateAudit[] = [];
@@ -1449,7 +1539,27 @@ export async function runAllAudits(
 									}
 								}
 
-								return { axe, audits, failed };
+								// Asked while the control is still open: what it revealed may go once it closes.
+								// What a dialog revealed is inside it: a modal can hide the page behind it in
+								// ways axe-core reports, such as aria-hidden over focusable content.
+								const matches = await matchOpenState(
+									browser,
+									stateKey,
+									new Map<string, StateFindings>([[AXE_CORE_AUDIT_ID, axe], ...audits]),
+									{
+										loadState: loadStateHeld,
+										surface: open.surfaceSelector,
+										narrow: open.kind === "dialog",
+									},
+								).catch((error) => {
+									if (isClosed(error)) {
+										throw error;
+									}
+
+									return new Map<NodeResult, OpenStateMatch>();
+								});
+
+								return { axe, audits, failed, matches };
 							},
 							timeLimit: remaining === undefined ? requested : Math.min(requested, remaining),
 						});
@@ -1458,7 +1568,7 @@ export async function runAllAudits(
 							return emptyOutput();
 						}
 
-						for (const { control, result } of explored.controls) {
+						for (const { control, result, coverage } of explored.controls) {
 							const { restoration, scan, step } = result;
 
 							for (const { id, message } of scan?.failed ?? []) {
@@ -1466,8 +1576,10 @@ export async function runAllAudits(
 							}
 
 							if (!restoration.restored) {
+								const after = coverage.kind === "disclosure" ? "closing" : "putting back";
+
 								onWarning(
-									`After closing ${control.selector}, these values still differed: ${restoration.mismatches.join(", ")}. The report includes findings from a partial run.`,
+									`After ${after} ${control.selector}, these values still differed: ${restoration.mismatches.join(", ")}. The report includes findings from a partial run.`,
 								);
 							}
 
@@ -1477,7 +1589,7 @@ export async function runAllAudits(
 						}
 
 						return stateExplorerToAxe(explored, discovery, candidates);
-					},
+					}),
 					overrun,
 				);
 
@@ -1497,7 +1609,7 @@ export async function runAllAudits(
 		openStates.reduce((merged, { results, step }) => {
 			const state = found(results);
 
-			return state ? withStateFindings(merged, state, step) : merged;
+			return state ? withStateFindings(merged, state, step, results.matches) : merged;
 		}, load);
 	const merged = mergeOutputs([
 		withOpenStates(axeResults ?? emptyOutput(), (scan) => scan.axe),

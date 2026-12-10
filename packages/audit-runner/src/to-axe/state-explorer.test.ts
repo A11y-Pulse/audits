@@ -260,6 +260,92 @@ describe("withStateFindings", () => {
 	});
 });
 
+describe("withStateFindings with what the page said of each node", () => {
+	it("keeps a node whose element is new, though the rule reported its selector at load", () => {
+		// A tab that keeps only its active panel: each panel's input is the only `input` in turn.
+		const revealed = node("input");
+		const merged = withStateFindings(
+			output({ violations: [rule("label", [node("input")])] }),
+			state({ violations: [rule("label", [revealed])] }),
+			STEP,
+			new Map([[revealed, "new"]]),
+		);
+
+		expect(merged.violations[0]!.nodes).toEqual([
+			node("input"),
+			{ ...revealed, reproduce: [STEP] },
+		]);
+	});
+
+	it("drops a node whose element was seen, though its selector is new", () => {
+		// A dialog added to the page made axe-core pick a longer selector for what was there.
+		const moved = node("main > input");
+		const load = output({ violations: [rule("label", [node("input")])] });
+		const merged = withStateFindings(
+			load,
+			state({ violations: [rule("label", [moved])] }),
+			STEP,
+			new Map([[moved, "seen"]]),
+		);
+
+		expect(merged).toEqual(load);
+	});
+
+	it("drops a node outside the dialog, though neither its element nor its selector was reported", () => {
+		// What a modal hid behind it with aria-hidden, though it holds a link.
+		const behind = node("main");
+		const inside = node("#help > input");
+		const kept: ReproducibleNode = { ...inside, reproduce: [STEP] };
+		const merged = withStateFindings(
+			output({}),
+			state({ violations: [rule("aria-hidden-focus", [behind]), rule("label", [inside])] }),
+			STEP,
+			new Map([
+				[behind, "outside"],
+				[inside, "new"],
+			]),
+		);
+
+		expect(merged.violations).toEqual([rule("label", [kept])]);
+	});
+
+	it("compares an unknown node, or one the page was not asked about, by selector", () => {
+		const nodes = [node("#a"), node("#b"), node("#a"), node("#c")];
+		const merged = withStateFindings(
+			output({ violations: [rule("label", [node("#a")])] }),
+			state({ violations: [rule("label", nodes)] }),
+			STEP,
+			new Map([
+				[nodes[0]!, "unknown"],
+				[nodes[1]!, "unknown"],
+			]),
+		);
+
+		expect(merged.violations[0]!.nodes.map((each) => each.target)).toEqual([
+			["#a"],
+			["#b"],
+			["#c"],
+		]);
+	});
+
+	it("goes by the page in each bucket, and for an audit's nodes as for axe-core's", () => {
+		const seen = node("#hero");
+		const fresh = node("#hero");
+		const merged = withStateFindings(
+			output({ incomplete: [rule(FILENAME, [node("#hero")])] }),
+			{ violations: [rule(FILENAME, [seen])], incomplete: [rule(FILENAME, [fresh])] },
+			STEP,
+			new Map([
+				[seen, "seen"],
+				[fresh, "new"],
+			]),
+		);
+
+		expect(merged.violations).toEqual([]);
+		expect(merged.incomplete[0]!.nodes).toEqual([node("#hero"), { ...fresh, reproduce: [STEP] }]);
+	});
+});
+
 /** One named control's result, as the runner hands it over. */
 function explored(
 	result: ExplorationResult<unknown>,
@@ -474,19 +560,29 @@ describe("stateExplorerToAxe", () => {
 		[
 			"tab",
 			"already-selected",
-			"This tab is already selected, so its panel was checked with the rest of the page and the tab was not selected again.",
+			"This tab was already selected when the explorer reached it, so it was not selected again.",
 		],
 		[
 			"tab",
 			"no-selected-tab",
-			'This tab was not selected, because it could not have been put back: that needs a tablist around it with exactly one other tab that has aria-selected="true" and could be selected again.',
+			'This tab was not selected, because it could not have been put back: that needs a tablist around it with exactly one other tab that has aria-selected="true" and could be selected again. The content it reveals was not checked.',
 		],
 		[
 			"dialog",
 			"already-open",
 			'This control has aria-expanded="true" or its dialog is already shown, so it was not opened.',
 		],
-	] as const)("says why a %s control was %s", (kind, detail, sentence) => {
+		[
+			"dialog",
+			"behind-modal",
+			"A modal dialog is shown and this control is not inside it, so it was not opened. The content it reveals was not checked.",
+		],
+		[
+			"disclosure",
+			"not-collapsed",
+			'The explorer requires aria-expanded="false" before clicking. If this control opens a dialog without saying so, explore it with --explore-kind dialog, or with kind: "dialog" in stateExplorer.allow. The content it reveals was not checked.',
+		],
+	] as const)("says why a %s control was %s", (kind, detail, summary) => {
 		const result = toAxe(
 			exploration({
 				trigger: { ...TRIGGER, kind },
@@ -497,9 +593,36 @@ describe("stateExplorerToAxe", () => {
 		);
 
 		expect(result.passes).toEqual([]);
-		expect(summaries(result.incomplete)).toEqual([
-			`${sentence} The content it reveals was not checked.`,
-		]);
+		expect(summaries(result.incomplete)).toEqual([summary]);
+	});
+
+	it("says a disclosure that was already expanded was checked with the page, and gives no other advice", () => {
+		const summary = (html: string) =>
+			summaries(
+				toAxe(
+					exploration({
+						trigger: { ...TRIGGER, html },
+						step: null,
+						scan: null,
+						stopped: { reason: "not-eligible", detail: "not-collapsed" },
+					}),
+				).incomplete,
+			);
+
+		expect(summary('<button id="faq-1" aria-controls="faq-1-panel" aria-expanded="true">')).toEqual(
+			[
+				'This control already has aria-expanded="true", so what it reveals was on show and was checked with the rest of the page. It was not opened.',
+			],
+		);
+		// Without aria-expanded, or with another value, it may open a dialog without saying so.
+		for (const html of [
+			'<button id="faq-1">',
+			'<button id="faq-1" aria-expanded="mixed" data-x="aria-expanded=&quot;true&quot;">',
+		]) {
+			expect(summary(html)[0], html).toMatch(
+				/--explore-kind dialog.*The content it reveals was not checked\.$/,
+			);
+		}
 	});
 
 	it.each([
@@ -579,6 +702,44 @@ describe("folding several open states", () => {
 		expect(merged.violations[0]!.nodes.map((each) => (each as ReproducibleNode).reproduce)).toEqual(
 			[[STEP], [SECOND_STEP]],
 		);
+	});
+
+	it("keeps what two controls reveal at one selector when the page says each is new", () => {
+		const first = node("input");
+		const second = node("input");
+		const merged = withStateFindings(
+			withStateFindings(
+				output({ violations: [rule("label", [node("input")])] }),
+				state({ violations: [rule("label", [first])] }),
+				STEP,
+				new Map([[first, "new"]]),
+			),
+			state({ violations: [rule("label", [second])] }),
+			SECOND_STEP,
+			new Map([[second, "new"]]),
+		);
+
+		expect(merged.violations[0]!.nodes.map((each) => (each as ReproducibleNode).reproduce)).toEqual(
+			[undefined, [STEP], [SECOND_STEP]],
+		);
+	});
+
+	it("credits an element the page saw while an earlier control was open to that control", () => {
+		const first = node("input");
+		const again = node("div > input");
+		const merged = withStateFindings(
+			withStateFindings(
+				output({}),
+				state({ violations: [rule("label", [first])] }),
+				STEP,
+				new Map([[first, "new"]]),
+			),
+			state({ violations: [rule("label", [again])] }),
+			SECOND_STEP,
+			new Map([[again, "seen"]]),
+		);
+
+		expect(merged.violations[0]!.nodes).toEqual([{ ...first, reproduce: [STEP] }]);
 	});
 
 	it("folds an audit's output the same way", () => {

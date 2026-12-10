@@ -1,6 +1,6 @@
 import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
 import { DEFAULT_RISKY_NAME_PATTERN, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
-import { discoverScript } from "./page-scripts.js";
+import { dialogOpenersScript, discoverScript, riskyDialogNames } from "./page-scripts.js";
 import { GROUP_SIGNATURE_PREFIXES, groupSignature, stableHash } from "./signature.js";
 import {
 	CONTROL_KINDS,
@@ -15,6 +15,14 @@ export const DEFAULT_DISCOVER_MAX = 5;
 export const DISCOVERY_SKIP_LIMIT = 10;
 export const PLACE_HEADING_MAX = 80;
 export const DEFAULT_MAX_TABS_PER_TABLIST = 8;
+export const DEFAULT_MAX_OPENERS_PER_CONTAINER = 3;
+
+/**
+ * Names not to open a dialog for, as the source of a case-insensitive pattern: the default risky
+ * names, and names for adding to a cart, as an opener such as "Add to cart" adds the item before
+ * it shows its drawer. Disclosures and tabs are checked against `DEFAULT_RISKY_NAME_PATTERN`.
+ */
+export const DEFAULT_RISKY_DIALOG_NAME_PATTERN = `(?:${DEFAULT_RISKY_NAME_PATTERN})|${riskyDialogNames()}`;
 
 /** The risky-name pattern to use, refusing one that would let every name through or cannot compile. */
 function riskyNamePattern(pattern: unknown): string {
@@ -50,14 +58,14 @@ function enabledKinds(kinds: unknown): ControlKind[] {
 	return [...new Set<ControlKind>(kinds)];
 }
 
-/** How many tabs of one tablist may be candidates, refusing anything but a whole number of 1 or more. */
-function tabsPerTablist(max: unknown): number {
+/** The cap given as `name`, else `fallback`, refusing anything but a whole number of 1 or more. */
+function cap(name: string, max: unknown, fallback: number): number {
 	if (max === undefined) {
-		return DEFAULT_MAX_TABS_PER_TABLIST;
+		return fallback;
 	}
 
 	if (!Number.isInteger(max) || (max as number) < 1) {
-		throw new RangeError(`maxTabsPerTablist must be a whole number of 1 or more, not ${max}.`);
+		throw new RangeError(`${name} must be a whole number of 1 or more, not ${max}.`);
 	}
 
 	return max as number;
@@ -90,11 +98,17 @@ export async function discoverControls(
 	adaptor: BrowserAdaptor,
 	options: DiscoverOptions = {},
 ): Promise<Discovery> {
-	const pattern = riskyNamePattern(
-		options.riskyNamePattern === undefined ? DEFAULT_RISKY_NAME_PATTERN : options.riskyNamePattern,
-	);
+	const own = options.riskyNamePattern !== undefined;
+	const pattern = riskyNamePattern(own ? options.riskyNamePattern : DEFAULT_RISKY_NAME_PATTERN);
 	const kinds = enabledKinds(options.kinds);
-	const maxTabs = tabsPerTablist(options.maxTabsPerTablist);
+	const maxTabs = cap("maxTabsPerTablist", options.maxTabsPerTablist, DEFAULT_MAX_TABS_PER_TABLIST);
+	const maxOpeners = cap(
+		"maxOpenersPerContainer",
+		options.maxOpenersPerContainer,
+		DEFAULT_MAX_OPENERS_PER_CONTAINER,
+	);
+	// The page checks dialog openers against `DEFAULT_RISKY_DIALOG_NAME_PATTERN` unless it is told
+	// the caller's pattern replaces it.
 	const page = await adaptor.evaluate(
 		discoverScript,
 		DISCOVERY_SKIP_LIMIT,
@@ -104,6 +118,8 @@ export async function discoverControls(
 		PLACE_HEADING_MAX,
 		kinds,
 		maxTabs,
+		maxOpeners,
+		...((own ? [pattern] : []) as [] | [string]),
 	);
 
 	return {
@@ -122,6 +138,26 @@ export async function discoverControls(
 		skippedCounts: page.skippedCounts,
 		skipped: page.skipped.map((skip) => ({ ...skip, html: truncateHtml(skip.html) })),
 	};
+}
+
+/**
+ * A unique selector for every element of the main document that `exploreControls` would explore as
+ * a dialog when given no kind, safe or not, in document order. An element with no unique selector
+ * is left out. Reads only.
+ */
+export function dialogOpeners(adaptor: BrowserAdaptor): Promise<string[]> {
+	return adaptor.evaluate(dialogOpenersScript);
+}
+
+/**
+ * The controls or candidates with the dialogs moved to the end, each kind otherwise in the order
+ * given. A dialog the explorer cannot close stops every control after it.
+ */
+export function dialogsLast<T extends { kind?: ControlKind }>(controls: readonly T[]): T[] {
+	return [
+		...controls.filter((control) => control.kind !== "dialog"),
+		...controls.filter((control) => control.kind === "dialog"),
+	];
 }
 
 /** `discoverControls` finding disclosures only, whatever `kinds` says. */

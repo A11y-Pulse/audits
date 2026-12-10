@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout</title></head><body>
+<main>
+<h1>Checkout</h1>
+<button id="ship-toggle" type="button" aria-expanded="false" aria-controls="ship">Shipping</button>
+<div id="form"></div>
+</main>
+<script>
+	// The form is rendered again from scratch whenever the disclosure is toggled, as a component
+	// that re-renders without keys does, so the coupon field is a new element with the same markup.
+	const trigger = document.getElementById("ship-toggle");
+	const form = document.getElementById("form");
+
+	function render(open) {
+		form.innerHTML = `<input id="coupon" name="coupon"><div id="ship"${open ? "" : " hidden"}><p>Ships in two days.</p></div>`;
+	}
+
+	trigger.addEventListener("click", () => {
+		const open = trigger.getAttribute("aria-expanded") !== "true";
+
+		trigger.setAttribute("aria-expanded", String(open));
+		render(open);
+	});
+
+	render(false);
+</script>
+</body></html>

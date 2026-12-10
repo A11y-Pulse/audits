@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>An opener whose dialog never appears</title><script src="dialogs.js"></script></head><body>
+<button id="broken" type="button" aria-haspopup="dialog" aria-expanded="false">Help</button>
+<script>
+	// Each click flips the opener's aria-expanded, but no dialog ever appears, as when the script that
+	// would mount it fails. Escape is counted.
+	const broken = document.getElementById("broken");
+	window.escapes = 0;
+
+	broken.addEventListener("click", () => {
+		broken.setAttribute("aria-expanded", String(broken.getAttribute("aria-expanded") !== "true"));
+	});
+
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			window.escapes += 1;
+		}
+	});
+</script>
+</body></html>

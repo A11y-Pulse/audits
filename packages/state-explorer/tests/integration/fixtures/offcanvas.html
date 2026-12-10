@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>An offcanvas that lets the page scroll and has no backdrop</title>
+<style>
+	.offcanvas { position: fixed; top: 0; bottom: 0; left: 0; width: 20rem; background: white; visibility: hidden; transform: translateX(-100%); transition: transform 300ms ease-in-out; }
+	.offcanvas.showing, .offcanvas.show:not(.hiding) { transform: none; }
+	.offcanvas.showing, .offcanvas.hiding, .offcanvas.show { visibility: visible; }
+</style>
+</head><body>
+<input id="search" aria-label="Search">
+<button id="menu-opener" type="button" data-bs-toggle="offcanvas" aria-controls="menu">Menu</button>
+<button id="more" type="button" aria-expanded="false" aria-controls="more-panel">More</button>
+<div id="more-panel" hidden><input name="more"></div>
+<div id="menu" class="offcanvas" tabindex="-1" aria-labelledby="menu-title">
+	<div><h2 id="menu-title">Menu</h2><button id="menu-close" type="button" data-bs-dismiss="offcanvas" aria-label="Close">×</button></div>
+	<div><input name="menu"></div>
+</div>
+<script>
+	// Follows Bootstrap 5.3.3's offcanvas with data-bs-scroll="true" and data-bs-backdrop="false"
+	// (offcanvas.js, _offcanvas.scss). Its opener names it with aria-controls only, and the
+	// offcanvas has no role until shown. Showing gives it role="dialog" and aria-modal="true" and
+	// slides it in over 300ms; it locks nothing and, with scrolling allowed and no backdrop, does
+	// not take focus. Its Escape listener is on the offcanvas itself, so an Escape pressed elsewhere
+	// does nothing. The Close button starts hiding: the offcanvas slides out over 300ms, and once
+	// Bootstrap's fallback timer of the duration and 5ms fires it loses its role, aria-modal and
+	// visibility, and only then is its opener focused. Bootstrap waits for the transitionend event or
+	// that timer, whichever comes first; traced in Chromium, the timer came first in half the runs,
+	// a few milliseconds after the offcanvas had slid out of view, so this fixture takes that path.
+	const PADDING_MS = 5;
+	const DURATION_MS = 300;
+	const menu = document.getElementById("menu");
+	const opener = document.getElementById("menu-opener");
+	let shown = false;
+
+	const afterTransition = (done) => setTimeout(done, DURATION_MS + PADDING_MS);
+
+	const hide = () => {
+		if (!shown) {
+			return;
+		}
+
+		shown = false;
+		menu.blur();
+		menu.classList.add("hiding");
+		afterTransition(() => {
+			menu.classList.remove("show", "hiding");
+			menu.removeAttribute("aria-modal");
+			menu.removeAttribute("role");
+			opener.focus();
+		});
+	};
+
+	opener.addEventListener("click", () => {
+		if (shown) {
+			hide();
+
+			return;
+		}
+
+		shown = true;
+		menu.setAttribute("aria-modal", "true");
+		menu.setAttribute("role", "dialog");
+		menu.classList.add("showing");
+		afterTransition(() => {
+			menu.classList.add("show");
+			menu.classList.remove("showing");
+		});
+	});
+	document.getElementById("menu-close").addEventListener("click", hide);
+	menu.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") {
+			hide();
+		}
+	});
+
+	const more = document.getElementById("more");
+	more.addEventListener("click", () => {
+		const open = more.getAttribute("aria-expanded") !== "true";
+		more.setAttribute("aria-expanded", String(open));
+		document.getElementById("more-panel").hidden = !open;
+	});
+</script>
+</body></html>

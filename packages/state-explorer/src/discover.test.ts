@@ -3,16 +3,27 @@ import { DEFAULT_RISKY_NAME_PATTERN, truncateHtml } from "@a11y-pulse/browser-ad
 import { asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
 import { describe, expect, it, vi } from "vitest";
 import {
+	DEFAULT_MAX_OPENERS_PER_CONTAINER,
 	DEFAULT_MAX_TABS_PER_TABLIST,
+	DEFAULT_RISKY_DIALOG_NAME_PATTERN,
 	DISCOVERY_SKIP_LIMIT,
+	dialogOpeners,
+	dialogsLast,
 	discoverControls,
 	discoverDisclosures,
 	PLACE_HEADING_MAX,
 	selectControls,
 	selectDisclosures,
 } from "./discover.js";
+import { dialogOpenersScript, discoverScript, riskyDialogNames } from "./page-scripts.js";
 import { groupSignature, signatureHash, stableHash } from "./signature.js";
-import type { DisclosureCandidate, DiscoveredPage, DiscoverOptions } from "./types.js";
+import type {
+	ControlKind,
+	DisclosureCandidate,
+	DiscoveredPage,
+	DiscoverOptions,
+	ExploreControl,
+} from "./types.js";
 
 const LONG_HTML = `<button data-x="${"a".repeat(400)}">`;
 const EXTRA_SKIPS = 5;
@@ -83,6 +94,7 @@ describe("discoverDisclosures", () => {
 			PLACE_HEADING_MAX,
 			["disclosure"],
 			DEFAULT_MAX_TABS_PER_TABLIST,
+			DEFAULT_MAX_OPENERS_PER_CONTAINER,
 		]);
 	});
 
@@ -149,6 +161,7 @@ describe("discoverControls", () => {
 		expect(evaluate.mock.calls[0]?.slice(6)).toEqual([
 			["disclosure", "tab", "dialog"],
 			DEFAULT_MAX_TABS_PER_TABLIST,
+			DEFAULT_MAX_OPENERS_PER_CONTAINER,
 		]);
 	});
 
@@ -156,7 +169,11 @@ describe("discoverControls", () => {
 		const { adaptor, evaluate } = fakeAdaptor();
 		await discoverControls(adaptor, { kinds: ["tab", "tab", "dialog"], maxTabsPerTablist: 2 });
 
-		expect(evaluate.mock.calls[0]?.slice(6)).toEqual([["tab", "dialog"], 2]);
+		expect(evaluate.mock.calls[0]?.slice(6)).toEqual([
+			["tab", "dialog"],
+			2,
+			DEFAULT_MAX_OPENERS_PER_CONTAINER,
+		]);
 	});
 
 	it("finds disclosures only from discoverDisclosures, whatever kinds it is given", async () => {
@@ -188,6 +205,27 @@ describe("discoverControls", () => {
 			expect(evaluate).not.toHaveBeenCalled();
 		},
 	);
+
+	it.each([[0], [-1], [1.5], [Number.NaN], [Number.POSITIVE_INFINITY], ["3"]])(
+		"refuses maxOpenersPerContainer %j before reading the page",
+		async (maxOpenersPerContainer) => {
+			const { adaptor, evaluate } = fakeAdaptor();
+
+			await expect(
+				discoverControls(adaptor, { maxOpenersPerContainer: maxOpenersPerContainer as number }),
+			).rejects.toThrow(RangeError);
+			expect(evaluate).not.toHaveBeenCalled();
+		},
+	);
+
+	it("passes the opener cap it is given, 3 by default", async () => {
+		const { adaptor, evaluate } = fakeAdaptor();
+		await discoverControls(adaptor, { maxOpenersPerContainer: 1 });
+		await discoverControls(adaptor);
+
+		expect(DEFAULT_MAX_OPENERS_PER_CONTAINER).toBe(3);
+		expect(evaluate.mock.calls.map((call) => call[8])).toEqual([1, 3]);
+	});
 
 	it("passes previous representatives of every kind keyed by hash", async () => {
 		const { adaptor, evaluate } = fakeAdaptor();
@@ -370,5 +408,125 @@ describe("selectDisclosures", () => {
 describe("selectControls", () => {
 	it("is selectDisclosures", () => {
 		expect(selectControls).toBe(selectDisclosures);
+	});
+});
+
+describe("risky names for dialog openers", () => {
+	it("are the default risky names and names for adding to a cart", () => {
+		const pattern = new RegExp(DEFAULT_RISKY_DIALOG_NAME_PATTERN, "i");
+
+		expect(DEFAULT_RISKY_DIALOG_NAME_PATTERN).toBe(
+			`(?:${DEFAULT_RISKY_NAME_PATTERN})|${riskyDialogNames()}`,
+		);
+		expect(
+			["Add to cart", "Quick add", "Delete account", "Sign out"].filter(
+				(name) => !pattern.test(name),
+			),
+		).toEqual([]);
+		expect(pattern.test("Size guide")).toBe(false);
+	});
+
+	const pattern = new RegExp(DEFAULT_RISKY_DIALOG_NAME_PATTERN, "i");
+
+	it.each([
+		"Add to cart",
+		"Add to shopping cart",
+		"Add to shopping bag",
+		"Add to your shopping cart",
+		"Add item to cart",
+		"Add 2 to cart",
+		"Add 2 items to your shopping bag",
+		"Added to bag",
+		"Quick add",
+		"Quick-add",
+		"Quickadd",
+		"Add to registry",
+		"Add to my list",
+		"Add to wish list",
+		"Save for later",
+		"Book now",
+		"Reserve",
+		"Reserve now",
+	])("take %j", (name) => {
+		expect(pattern.test(name)).toBe(true);
+	});
+
+	it.each([
+		"Add",
+		"Add item",
+		"Add to calendar",
+		"Add a comment",
+		"Add a note",
+		"Address",
+		"Additional details",
+		"Cart",
+		"Size guide",
+		"Save",
+		"Booking details",
+		"Reserved seating policy",
+		"Quickly add notes",
+	])("leave %j", (name) => {
+		expect(pattern.test(name)).toBe(false);
+	});
+
+	it("are left to the page by default, and replaced by the caller's own pattern", async () => {
+		const { adaptor, evaluate } = fakeAdaptor();
+		await discoverControls(adaptor);
+		await discoverControls(adaptor, { riskyNamePattern: "\\bdelete\\b" });
+
+		expect(evaluate.mock.calls[0]?.[0]).toBe(discoverScript);
+		expect(evaluate.mock.calls[0]).toHaveLength(9);
+		expect(evaluate.mock.calls[1]?.slice(1)).toEqual([
+			DISCOVERY_SKIP_LIMIT,
+			"\\bdelete\\b",
+			[],
+			{},
+			PLACE_HEADING_MAX,
+			["disclosure", "tab", "dialog"],
+			DEFAULT_MAX_TABS_PER_TABLIST,
+			DEFAULT_MAX_OPENERS_PER_CONTAINER,
+			"\\bdelete\\b",
+		]);
+	});
+});
+
+describe("dialogOpeners", () => {
+	it("gives what the page script finds", async () => {
+		const evaluate = vi.fn(async (_fn: PageFunction, ..._args: unknown[]) => ["#help", "#terms"]);
+		const adaptor = { evaluate: asEvaluate(evaluate) } as unknown as BrowserAdaptor;
+
+		await expect(dialogOpeners(adaptor)).resolves.toEqual(["#help", "#terms"]);
+		expect(evaluate.mock.calls).toEqual([[dialogOpenersScript]]);
+	});
+});
+
+describe("dialogsLast", () => {
+	it("moves the dialogs to the end, keeping the order of each kind", () => {
+		const kinds: ControlKind[] = ["dialog", "disclosure", "tab", "dialog", "disclosure"];
+		const candidates = kinds.map((kind, index) => ({ ...candidate(index), kind }));
+		const before = [...candidates];
+
+		expect(dialogsLast(candidates).map(({ selector, kind }) => [selector, kind])).toEqual([
+			["#c1", "disclosure"],
+			["#c2", "tab"],
+			["#c4", "disclosure"],
+			["#c0", "dialog"],
+			["#c3", "dialog"],
+		]);
+		expect(candidates).toEqual(before);
+	});
+
+	it("takes controls, leaving one with no kind where it is", () => {
+		const controls: ExploreControl[] = [
+			{ selector: "#help", kind: "dialog" },
+			{ selector: "#faq" },
+			{ selector: "#specs", kind: "tab" },
+		];
+
+		expect(dialogsLast(controls).map(({ selector }) => selector)).toEqual([
+			"#faq",
+			"#specs",
+			"#help",
+		]);
 	});
 });
