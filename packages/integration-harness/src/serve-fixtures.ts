@@ -23,8 +23,7 @@ export type RecordedRequest = {
 
 /** Extra response headers, either the same for every file or chosen per request path. */
 export type FixtureHeaders =
-	| Record<string, string>
-	| ((pathname: string) => Record<string, string> | undefined);
+	Record<string, string> | ((pathname: string) => Record<string, string> | undefined);
 
 export type FixtureServerOptions = {
 	/** Sent with every file served, for fixtures that need a Content-Security-Policy and the like. */

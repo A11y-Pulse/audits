@@ -21,10 +21,7 @@ export type SkipLinkFocusPosition =
 	| "elsewhere";
 
 export type SkipLinkUnreachableReason =
-	| "not-rendered"
-	| "visibility-hidden"
-	| "inert"
-	| "negative-tabindex";
+	"not-rendered" | "visibility-hidden" | "inert" | "negative-tabindex";
 
 export type SkipLinkTargetInspection = {
 	selector: string;

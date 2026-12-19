@@ -22,11 +22,7 @@ import { DEFAULT_VOCABULARY, fold, type RoleWords, type Vocabulary } from "./voc
  *   already, or a link's name ends with the word for a button.
  */
 export type NameSignal =
-	| "artefact"
-	| "attribute-match"
-	| "identifier-pattern"
-	| "placeholder-suffix"
-	| "role-word";
+	"artefact" | "attribute-match" | "identifier-pattern" | "placeholder-suffix" | "role-word";
 
 export type NameMatch = {
 	signal: NameSignal;

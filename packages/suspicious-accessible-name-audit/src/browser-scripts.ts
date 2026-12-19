@@ -8,13 +8,7 @@
  * the element's own rendered text; `aria-labelledby` and `label` are text from other elements.
  */
 export type NameSource =
-	| "aria-labelledby"
-	| "aria-label"
-	| "label"
-	| "value"
-	| "content"
-	| "title"
-	| "placeholder";
+	"aria-labelledby" | "aria-label" | "label" | "value" | "content" | "title" | "placeholder";
 
 /** A code value on the element that its name can be compared against. */
 export type Identifier = {
