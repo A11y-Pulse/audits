@@ -36,11 +36,7 @@ export type ActiveElementInfo = {
 };
 
 export type Capability =
-	| "baselineStyles"
-	| "contextSignals"
-	| "obscuring"
-	| "screenshot"
-	| "unfocusedPair";
+	"baselineStyles" | "contextSignals" | "obscuring" | "screenshot" | "unfocusedPair";
 
 /**
  * `stuck`: focus never came back out of an iframe, or never settled on an element. `limit`: the
@@ -48,12 +44,7 @@ export type Capability =
  * only partly covered. `failed`: the session threw, or, for one consumer alone, that consumer did.
  */
 export type SessionEndReason =
-	| "completed"
-	| "lostFocus"
-	| "navigation"
-	| "failed"
-	| "stuck"
-	| "limit";
+	"completed" | "lostFocus" | "navigation" | "failed" | "stuck" | "limit";
 
 export type SessionEndDetail = {
 	/**

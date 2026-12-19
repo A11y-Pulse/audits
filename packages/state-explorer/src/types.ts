@@ -183,12 +183,7 @@ export type ExploreControl = {
 };
 
 export type ControlOutcome =
-	| "explored"
-	| "not-opened"
-	| "not-restored"
-	| "popup-escaped"
-	| "not-reached"
-	| "target-changed";
+	"explored" | "not-opened" | "not-restored" | "popup-escaped" | "not-reached" | "target-changed";
 
 export type ControlCoverage = {
 	selector: string;

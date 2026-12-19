@@ -267,9 +267,7 @@ export function measureReflowScript(): ReflowMeasure {
 	 * that clips (`clip`) or scrolls (`scroll`) its overflow, or a `position: fixed` box (`fixed`).
 	 */
 	type Containment =
-		| { kind: "none" }
-		| { kind: "fixed" }
-		| { kind: "clip" | "scroll"; by: Element };
+		{ kind: "none" } | { kind: "fixed" } | { kind: "clip" | "scroll"; by: Element };
 
 	const NOT_CONTAINED: Containment = { kind: "none" };
 	const FIXED: Containment = { kind: "fixed" };

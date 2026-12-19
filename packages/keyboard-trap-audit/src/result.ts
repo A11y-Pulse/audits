@@ -19,12 +19,7 @@ export type EscapeKey = Extract<
  * - `no-focusable`: nothing on the page took focus.
  */
 export type KeyboardTrapOutcome =
-	| "no-cycle"
-	| "small-ring"
-	| "escaped"
-	| "trapped"
-	| "inconclusive"
-	| "no-focusable";
+	"no-cycle" | "small-ring" | "escaped" | "trapped" | "inconclusive" | "no-focusable";
 
 /**
  * Why an `inconclusive` result could not be decided.

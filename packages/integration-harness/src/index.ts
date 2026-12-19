@@ -14,10 +14,7 @@ export {
 } from "./serve-fixtures";
 
 export type EngineName =
-	| "puppeteer"
-	| "playwright-chromium"
-	| "playwright-firefox"
-	| "playwright-webkit";
+	"puppeteer" | "playwright-chromium" | "playwright-firefox" | "playwright-webkit";
 
 /**
  * Builds the audit's adaptor from whichever page type the engine produced. Every audit declares its
