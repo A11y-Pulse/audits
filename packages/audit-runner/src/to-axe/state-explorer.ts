@@ -158,6 +158,8 @@ const INELIGIBLE: Record<IneligibleReason, string> = {
 		'This control has aria-expanded="true" or its dialog is already shown, so it was not opened.',
 	"behind-modal":
 		"A modal dialog is shown and this control is not inside it, so it was not opened.",
+	"unsafe-keyboard-activation":
+		"The explorer could not safely activate this dialog opener with Enter.",
 };
 
 /** Why a control already marked expanded was not opened. Its content was on show at load. */

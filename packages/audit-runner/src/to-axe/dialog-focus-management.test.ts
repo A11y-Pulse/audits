@@ -86,6 +86,22 @@ describe("dialogFocusManagementToAxe", () => {
 		expect(output.passes).toEqual([]);
 	});
 
+	it("keeps confirmed failures when the remaining checks run out of steps or time", () => {
+		const output = dialogFocusManagementToAxe([
+			observed({ interrupted: "step-limit", backward: "incomplete", returnedTo: DOCUMENT }),
+			observed(
+				{ entry: "missed", interrupted: "time-limit", dismissedBy: null, returnedTo: null },
+				"#second",
+			),
+		]);
+
+		expect(output.violations[0]?.nodes.map((node) => node.target)).toEqual([
+			["#open"],
+			["#second"],
+		]);
+		expect(output.incomplete).toEqual([]);
+	});
+
 	it("accepts immediate and next-Tab entry with a verified exit in the same run as a finding", () => {
 		const output = dialogFocusManagementToAxe([
 			observed({ modality: "native" }),

@@ -423,7 +423,11 @@ async function exploreHeld<T>(
 
 			if (keyboardDialog) {
 				if (located.found !== "one" || !(await openDialog(session(before.url), located.trigger))) {
-					stop({ reason: spent() ? "time-limit" : "did-not-open" });
+					stop(
+						spent()
+							? { reason: "time-limit" }
+							: { reason: "not-eligible", detail: "unsafe-keyboard-activation" },
+					);
 
 					return;
 				}
@@ -512,6 +516,10 @@ async function exploreHeld<T>(
 				await adaptor.evaluate(prepareCloseScript, STASH_KEY, SETTLE_SURFACE_MS);
 			} catch {}
 
+			if (keyboardDialog && !dialog && escaped() && result.step?.key) {
+				await dialogPosition(session(snapshot.url), true).catch(() => undefined);
+			}
+
 			if (dialog) {
 				result.dialogFocus = await observeDialogFocus(
 					session(snapshot.url),
@@ -522,6 +530,10 @@ async function exploreHeld<T>(
 
 			for (const step of CLOSE_STEPS[kind]) {
 				if (step === pressEscape && result.dialogFocus?.keys.some(({ key }) => key === "Escape")) {
+					if (result.dialogFocus.interrupted === "time-limit") {
+						last = await pollState(readState, closed).catch(() => null);
+					}
+
 					continue;
 				}
 

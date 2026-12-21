@@ -117,7 +117,16 @@ export async function observeDialogFocus(
 		result.keys.push({ key, target: current.target });
 		await adaptor.pressKey(key);
 		await adaptor.evaluate(nextPaintScript);
-		current = await read();
+		current = await pollState(
+			read,
+			(state) =>
+				state.status !== "open" ||
+				state.target.kind === "inside" ||
+				state.target.kind === "browser" ||
+				(state.modality === "native" && state.target.kind === "document") ||
+				escaped(),
+			settleBy(),
+		);
 
 		return stillOpen();
 	}
@@ -189,7 +198,12 @@ export async function observeDialogFocus(
 			return;
 		}
 
-		current = await pollState(read, (state) => state.status !== "open" || escaped(), deadline);
+		// Some dialogs drop aria-modal during their exit animation.
+		current = await pollState(
+			read,
+			(state) => (state.status !== "open" && state.status !== "dialog-changed") || escaped(),
+			deadline,
+		);
 
 		if (current.status !== "closed") {
 			stillOpen();
@@ -262,6 +276,10 @@ export async function observeDialogFocus(
 
 			if (result.forward === "cycle") {
 				result.backward = await walk("Shift+Tab");
+			}
+
+			if (result.forward === "outside" || result.backward === "outside") {
+				await tab(result.forward === "outside" ? "Shift+Tab" : "Tab");
 			}
 		}
 

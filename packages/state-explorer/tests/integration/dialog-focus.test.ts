@@ -93,41 +93,51 @@ describeEachEngine<BrowserAdaptor>(
 			}
 		});
 
-		it.each(["normal", "late", "late-return", "blocked"])(
-			"checks a modal once (%s)",
-			async (mode) => {
-				const page = await engine.newPage();
+		it.each([
+			"normal",
+			"late",
+			"late-return",
+			"blocked",
+			"history",
+			"popover",
+			"focus-class",
+			"closing",
+			"delayed-wrap",
+		])("checks a modal once (%s)", async (mode) => {
+			const page = await engine.newPage();
 
-				try {
-					const { result, clicks, scan, active } = await inspect(page, mode);
+			try {
+				const { result, clicks, scan, active } = await inspect(page, mode);
 
-					expect(result.dialogFocus).toMatchObject(SUCCESS);
-					expect(result.dialogFocus?.keys.map(({ key }) => key)).toEqual(page.keyPresses);
-					expect(page.keyPresses).toContain("Shift+Tab");
-					expect(clicks).toEqual(["opener"]);
-					expect(scan).toHaveBeenCalledTimes(1);
-					expect(result.scan).toBe(true);
-					expect(result.step).toMatchObject({
-						key: "Enter",
-						text: "Focus Preferences and press Enter.",
-					});
-					expect(JSON.stringify(result.dialogFocus)).not.toContain("Private value");
-					expect(active).toBe("before");
-					expect(result.restoration).toEqual(RESTORED);
+				expect(result.dialogFocus).toMatchObject(SUCCESS);
+				expect(result.dialogFocus?.keys.map(({ key }) => key)).toEqual(page.keyPresses);
+				expect(page.keyPresses).toContain("Shift+Tab");
+				expect(clicks).toEqual(["opener"]);
+				expect(scan).toHaveBeenCalledTimes(1);
+				expect(result.scan).toBe(true);
+				expect(result.step).toMatchObject({
+					key: "Enter",
+					text: "Focus Preferences and press Enter.",
+				});
+				expect(JSON.stringify(result.dialogFocus)).not.toContain("Private value");
+				expect(active).toBe("before");
+				expect(result.restoration).toEqual(RESTORED);
 
-					if (mode === "blocked") {
-						expect(result.blocked).toMatchObject({ requestCount: 1, popups: 1 });
-						expect(result.step?.requestsBlocked.count).toBe(1);
-						expect(server.requests.some(({ path }) => path.includes("/never-"))).toBe(false);
-					}
-				} finally {
-					await page.close();
+				if (mode === "blocked") {
+					expect(result.blocked).toMatchObject({ requestCount: 1, popups: 1 });
+					expect(result.step?.requestsBlocked.count).toBe(1);
+					expect(server.requests.some(({ path }) => path.includes("/never-"))).toBe(false);
 				}
-			},
-		);
+			} finally {
+				await page.close();
+			}
+		});
 
 		it.each([
 			["next", { entry: "next-tab", initial: TRIGGER, afterTab: FIRST }],
+			["delayed-entry", { entry: "next-tab", initial: TRIGGER, afterTab: FIRST }],
+			["container", { entry: "immediate", initial: { kind: "inside", selector: "#modal" } }],
+			["scoped-escape", { forward: "outside" }],
 			[
 				"missed",
 				{ entry: "missed", initial: TRIGGER, afterTab: { kind: "background", selector: "#after" } },
@@ -177,6 +187,8 @@ describeEachEngine<BrowserAdaptor>(
 
 		it.each([
 			["cancel", "Tab"],
+			["close-icon", "Tab"],
+			["history-cancel", "Tab"],
 			["reverse-cancel", "Shift+Tab"],
 		])(
 			"reaches Cancel after Escape fails, skipping Save and a submit button named Close (%s)",
@@ -230,6 +242,106 @@ describeEachEngine<BrowserAdaptor>(
 			},
 		);
 
+		it("does not activate the new focus target when Enter opens a dialog on keydown", async () => {
+			const page = await engine.newPage();
+
+			try {
+				const { result, clicks, scan } = await inspect(page, "custom-opener");
+
+				expect(clicks).toEqual([]);
+				expect(scan).toHaveBeenCalledTimes(1);
+				expect(result.dialogFocus?.initial.selector).toBe("#save");
+				expect(result.restoration).toEqual(RESTORED);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it.each(["frame", "shadow"])(
+			"closes the pinned native modal after focus moves into a %s",
+			async (mode) => {
+				const page = await engine.newPage();
+
+				try {
+					await page.goto(`${server.url}/dialog-modal.html`);
+					const result = await exploreControl(page.adaptor, {
+						selector: "#help-opener",
+						dialogFocus: true,
+						scan: async () =>
+							page.adaptor.evaluate((kind) => {
+								const dialog = document.querySelector("dialog")!;
+
+								if (kind === "frame") {
+									const frame = document.createElement("iframe");
+									dialog.append(frame);
+									frame.focus();
+								} else {
+									const host = document.createElement("div");
+									dialog.append(host);
+									const button = document.createElement("button");
+									host.attachShadow({ mode: "open" }).append(button);
+									button.focus();
+								}
+
+								return true;
+							}, mode),
+					});
+
+					expect(result.dialogFocus).toMatchObject({
+						interrupted: "focus-changed",
+						dismissedBy: null,
+					});
+					expect(page.keyPresses).toEqual(["Enter"]);
+					expect(result.restoration).toEqual(RESTORED);
+				} finally {
+					await page.close();
+				}
+			},
+		);
+
+		it("cleans up a plain popover without reporting a dialog", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await page.goto(`${server.url}/popover.html`);
+				const result = await exploreControl(page.adaptor, {
+					selector: "#manual-opener",
+					kind: "dialog",
+					dialogFocus: true,
+					scan: async () => true,
+				});
+
+				expect(result.stopped).toEqual({ reason: "did-not-open" });
+				expect(result.dialogFocus).toBeUndefined();
+				expect(result.restoration).toEqual(RESTORED);
+				expect(page.keyPresses).toEqual(["Enter"]);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("recognises a keyboard exit through a dialog-method form", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await page.goto(`${server.url}/dialog-command.html`);
+				await page.adaptor.evaluate(() => {
+					document.querySelector("dialog")!.innerHTML =
+						'<form method="dialog"><button autofocus>Close</button></form>';
+				});
+				const result = await exploreControl(page.adaptor, {
+					selector: "#newsletter-opener",
+					dialogFocus: true,
+					scan: async () => true,
+				});
+
+				expect(result.dialogFocus?.dismissedBy).toBe("control");
+				expect(result.restoration).toEqual(RESTORED);
+			} finally {
+				await page.close();
+			}
+		});
+
 		it.each(["risky", "masked-action", "redirect", "changed-opener"])(
 			"refuses an unsafe opener (%s)",
 			async (mode) => {
@@ -239,7 +351,10 @@ describeEachEngine<BrowserAdaptor>(
 					const { result, clicks, active, scan } = await inspect(page, mode);
 
 					expect(result.dialogFocus).toBeUndefined();
-					expect(result.stopped?.reason).toBe("did-not-open");
+					expect(result.stopped).toEqual({
+						reason: "not-eligible",
+						detail: "unsafe-keyboard-activation",
+					});
 					expect(clicks).toEqual([]);
 					expect(page.keyPresses).toEqual([]);
 					expect(scan).not.toHaveBeenCalled();

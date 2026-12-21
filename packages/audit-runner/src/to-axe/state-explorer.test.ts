@@ -574,6 +574,11 @@ describe("stateExplorerToAxe", () => {
 		],
 		[
 			"dialog",
+			"unsafe-keyboard-activation",
+			"The explorer could not safely activate this dialog opener with Enter. The content it reveals was not checked.",
+		],
+		[
+			"dialog",
 			"behind-modal",
 			"A modal dialog is shown and this control is not inside it, so it was not opened. The content it reveals was not checked.",
 		],

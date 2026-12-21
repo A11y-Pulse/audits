@@ -127,7 +127,7 @@ console.log(result.dialogFocus?.returnedTo);
 console.log(result.restoration);
 ```
 
-The explorer focuses the opener, checks that it still matches the selection and presses Enter. It refuses text fields, checkable controls, form submitters, nested modal openers and names that suggest a consequential action, including Save and Delete. If activation fails it leaves the opener alone. It never retries with a click. Your read-only `scan` runs once with the dialog open. Keep focus and the page state intact during that callback.
+The explorer focuses the opener, checks that it still matches the selection and presses Enter. It refuses text fields, checkable controls, form submitters, nested modal openers and names that suggest a consequential action, including Save and Delete. When it cannot safely press Enter, the result is `not-eligible` with detail `unsafe-keyboard-activation`. An eligible control that receives Enter but stays closed returns `did-not-open`. The explorer never retries with a click. Your read-only `scan` runs once with the dialog open. Keep focus and the page state intact during that callback.
 
 The optional `dialogFocus` observation on each result describes the keyboard path before [restoration](#restoration).
 
@@ -141,7 +141,7 @@ The optional `dialogFocus` observation on each result describes the keyboard pat
 | `keys` | Each key and the focused target. Targets identify elements by kind and selector without recording their field values. |
 | `interrupted` | The reason a check was cut short. A time or step limit, changed surface, unexpected focus, navigation, escaped popup or error leaves the observation incomplete. |
 
-The checks share the exploration time limit. If traversal reaches the step limit, the explorer still tries to dismiss the dialog when there is time. A different dialog appearing, a change of modality or a change of page stops the keyboard walk. Nested surfaces, frames and focus inside a shadow root can prevent a complete observation.
+The checks share the exploration time limit. If traversal reaches the step limit, the explorer still tries to dismiss the dialog when there is time. The explorer accepts a same-document URL set on opening and a return to the original URL. A different dialog appearing, a change of modality or a change of page stops the keyboard walk. Nested surfaces, frames and focus inside a shadow root can prevent a complete observation.
 
 The explorer can still use a native close or a safe named button for cleanup. It never clicks an expanded opener in this mode. Successful restoration only means the page was put back. For example, a modal that returns focus to the document can have `returnedTo.kind === "document"` and `restoration.restored === true`.
 
@@ -301,7 +301,7 @@ type ReproductionStep = {
 | --- | --- | --- |
 | `not-found` | | Nothing matches the selector |
 | `ambiguous` | `count` | More than one element matches |
-| `not-eligible` | `detail` | The trigger is `not-collapsed`, `hidden`, `disabled`, `submits-form`, a `navigating-link`, or `behind-modal`. A tab can also be `already-selected`, or `no-selected-tab` when its tablist has no one other usable selected tab to put it back with. A dialog opener can also be `already-open` |
+| `not-eligible` | `detail` | The trigger is `not-collapsed`, `hidden`, `disabled`, `submits-form`, a `navigating-link`, or `behind-modal`. A tab can also be `already-selected`, or `no-selected-tab` when its tablist has no one other usable selected tab to put it back with. A dialog opener can also be `already-open` or, for a guarded Enter, `unsafe-keyboard-activation` |
 | `requests-unblockable` | | The adaptor has no `blockRequests`, or declined to block |
 | `did-not-open` | | The trigger and panel, or the dialog, did not reach the open state within one second, or closed by the next paint or while settling. Check `blocked` for a request the panel needs. In keyboard mode this can also mean the explorer could not safely press Enter on the opener |
 | `popup-escaped` | | Puppeteer detected a popup whose first request may have reached the server. The explorer stops scanning and attempts restoration |
@@ -616,7 +616,7 @@ A control the time limit reached before it was found gets `time-limit`, with cov
 - A dialog opened from inside a modal dialog that was already shown, such as a preferences dialog inside a consent dialog, is not sent Escape unless it is itself a `<dialog>` shown modally. One that only Escape closes is left open and reported as `dialog`, which stops the loop.
 - Whether a dialog marked `aria-modal="true"` blocks the page is judged from `inert`, `aria-hidden`, `pointer-events` and what is at the centre of the viewport. A modal that blocks the page in another way, such as a full-screen backdrop in a child of `body` of its own while the dialog sits elsewhere, can have the controls behind it explored. A widget marked modal by mistake that covers the centre of the page makes every control outside it `behind-modal`.
 - Modal dialogs in closed shadow roots are not seen.
-- The explorer does not explore popovers. A control explored as a dialog that opens one, such as a button with `popovertarget`, stops with `did-not-open`, and the popover is closed again with `hidePopover()`. One that will not close is reported as `dialog`.
+- A popover with a dialog role can be checked as a dialog. A plain popover opened by a selected dialog trigger stops with `did-not-open`. Cleanup closes it with `hidePopover()`. One that will not close is reported as `dialog`.
 - Only the first 3 look-alike dialog openers among the children of one parent are candidates. When each opens a dialog of its own, the dialogs of the rest are not opened.
 - A page that moves focus again after the explorer has put it back a second time, within the quiet period, is reported as `focus`. One that moves it later than that is not seen.
 - A tab that left the document is found again only by its position, so a page that renders its tabs afresh in another order can have the explorer check the wrong tab.

@@ -37,14 +37,6 @@ function assess(focus: DialogFocusResult): Assessment {
 		};
 	}
 
-	if (focus.interrupted || focus.entry === "incomplete") {
-		return {
-			bucket: "incomplete",
-			message:
-				"The keyboard check was interrupted. Check focus on entry, in both Tab directions and after closing the dialog.",
-		};
-	}
-
 	const failures: string[] = [];
 
 	if (focus.entry === "missed") {
@@ -59,8 +51,19 @@ function assess(focus: DialogFocusResult): Assessment {
 		);
 	}
 
-	if (failures.length > 0) {
+	if (
+		failures.length > 0 &&
+		(!focus.interrupted || focus.interrupted === "step-limit" || focus.interrupted === "time-limit")
+	) {
 		return { bucket: "violations", message: failures.join(" ") };
+	}
+
+	if (focus.interrupted || focus.entry === "incomplete") {
+		return {
+			bucket: "incomplete",
+			message:
+				"The keyboard check was interrupted. Check focus on entry, in both Tab directions and after closing the dialog.",
+		};
 	}
 
 	const review: string[] = [];

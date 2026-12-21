@@ -18,6 +18,7 @@ export type IneligibleReason =
 	| "no-selected-tab"
 	/** A dialog opener with `aria-expanded="true"`, or whose dialog is shown already. */
 	| "already-open"
+	| "unsafe-keyboard-activation"
 	/** A modal dialog is shown and the control is not inside it. */
 	| "behind-modal";
 
