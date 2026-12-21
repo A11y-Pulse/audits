@@ -541,7 +541,7 @@ describeEachEngine<AuditAdaptors>(
 			const result = await runAllAudits(page.adaptor, {
 				maxDuration: 3000,
 				url: `${hostile.url}/blocked.html`,
-				stateExplorer: { allow: "#anything" },
+				stateExplorer: { allow: { selector: "#anything", kind: "dialog" }, dialogFocus: true },
 			});
 			const took = Date.now() - startedAt;
 

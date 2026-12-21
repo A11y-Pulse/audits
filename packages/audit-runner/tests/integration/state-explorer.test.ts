@@ -24,6 +24,7 @@ import {
 	type StateExplorerDiscoverOptions,
 } from "../../src/run-audits";
 import { AUDIT_INCONCLUSIVE_TAG } from "../../src/to-axe/audit-output";
+import { DIALOG_FOCUS_MANAGEMENT_AUDIT_ID } from "../../src/to-axe/dialog-focus-management";
 import { DISCLOSURE_OPERABILITY_AUDIT_ID } from "../../src/to-axe/disclosure-operability";
 import { FILENAME_ALT_TEXT_AUDIT_ID } from "../../src/to-axe/filename-alt-text";
 import { FOCUS_ORDER_AUDIT_ID } from "../../src/to-axe/focus-order";
@@ -32,7 +33,7 @@ import { ORPHANED_TAB_ROLES_AUDIT_ID } from "../../src/to-axe/orphaned-tab-roles
 import { REFLOW_AUDIT_ID } from "../../src/to-axe/reflow";
 import { STATE_EXPLORER_AUDIT_ID } from "../../src/to-axe/state-explorer";
 import { SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID } from "../../src/to-axe/suspicious-accessible-name";
-import { EXPLORER_ONLY } from "../helpers/skip";
+import { AXE_ONLY, EXPLORER_AND_DIALOG_FOCUS, EXPLORER_ONLY } from "../helpers/skip";
 import { adaptors } from "./helpers/adaptors";
 
 const SETTLE_MS = 200;
@@ -985,6 +986,76 @@ describeEachEngine<AuditAdaptors>(
 				await page.close();
 			}
 		});
+
+		it("checks focus and revealed content in one opening of a discovered dialog", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await load(page, "state-explorer/help-dialog.html");
+				const result = await runAllAudits(page.adaptor, {
+					skip: EXPLORER_AND_DIALOG_FOCUS,
+					stateExplorer: { discover: { kinds: ["dialog"] }, dialogFocus: true },
+				});
+				const step = {
+					selector: "#help-opener",
+					key: "Enter",
+					text: "Focus Help and press Enter.",
+				};
+
+				expect(
+					result.passes.find(({ id }) => id === DIALOG_FOCUS_MANAGEMENT_AUDIT_ID)?.nodes,
+				).toMatchObject([
+					{
+						target: ["#help-opener"],
+						reproduce: [step],
+						any: [
+							{
+								data: {
+									modality: "native",
+									entry: "immediate",
+									dismissedBy: "escape",
+									returnedTo: { kind: "trigger", selector: "#help-opener" },
+								},
+							},
+						],
+					},
+				]);
+				expect(labelNodes(result, "#question")).toMatchObject([{ reproduce: [step] }]);
+				expect(await page.adaptor.browser.evaluate(helpOpened)).toBe(1);
+				expect(await page.adaptor.browser.evaluate(helpShown)).toBe(false);
+			} finally {
+				await page.close();
+			}
+		});
+
+		it.each([
+			["dialog focus", EXPLORER_ONLY, 1],
+			["state explorer", AXE_ONLY.filter((id) => id !== DIALOG_FOCUS_MANAGEMENT_AUDIT_ID), 0],
+		] as const)(
+			"respects skipping %s when the modal check is requested",
+			async (_name, skip, openings) => {
+				const page = await engine.newPage();
+
+				try {
+					await load(page, "state-explorer/help-dialog.html");
+					const result = await runAllAudits(page.adaptor, {
+						skip,
+						stateExplorer: { allow: "#help-opener", dialogFocus: true },
+					});
+
+					expect(entries(result, DIALOG_FOCUS_MANAGEMENT_AUDIT_ID)).toEqual([]);
+					expect(await page.adaptor.browser.evaluate(helpOpened)).toBe(openings);
+
+					if (openings) {
+						expect(labelNodes(result, "#question")).toEqual([
+							expect.objectContaining({ reproduce: [DIALOG_STEP] }),
+						]);
+					}
+				} finally {
+					await page.close();
+				}
+			},
+		);
 
 		it("opens no tab or dialog unless asked for them", async () => {
 			const page = await engine.newPage();

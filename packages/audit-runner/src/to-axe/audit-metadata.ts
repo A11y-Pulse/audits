@@ -1,5 +1,6 @@
 import type { AuditMetadata } from "./audit-output.js";
 import { METADATA as contextChangeOnFocus } from "./context-change-on-focus.js";
+import { METADATA as dialogFocusManagement } from "./dialog-focus-management.js";
 import { METADATA as disclosureOperability } from "./disclosure-operability.js";
 import { METADATA as filenameAltText } from "./filename-alt-text.js";
 import { METADATA as focusAppearance } from "./focus-appearance.js";
@@ -29,6 +30,7 @@ export type AuditDescription = Pick<AuditMetadata, "id" | "help" | "description"
 export const AUDIT_METADATA: Readonly<Record<string, AuditDescription>> = Object.fromEntries(
 	[
 		contextChangeOnFocus,
+		dialogFocusManagement,
 		disclosureOperability,
 		stateExplorer,
 		filenameAltText,

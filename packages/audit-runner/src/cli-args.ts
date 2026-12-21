@@ -49,6 +49,10 @@ Options:
                        Comma-separated kinds of control for --explore-auto
                        to find: disclosure (the default), tab or dialog.
                        Dialogs are explored last. Needs --explore-auto
+  --explore-dialog-focus
+                       Open selected dialogs with Enter and check keyboard
+                       focus and dismissal. Name dialog in --explore-kind
+                       or --explore-kinds
   --list-audits        Print the id of every audit and exit
   -h, --help           Show this message
 
@@ -98,6 +102,7 @@ export type ParsedArgs =
 			exploreAuto?: number;
 			/** The kinds of control `exploreAuto` finds, when given. */
 			exploreKinds?: ControlKind[];
+			exploreDialogFocus?: true;
 	  }
 	| { kind: "help" }
 	| { kind: "list-audits" }
@@ -163,6 +168,7 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 	let exploreKind: ControlKind | undefined;
 	let exploreAuto: number | undefined;
 	let exploreKinds: ControlKind[] | undefined;
+	let exploreDialogFocus: true | undefined;
 
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i]!;
@@ -175,12 +181,16 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 
 		const [flag, inline] = splitFlag(arg);
 
-		if (flag === "--ignore-http-errors") {
+		if (flag === "--ignore-http-errors" || flag === "--explore-dialog-focus") {
 			if (inline !== undefined) {
 				return { kind: "error", message: `${flag} does not take a value.` };
 			}
 
-			ignoreHttpErrors = true;
+			if (flag === "--ignore-http-errors") {
+				ignoreHttpErrors = true;
+			} else {
+				exploreDialogFocus = true;
+			}
 
 			continue;
 		}
@@ -315,6 +325,13 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 		return { kind: "error", message: "--explore-kinds requires --explore-auto." };
 	}
 
+	if (exploreDialogFocus && exploreKind !== "dialog" && !exploreKinds?.includes("dialog")) {
+		return {
+			kind: "error",
+			message: "--explore-dialog-focus requires dialog in --explore-kind or --explore-kinds.",
+		};
+	}
+
 	for (const [flag, given] of [
 		["--explore", explore !== undefined],
 		["--explore-auto", exploreAuto !== undefined],
@@ -372,6 +389,7 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 		...(exploreKind !== undefined && { exploreKind }),
 		...(exploreAuto !== undefined && { exploreAuto }),
 		...(exploreKinds !== undefined && { exploreKinds }),
+		...(exploreDialogFocus && { exploreDialogFocus }),
 	};
 }
 
@@ -379,20 +397,21 @@ export function parseArgs(argv: readonly string[], auditIds?: readonly string[])
 export function stateExplorerOptions(
 	parsed: Pick<
 		Extract<ParsedArgs, { kind: "run" }>,
-		"explore" | "exploreKind" | "exploreAuto" | "exploreKinds"
+		"explore" | "exploreKind" | "exploreAuto" | "exploreKinds" | "exploreDialogFocus"
 	>,
 ): StateExplorerOptions | undefined {
 	const { explore, exploreKind, exploreAuto, exploreKinds } = parsed;
+	const keyboard = parsed.exploreDialogFocus ? { dialogFocus: true } : {};
 	const allow =
 		explore === undefined || exploreKind === undefined
 			? explore
 			: { selector: explore, kind: exploreKind };
 
 	if (exploreAuto === undefined) {
-		return allow === undefined ? undefined : { allow };
+		return allow === undefined ? undefined : { allow, ...keyboard };
 	}
 
 	const discover = { max: exploreAuto, ...(exploreKinds !== undefined && { kinds: exploreKinds }) };
 
-	return allow === undefined ? { discover } : { allow, discover };
+	return allow === undefined ? { discover, ...keyboard } : { allow, discover, ...keyboard };
 }

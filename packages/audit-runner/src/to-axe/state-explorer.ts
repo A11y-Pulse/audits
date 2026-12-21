@@ -175,7 +175,7 @@ const DID_NOT_OPEN: Record<ControlKind, string> = {
 		"The control did not open or stay open after the click. Check aria-expanded and the visibility of the panel named by aria-controls.",
 	tab: "The tab did not become selected, or did not stay selected, after it was clicked. Check aria-selected and the visibility of its tab panel.",
 	dialog:
-		"No dialog was shown after the click, or it did not stay shown. Check that the control shows a <dialog>, or an element whose role is dialog or alertdialog.",
+		"The dialog did not open or stay open. Check that the control shows a <dialog>, or an element whose role is dialog or alertdialog.",
 };
 
 const MISMATCHES: Record<RestoreMismatch, string> = {

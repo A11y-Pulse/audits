@@ -11,7 +11,14 @@ import {
 	truncateHtml,
 } from "@a11y-pulse/browser-adaptor/dom";
 import {
+	DEFAULT_DISMISS_NAME_PATTERN,
+	dialogPosition,
+	observeDialogFocus,
+	openDialog,
+} from "./dialog-focus.js";
+import {
 	activateScript,
+	type DialogPosition,
 	dismissScript,
 	escapeSafeScript,
 	focusMovedScript,
@@ -32,6 +39,7 @@ import {
 	verifyScript,
 } from "./page-scripts.js";
 import { groupSignature } from "./signature.js";
+import { pollState, QUIET_AFTER_CLOSE_MS, SETTLE_SURFACE_MS, sleep } from "./timing.js";
 import {
 	type ActivationTarget,
 	type BlockedSideEffects,
@@ -59,24 +67,11 @@ import {
 
 export const DEFAULT_TIME_LIMIT_MS = 10_000;
 export const MAX_DEFAULT_TIME_LIMIT_MS = 30_000;
-export const POLL_INTERVAL_MS = 25;
 export const MAX_BLOCKED_REQUESTS = 20;
 
-/** Keep blocking requests from delayed click handlers during restoration. */
-export const QUIET_AFTER_CLOSE_MS = 100;
+export { POLL_INTERVAL_MS } from "./timing.js";
+export { DEFAULT_DISMISS_NAME_PATTERN, QUIET_AFTER_CLOSE_MS, SETTLE_SURFACE_MS };
 
-/** The longest wait for a tab's panel or a dialog to settle once it is open. */
-export const SETTLE_SURFACE_MS = 500;
-
-/**
- * The names of a control inside a dialog that closes it, as the source of a case-insensitive
- * pattern: Close, Dismiss or Cancel, maybe followed by dialog, modal, window or popup, or a lone
- * multiplication sign or cross.
- */
-export const DEFAULT_DISMISS_NAME_PATTERN =
-	"^(close|dismiss|cancel)( (this )?(dialog|modal|window|popup))?$|^[×✕✖]$";
-
-const OPEN_TIMEOUT_MS = 1_000;
 const SCROLL_TOLERANCE_PX = 1;
 const STASH_KEY = "__a11yPulseStateExplorer";
 const activeExplorations = new WeakSet<BrowserAdaptor>();
@@ -93,7 +88,11 @@ type DefaultKind = ControlKind | null;
  * One way of putting a control back, given the state just read. Resolves to whether it acted: one
  * that did not is not polled.
  */
-type CloseStep = (adaptor: BrowserAdaptor, state: PageState) => Promise<boolean>;
+type CloseStep = (
+	adaptor: BrowserAdaptor,
+	state: PageState,
+	keyboardDialog: boolean,
+) => Promise<boolean>;
 
 /** Activate the stashed `target`. Counts as acting even when the target has left the document. */
 function activate(target: ActivationTarget): CloseStep {
@@ -105,12 +104,13 @@ function activate(target: ActivationTarget): CloseStep {
 }
 
 /**
- * Press Escape while a dialog is shown: the one key the explorer sends, to whatever has focus. Not
- * while a modal dialog shown before the click, such as the consent dialog the opener sits in, would
- * take it, unless the dialog is a `<dialog>` shown modally above that one.
+ * Press Escape for cleanup when the explorer can identify the open dialog safely.
  */
-const pressEscape: CloseStep = async (adaptor, state) => {
-	if (state.surfaceRendered !== true || !(await adaptor.evaluate(escapeSafeScript, STASH_KEY))) {
+const pressEscape: CloseStep = async (adaptor, state, keyboardDialog) => {
+	if (
+		state.surfaceRendered !== true ||
+		!(await adaptor.evaluate(escapeSafeScript, STASH_KEY, keyboardDialog))
+	) {
 		return false;
 	}
 
@@ -121,8 +121,8 @@ const pressEscape: CloseStep = async (adaptor, state) => {
 
 /** Try one of a dialog's in-page close steps, which resolves to whether it found anything to do. */
 function dismiss(step: DismissStep): CloseStep {
-	return (adaptor) =>
-		adaptor.evaluate(dismissScript, STASH_KEY, step, DEFAULT_DISMISS_NAME_PATTERN);
+	return (adaptor, _state, keyboardDialog) =>
+		adaptor.evaluate(dismissScript, STASH_KEY, step, DEFAULT_DISMISS_NAME_PATTERN, keyboardDialog);
 }
 
 /**
@@ -183,10 +183,6 @@ function isClosed(kind: ControlKind, state: Surface, before: Surface): boolean {
 	}
 }
 
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function nothingBlocked(): BlockedSideEffects {
 	return { requests: [], requestCount: 0, popups: 0 };
 }
@@ -222,22 +218,6 @@ export function controlFromCandidate(candidate: ControlCandidate): ExploreContro
 		kind: candidate.kind,
 		expect: { groupSignature: candidate.groupSignature, name: candidate.name },
 	};
-}
-
-/** Read the page's state every `POLL_INTERVAL_MS` until `settled` accepts it or `OPEN_TIMEOUT_MS` passes. */
-async function pollState<S = PageState>(
-	read: () => Promise<S>,
-	settled: (state: S) => boolean,
-): Promise<S> {
-	const until = performance.now() + OPEN_TIMEOUT_MS;
-	let state = await read();
-
-	while (!settled(state) && performance.now() < until) {
-		await sleep(POLL_INTERVAL_MS);
-		state = await read();
-	}
-
-	return state;
 }
 
 /** Why a located trigger may not be opened, or null when it may. */
@@ -368,7 +348,7 @@ async function exploreHeld<T>(
 	const outside = nothingBlocked();
 	const all = nothingBlocked();
 	const entries: ExploredControl<T>[] = [];
-	// The result of the control whose window is open: from its click until its restoration ends.
+	// Blocked requests belong to the active control from the first interaction through restoration.
 	let inWindow: ExplorationResult<T> | null = null;
 
 	if (!adaptor.blockRequests) {
@@ -383,7 +363,10 @@ async function exploreHeld<T>(
 		// The kind it is located as. Restoration only runs once it has been.
 		let kind: ControlKind = control.kind ?? defaultKind ?? "disclosure";
 		let before: PageSnapshot | null = null;
-		let clicked = false;
+		let touched = false;
+		let dialog: DialogPosition | undefined;
+		let keyboardDialog = false;
+		const session = (url: string) => ({ adaptor, stashKey: STASH_KEY, url, deadline, escaped });
 
 		const readState = async (): Promise<PageState> => {
 			const state = await adaptor.evaluate(stateScript, STASH_KEY);
@@ -434,9 +417,25 @@ async function exploreHeld<T>(
 				return;
 			}
 
-			clicked = true;
+			touched = true;
 			inWindow = result;
-			await adaptor.evaluate(activateScript, STASH_KEY, "trigger");
+			keyboardDialog = options.dialogFocus === true && kind === "dialog";
+
+			if (keyboardDialog) {
+				if (located.found !== "one" || !(await openDialog(session(before.url), located.trigger))) {
+					stop({ reason: spent() ? "time-limit" : "did-not-open" });
+
+					return;
+				}
+
+				if (result.step) {
+					result.step.key = "Enter";
+					result.step.text = `Focus ${result.step.name || control.selector} and press Enter.`;
+				}
+			} else {
+				await adaptor.evaluate(activateScript, STASH_KEY, "trigger");
+			}
+
 			await pollState(readState, (state) => isOpen(kind, state));
 			await adaptor.evaluate(nextPaintScript);
 
@@ -468,6 +467,10 @@ async function exploreHeld<T>(
 
 			if (result.step) {
 				result.step.panelId = opened.surfaceId;
+			}
+
+			if (keyboardDialog) {
+				dialog = await dialogPosition(session(before.url), true).catch(() => undefined);
 			}
 
 			const surfaceSelector = await adaptor
@@ -509,7 +512,19 @@ async function exploreHeld<T>(
 				await adaptor.evaluate(prepareCloseScript, STASH_KEY, SETTLE_SURFACE_MS);
 			} catch {}
 
+			if (dialog) {
+				result.dialogFocus = await observeDialogFocus(
+					session(snapshot.url),
+					control.selector,
+					dialog,
+				);
+			}
+
 			for (const step of CLOSE_STEPS[kind]) {
+				if (step === pressEscape && result.dialogFocus?.keys.some(({ key }) => key === "Escape")) {
+					continue;
+				}
+
 				try {
 					last = await readState();
 
@@ -517,7 +532,7 @@ async function exploreHeld<T>(
 						break;
 					}
 
-					if (await step(adaptor, last)) {
+					if (await step(adaptor, last, keyboardDialog)) {
 						last = await pollState(readState, closed);
 					}
 				} catch {}
@@ -623,7 +638,7 @@ async function exploreHeld<T>(
 			await openAndScan();
 		} finally {
 			try {
-				if (before && clicked) {
+				if (before && touched) {
 					await restore(before);
 				}
 			} finally {
@@ -732,11 +747,11 @@ async function exploreOnly<T>(
 	options: ExploreControlOptions<T>,
 	defaultKind: DefaultKind,
 ): Promise<ExplorationResult<T>> {
-	const { selector, kind, scan, timeLimit } = options;
+	const { selector, kind, scan, timeLimit, dialogFocus } = options;
 	const control: ExploreControl = kind === undefined ? { selector } : { selector, kind };
 	checkKinds([control]);
 	const { controls, all } = await holding(adaptor, () =>
-		exploreHeld(adaptor, { controls: [control], scan, timeLimit }, defaultKind),
+		exploreHeld(adaptor, { controls: [control], scan, timeLimit, dialogFocus }, defaultKind),
 	);
 	const [only] = controls;
 

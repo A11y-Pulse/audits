@@ -632,7 +632,7 @@ describe("stateExplorerToAxe", () => {
 		],
 		[
 			"dialog",
-			"No dialog was shown after the click, or it did not stay shown. Check that the control shows a <dialog>, or an element whose role is dialog or alertdialog.",
+			"The dialog did not open or stay open. Check that the control shows a <dialog>, or an element whose role is dialog or alertdialog.",
 		],
 	] as const)("says how a %s did not open, and blames a blocked request", (kind, sentence) => {
 		const opened = (blocked: BlockedSideEffects) =>

@@ -65,6 +65,8 @@ It also serves as an implementation reference for integrating the audits in your
 8. The `bypass` audit only checks that a bypass mechanism exists, not that it works.<br />
 </sup>
 
+Pulse Engine also checks parts of [WCAG 2.4.3 Focus Order](https://www.w3.org/WAI/WCAG22/Understanding/focus-order). The focus order audit flags unusual Tab sequences for review. The opt-in [modal focus check](./packages/audit-runner#checking-modal-focus) detects missed entry and loss of focus on dismissal in selected dialogs. An unverified keyboard exit needs manual review.
+
 ## Packages
 
 | Package | What it checks |
@@ -75,6 +77,7 @@ It also serves as an implementation reference for integrating the audits in your
 | [@a11y-pulse/keyboard-trap-audit](./packages/keyboard-trap-audit) | [WCAG 2.1.2 No Keyboard Trap](https://www.w3.org/WAI/WCAG22/Understanding/no-keyboard-trap): tabs through a page, detects focus confined to part of it, and tries the standard keyboard exits before reporting a trap |
 | [@a11y-pulse/filename-alt-text-audit](./packages/filename-alt-text-audit) | [WCAG 1.1.1 Non-text Content](https://www.w3.org/WAI/WCAG22/Understanding/non-text-content): flags image alt text that is the image's own filename, a camera file name or placeholder text |
 | [@a11y-pulse/focus-order-audit](./packages/focus-order-audit) | [WCAG 2.4.3 Focus Order](https://www.w3.org/WAI/WCAG22/Understanding/focus-order): tabs through a page and flags focus that repeatedly jumps a long way against the reading order, for human review |
+| [@a11y-pulse/state-explorer](./packages/state-explorer) | Opens selected disclosures, tabs and dialogs under request and popup guards. Optionally checks keyboard entry, Tab movement, dismissal and focus return in modal dialogs |
 | [@a11y-pulse/orphaned-tab-roles-audit](./packages/orphaned-tab-roles-audit) | [WCAG 1.3.1 Info and Relationships](https://www.w3.org/WAI/WCAG22/Understanding/info-and-relationships) and [4.1.2 Name, Role, Value](https://www.w3.org/WAI/WCAG22/Understanding/name-role-value): flags tabs with no tab panel, tab panels with no tab, and navigation links given the tab role |
 | [@a11y-pulse/suspicious-accessible-name-audit](./packages/suspicious-accessible-name-audit) | [WCAG 2.4.6 Headings and Labels](https://www.w3.org/WAI/WCAG22/Understanding/headings-and-labels), [2.4.4 Link Purpose](https://www.w3.org/WAI/WCAG22/Understanding/link-purpose-in-context) and [1.1.1 Non-text Content](https://www.w3.org/WAI/WCAG22/Understanding/non-text-content): flags accessible names that are code, an unrendered template token or placeholder text |
 | [@a11y-pulse/reflow-audit](./packages/reflow-audit) | [WCAG 1.4.10 Reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow): narrows to 320px and checks for content that requires horizontal scrolling |

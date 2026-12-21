@@ -104,6 +104,11 @@ import {
 	contextChangeOnFocusToAxe,
 } from "./to-axe/context-change-on-focus.js";
 import {
+	DIALOG_FOCUS_MANAGEMENT_AUDIT_ID,
+	METADATA as DIALOG_FOCUS_MANAGEMENT_METADATA,
+	dialogFocusManagementToAxe,
+} from "./to-axe/dialog-focus-management.js";
+import {
 	DISCLOSURE_OPERABILITY_AUDIT_ID,
 	disclosureOperabilityToAxe,
 } from "./to-axe/disclosure-operability.js";
@@ -236,7 +241,11 @@ export type StateExplorerControl = string | { selector: string; kind?: ControlKi
 export type StateExplorerOptions = (
 	| { allow: StateExplorerControl; discover?: StateExplorerDiscoverOptions }
 	| { allow?: undefined; discover: StateExplorerDiscoverOptions }
-) & { timeLimit?: number };
+) & {
+	timeLimit?: number;
+	/** Use the keyboard to open selected dialogs and check their focus behaviour before cleanup. */
+	dialogFocus?: boolean;
+};
 
 export type AuditRunnerOptions = {
 	axe?: AxeRunOptions;
@@ -350,6 +359,10 @@ const DISCLOSURE_OPERABILITY: AuditLabel = {
 	name: "Disclosure operability",
 };
 const STATE_EXPLORER: AuditLabel = { id: STATE_EXPLORER_AUDIT_ID, name: "State explorer" };
+const DIALOG_FOCUS_MANAGEMENT: AuditLabel = {
+	id: DIALOG_FOCUS_MANAGEMENT_AUDIT_ID,
+	name: "Dialog focus management",
+};
 
 /**
  * Every id the runner reports under, in the order the audits run. axe-core's own rules are
@@ -377,6 +390,7 @@ export const AUDIT_IDS: readonly string[] = [
 	REFLOW,
 	DISCLOSURE_OPERABILITY,
 	STATE_EXPLORER,
+	DIALOG_FOCUS_MANAGEMENT,
 ].map((label) => label.id);
 
 /**
@@ -1222,6 +1236,7 @@ export async function runAllAudits(
 	}
 
 	const explore = wanted(STATE_EXPLORER) ? options.stateExplorer : undefined;
+	const dialogFocus = explore?.dialogFocus === true && wanted(DIALOG_FOCUS_MANAGEMENT);
 	const kinds = explore?.discover?.kinds ?? DEFAULT_DISCOVER_KINDS;
 	const stateKey = loadStateKey();
 
@@ -1442,18 +1457,20 @@ export async function runAllAudits(
 		explore === undefined
 			? NO_OUTPUT
 			: await steps.run(
-					[STATE_EXPLORER],
+					dialogFocus ? [STATE_EXPLORER, DIALOG_FOCUS_MANAGEMENT] : [STATE_EXPLORER],
 					progress,
 					releasingLoadState(async () => {
-						if (axeResults === undefined) {
-							return inconclusiveOutput(
-								STATE_EXPLORER_METADATA,
-								"axe-core did not complete at page load, so nothing could be compared against it",
-							);
-						}
+						const reason =
+							axeResults === undefined
+								? "axe-core did not complete at page load, so nothing could be compared against it"
+								: pageLeftChanged;
 
-						if (pageLeftChanged !== undefined) {
-							return inconclusiveOutput(STATE_EXPLORER_METADATA, pageLeftChanged);
+						if (reason !== undefined) {
+							const audits = dialogFocus
+								? [STATE_EXPLORER_METADATA, DIALOG_FOCUS_MANAGEMENT_METADATA]
+								: [STATE_EXPLORER_METADATA];
+
+							return audits.map((audit) => inconclusiveOutput(audit, reason));
 						}
 
 						// The explorer takes a tab selected now for one already checked, and leaves it, whether
@@ -1527,6 +1544,7 @@ export async function runAllAudits(
 						const remaining = steps.remainingMs();
 						const explored = await exploreControls(browser, {
 							controls,
+							dialogFocus,
 							scan: async (open: OpenControl): Promise<OpenStateScan> => {
 								const axe = await runAxeCore(browser, options.axe);
 								const audits = new Map<string, AuditOutput>();
@@ -1593,7 +1611,14 @@ export async function runAllAudits(
 							}
 						}
 
-						return stateExplorerToAxe(explored, discovery, candidates);
+						const coverage = stateExplorerToAxe(explored, discovery, candidates);
+
+						return dialogFocus
+							? [
+									coverage,
+									dialogFocusManagementToAxe(explored.controls.map(({ result }) => result)),
+								]
+							: coverage;
 					}),
 					overrun,
 				);
