@@ -21,6 +21,20 @@
 	const delayMs = 150;
 	const originalUrl = location.href;
 
+	if (mode === "portal") {
+		document.body.append(modal);
+	}
+
+	if (mode === "tooltip") {
+		const tip = document.createElement("div");
+		tip.popover = "manual";
+		tip.setAttribute("role", "tooltip");
+		tip.textContent = "First and last name";
+		modal.append(tip);
+		first.onfocus = () => tip.showPopover();
+		first.onblur = () => tip.hidePopover();
+	}
+
 	if (mode === "custom-opener") {
 		const control = document.createElement("div");
 		control.id = trigger.id;
@@ -147,6 +161,14 @@
 			history.pushState({}, "", "?modal=prefs");
 		}
 
+		if (mode === "fragment") {
+			location.hash = "preferences";
+		}
+
+		if (mode === "delegated-click") {
+			save.click();
+		}
+
 		if (mode === "container") {
 			modal.focus();
 		} else if (mode === "late") {
@@ -168,6 +190,10 @@
 
 		if (mode === "history" || mode === "history-cancel") {
 			history.replaceState({}, "", originalUrl);
+		}
+
+		if (mode === "fragment") {
+			location.hash = "";
 		}
 
 		modal.hidden = true;
@@ -199,7 +225,7 @@
 			return;
 		}
 
-		if (event.key !== "Tab") {
+		if (event.key !== "Tab" || mode === "portal") {
 			return;
 		}
 

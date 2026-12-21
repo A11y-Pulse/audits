@@ -99,6 +99,9 @@ describeEachEngine<BrowserAdaptor>(
 			"late-return",
 			"blocked",
 			"history",
+			"fragment",
+			"tooltip",
+			"delegated-click",
 			"popover",
 			"focus-class",
 			"closing",
@@ -162,6 +165,23 @@ describeEachEngine<BrowserAdaptor>(
 				});
 				expect(result.restoration).toEqual(RESTORED);
 				expect(active).toBe("before");
+			} finally {
+				await page.close();
+			}
+		});
+
+		it("checks Escape after leaving a portal at the end of the page", async () => {
+			const page = await engine.newPage();
+
+			try {
+				const { result } = await inspect(page, "portal");
+
+				expect(result.dialogFocus).toMatchObject({
+					forward: "outside",
+					dismissedBy: "escape",
+					returnedTo: TRIGGER,
+				});
+				expect(result.restoration).toEqual(RESTORED);
 			} finally {
 				await page.close();
 			}

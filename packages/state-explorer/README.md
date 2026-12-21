@@ -127,7 +127,7 @@ console.log(result.dialogFocus?.returnedTo);
 console.log(result.restoration);
 ```
 
-The explorer focuses the opener, checks that it still matches the selection and presses Enter. It refuses text fields, checkable controls, form submitters, nested modal openers and names that suggest a consequential action, including Save and Delete. When it cannot safely press Enter, the result is `not-eligible` with detail `unsafe-keyboard-activation`. An eligible control that receives Enter but stays closed returns `did-not-open`. The explorer never retries with a click. Your read-only `scan` runs once with the dialog open. Keep focus and the page state intact during that callback.
+The explorer focuses the opener, checks that it still matches the selection and presses Enter. It refuses text fields, checkable controls, form submitters, nested modal openers and names that suggest a consequential action, including Save and Delete. When it cannot safely press Enter, the result is `not-eligible` with detail `unsafe-keyboard-activation`. An eligible control that receives Enter but stays closed returns `did-not-open`. The explorer never retries with a click. While Enter is in flight, the guard blocks clicks on other elements, including scripted clicks delegated to a second button. Your read-only `scan` runs once with the dialog open. Keep focus and the page state intact during that callback.
 
 The optional `dialogFocus` observation on each result describes the keyboard path before [restoration](#restoration).
 

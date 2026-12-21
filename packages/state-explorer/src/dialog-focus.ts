@@ -279,7 +279,11 @@ export async function observeDialogFocus(
 			}
 
 			if (result.forward === "outside" || result.backward === "outside") {
-				await tab(result.forward === "outside" ? "Shift+Tab" : "Tab");
+				const reverse = result.forward === "outside" ? "Shift+Tab" : "Tab";
+
+				if ((await tab(reverse)) && current.target.kind === "browser") {
+					await tab(reverse);
+				}
 			}
 		}
 

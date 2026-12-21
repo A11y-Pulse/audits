@@ -1100,7 +1100,7 @@ export const stateScript = withHelpers(
  * modal dialog the opener sits in, such as the consent dialog around a preferences button.
  */
 export const escapeSafeScript = withHelpers(
-	[...SURFACE_HELPERS, openPopovers, dialogModality, dialogStatus],
+	[...SURFACE_HELPERS, openPopovers, renderedInside, dialogModality, dialogStatus],
 	function escapeSafeScript(stashKey: string, keyboardDialog = false): boolean {
 		const stash = explorerStash(stashKey);
 
@@ -1240,7 +1240,9 @@ function dialogStatus(stash: ExplorerStash): DialogPosition["status"] {
 	if (
 		!dialogFocus ||
 		!stash.unguard ||
-		(location.href !== dialogFocus.originalUrl && location.href !== dialogFocus.openedUrl)
+		(location.href !== dialogFocus.originalUrl &&
+			location.href !== dialogFocus.openedUrl &&
+			!(location.hash === "" && location.href === `${dialogFocus.originalUrl}#`))
 	) {
 		return "navigation";
 	}
@@ -1253,7 +1255,12 @@ function dialogStatus(stash: ExplorerStash): DialogPosition["status"] {
 		dialogElements().some(
 			(other) => other !== surface && !shownDialogs.includes(other) && dialogShown(other),
 		) ||
-		openPopovers().some((other) => other !== surface && !stash.popovers.includes(other))
+		openPopovers().some(
+			(other) =>
+				!stash.popovers.includes(other) &&
+				!renderedInside(surface, other) &&
+				!renderedInside(other, surface),
+		)
 	) {
 		return "dialog-changed";
 	}
