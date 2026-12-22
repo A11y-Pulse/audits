@@ -4,6 +4,7 @@
 
 ### Patch Changes
 
+- Wait for the restored viewport to paint so that resize handlers can rebuild controls before the next audit uses them.
 - Updated dependencies []:
   - @a11y-pulse/browser-adaptor@0.15.0
 
