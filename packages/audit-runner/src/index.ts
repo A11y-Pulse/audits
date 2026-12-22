@@ -15,6 +15,9 @@ export type {
 	ControlCandidate,
 	ControlCoverage,
 	ControlKind,
+	DialogFocusResult,
+	DialogFocusTarget,
+	DialogFocusTraversal,
 	DisclosureCandidate,
 	ExplorationResult,
 	ReproductionStep,
@@ -79,6 +82,11 @@ export {
 	CONTEXT_CHANGE_ON_FOCUS_EVIDENCE_CHECK_ID,
 	contextChangeOnFocusToAxe,
 } from "./to-axe/context-change-on-focus.js";
+export {
+	DIALOG_FOCUS_MANAGEMENT_AUDIT_ID,
+	DIALOG_FOCUS_MANAGEMENT_EVIDENCE_CHECK_ID,
+	dialogFocusManagementToAxe,
+} from "./to-axe/dialog-focus-management.js";
 export {
 	DISCLOSURE_OPERABILITY_AUDIT_ID,
 	DISCLOSURE_OPERABILITY_EVIDENCE_CHECK_ID,

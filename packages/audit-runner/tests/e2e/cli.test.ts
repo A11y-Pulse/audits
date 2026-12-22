@@ -16,7 +16,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { AuditRunnerResult } from "../../src/run-audits";
 import { type ReproducibleNode, STATE_EXPLORER_AUDIT_ID } from "../../src/to-axe/state-explorer";
 import { type HostileServer, startHostileServer } from "../helpers/hostile-server";
-import { AXE_ONLY, EXPLORER_ONLY } from "../helpers/skip";
+import { AXE_ONLY, EXPLORER_AND_DIALOG_FOCUS, EXPLORER_ONLY } from "../helpers/skip";
 
 // The built CLI, exactly as `npx @a11y-pulse/audit-runner` runs it. `npm run build` puts it there.
 const CLI = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
@@ -306,6 +306,54 @@ describeEachEngine<null>(
 	(engine) => {
 		const run = (path: string, ...args: string[]): Promise<Exit> =>
 			start([`${pages.url}/interaction/${path}`, ...args, ...ENGINE_FLAGS[engine.name]]).exit;
+
+		it("checks focus for the named dialog through the built CLI", async () => {
+			const { code, stdout } = await start([
+				`${pages.url}/dialogs/native.html`,
+				"--explore",
+				"#open-good",
+				"--explore-kind",
+				"dialog",
+				"--explore-dialog-focus",
+				"--skip",
+				EXPLORER_AND_DIALOG_FOCUS.join(","),
+				...ENGINE_FLAGS[engine.name],
+			]).exit;
+
+			expect(code).toBe(0);
+
+			const report = JSON.parse(stdout) as AuditRunnerResult;
+			const modal = report.passes.find(({ id }) => id === "dialog-focus-management");
+
+			expect(modal?.nodes).toMatchObject([
+				{
+					target: ["#open-good"],
+					reproduce: [{ key: "Enter", text: "Focus Edit address and press Enter." }],
+				},
+			]);
+		});
+
+		it("leaves unmarked dialog openers alone in automatic focus checks", async () => {
+			const { code, stdout } = await start([
+				`${pages.url}/dialogs/native.html`,
+				"--explore-auto",
+				"5",
+				"--explore-kinds",
+				"dialog",
+				"--explore-dialog-focus",
+				"--skip",
+				EXPLORER_AND_DIALOG_FOCUS.join(","),
+				...ENGINE_FLAGS[engine.name],
+			]).exit;
+
+			expect(code).toBe(0);
+
+			const report = JSON.parse(stdout) as AuditRunnerResult;
+
+			expect(report.inapplicable.map(({ id }) => id)).toEqual(
+				expect.arrayContaining(["state-explorer", "dialog-focus-management"]),
+			);
+		});
 
 		it("reports what opening the disclosure revealed, with the step that reproduces it", async () => {
 			const { code, stdout } = await run(

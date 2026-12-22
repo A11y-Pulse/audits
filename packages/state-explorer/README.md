@@ -102,15 +102,48 @@ A tab must not have `aria-selected="true"`, and the explorer must be able to put
 
 A dialog opener must not have `aria-expanded="true"`, and the element it names must not be shown. Otherwise its dialog is `already-open`. The element an opener names is the first dialog element its `aria-controls` names, else the element its `commandfor` names, else the first element its `aria-controls` names. So with `aria-controls="toolbar help"`, where `help` is a dialog, the opener names `help`, and a toolbar on show does not make it `already-open`.
 
-The disclosure audit uses the same link and form checks. The explorer skips the audit's risky-name check because you select the control explicitly. It does apply it to another control that it expands again once yours is put back, as nobody chose that one. See [Restoration](#restoration).
+The disclosure audit uses the same link and form checks. By default the explorer skips the audit's risky-name check because you select the control explicitly. It applies it to another control that it expands again once yours is put back, as nobody chose that one. [Keyboard checks](#checking-modal-focus) apply additional safety checks to dialog openers.
 
-The explorer opens a disclosure or a dialog, and closes a disclosure, with `element.click()`. To select a tab, it sends `pointerdown`, `mousedown`, `pointerup` and `mouseup` for the left button at the tab's centre, then calls `element.click()`. Some libraries select a tab on `mousedown` and have no click handler, such as Radix. The explorer sends no key presses except Escape to close a dialog, and does not focus the trigger. Use the disclosure audit to check keyboard operation.
+By default the explorer opens a disclosure or a dialog, and closes a disclosure, with `element.click()`. To select a tab, it sends `pointerdown`, `mousedown`, `pointerup` and `mouseup` for the left button at the tab's centre, then calls `element.click()`. Some libraries select a tab on `mousedown` and have no click handler, such as Radix. The default path presses only Escape to close a dialog and leaves the trigger unfocused. Use the disclosure audit to check keyboard operation of disclosures.
 
 The explorer considers a disclosure open when `aria-expanded` is `"true"` and its panel, if present, is rendered. It considers a tab open when `aria-selected` is `"true"` and its panel, if present, is rendered. On each check it uses the first ID in `aria-controls` that resolves in the live document. This also finds a replacement panel with the same ID. For a tab with no such ID, it uses the element whose `role` is `tabpanel` and whose `aria-labelledby` names the tab.
 
 It considers a dialog open when the dialog is shown, whatever the trigger's `aria-expanded` says. On each check, the dialog is the element the opener names, if that is shown. Otherwise it is the last dialog element shown that was not shown just before the click. A dialog that was already shown, such as a chat widget, is never taken for it.
 
 Once a control is open, the explorer waits up to 500ms (`SETTLE_SURFACE_MS`) for its panel or dialog to settle before the scan. A settled panel or dialog has no finite animation or transition running on it or inside it. Nor has the trigger, or for a tab any tab of its tablist, as Bootstrap's tab buttons change colour over 150ms and would read as failing contrast mid-change. The panel's or dialog's opacity, counting its ancestors', must also be above 0 and the same on two frames running. This catches a fade that no animation reports, such as a Bootstrap tab pane, which is displayed at opacity 0 for 155ms before it fades in, or a fade run by script. A tab's panel or a dialog must also have content and not have `aria-busy="true"`. When a tab's `aria-controls` names a panel that is not in the document yet, and no tab panel names the tab, the explorer waits for that panel too. A panel scanned before its content mounts gives no findings, a dialog scanned mid-fade gives false ones, and a disclosure's panel scanned while it grows open, as Bootstrap's collapse does over 350ms, is clipped. A disclosure is waited for on movement and opacity only: one with no panel, or whose panel neither moves nor fades, is scanned a frame after it opens.
+
+## Checking modal focus
+
+Pass `dialogFocus: true` to `exploreControl` or `exploreControls` to operate the selected dialog openers by keyboard. Use this only on pages you have permission to interact with. Disclosures and tabs keep their usual behaviour.
+
+```js
+const result = await exploreControl(adaptor, {
+  selector: "#preferences",
+  dialogFocus: true,
+  scan: async (open) => open.surfaceSelector,
+});
+
+console.log(result.dialogFocus?.returnedTo);
+console.log(result.restoration);
+```
+
+The explorer focuses the opener, checks that it still matches the selection and presses Enter. It refuses text fields, checkable controls, form submitters, nested modal openers and names that suggest a consequential action, including Save and Delete. When it cannot safely press Enter, the result is `not-eligible` with detail `unsafe-keyboard-activation`. An eligible control that receives Enter but stays closed returns `did-not-open`. The explorer never retries with a click. While Enter is in flight, the guard blocks clicks on other elements, including scripted clicks delegated to a second button. Your read-only `scan` runs once with the dialog open. Keep focus and the page state intact during that callback.
+
+The optional `dialogFocus` observation on each result describes the keyboard path before [restoration](#restoration).
+
+| Field | What to look for |
+| --- | --- |
+| `modality` | `native` for a browser modal or `aria` for a dialog marked `aria-modal="true"`. A non-modal native dialog or an explicitly non-modal surface is `non-modal`. A custom dialog with no modal declaration is `ambiguous`. Only confirmed modals get a keyboard walk. |
+| `initial`, `afterTab`, `entry` | The explorer allows time for deferred focus. Entry can be immediate or on the next Tab. A miss means both destinations were outside the modal. |
+| `forward`, `backward` | Tab and Shift+Tab each stop on a repeated element, a move into the background, a safety boundary or 32 key presses. The browser itself can take a stop between the last and first elements of a native modal. |
+| `dismissedBy` | `escape`, `control` for a keyboard-reached Close, Cancel or Dismiss button, or `null` if no keyboard exit was observed. An unverified exit needs manual checking. |
+| `returnedTo`, `triggerPresent` | Where the site left focus after keyboard dismissal and whether the original opener still existed. A move to a different control can make sense when the opener disappeared. |
+| `keys` | Each key and the focused target. Targets identify elements by kind and selector without recording their field values. |
+| `interrupted` | The reason a check was cut short. A time or step limit, changed surface, unexpected focus, navigation, escaped popup or error leaves the observation incomplete. |
+
+The checks share the exploration time limit. If traversal reaches the step limit, the explorer still tries to dismiss the dialog when there is time. The explorer accepts a same-document URL set on opening and a return to the original URL. A different dialog appearing, a change of modality or a change of page stops the keyboard walk. Nested surfaces, frames and focus inside a shadow root can prevent a complete observation.
+
+The explorer can still use a native close or a safe named button for cleanup. It never clicks an expanded opener in this mode. Successful restoration only means the page was put back. For example, a modal that returns focus to the document can have `returnedTo.kind === "document"` and `restoration.restored === true`.
 
 ## Side effects
 
@@ -155,7 +188,7 @@ If the trigger or panel state changed, the explorer puts the control back and wa
 
 If a tab, or the tab selected before, has left the document because the page rendered its tabs afresh, the explorer uses the tab now at the same position among its tablist's tabs. It only does so while the tablist is still in the document and has as many tabs as before.
 
-A dialog is closed once no dialog is shown that was not shown before the click, no popover is open that was not open before, and its trigger has no `aria-expanded="true"` it did not have before. The explorer tries these in order while the dialog is not closed, and waits up to one second after each one that did something:
+A dialog is closed once no dialog is shown that was not shown before activation, no popover is open that was not open before, and its trigger has no `aria-expanded="true"` it did not have before. The default click path tries the following steps in order, waiting up to one second after each action. [Keyboard checks](#checking-modal-focus) use stricter cleanup rules.
 
 1. If a dialog is shown, it presses Escape. This is the only key the explorer sends, and it goes to whatever has focus. It is not pressed when the opener sat in a modal dialog before the click, such as a preferences button in a consent dialog, as the browser gives Escape to the topmost `<dialog>` shown modally, and a page's own Escape handler can close its modal too. The exception is a dialog that is itself a `<dialog>` shown modally, which is then the topmost one and takes the Escape. So a dialog that only Escape closes, opened from inside a consent dialog, is left open and reported as `dialog`, rather than closed along with the consent dialog.
 2. If the dialog is a shown, open `<dialog>`, it calls the dialog's `close()`. And for each element that matches `:popover-open` and did not before the click, it calls `hidePopover()`. The explorer does not explore popovers, but a control explored as a dialog that opened one does not leave it open.
@@ -186,7 +219,7 @@ After the next paint, the explorer keeps blocking requests for another 100ms to 
 
 Mismatches are listed in this order. If the check throws, every check of the control's kind appears as a mismatch. The explorer then releases request blocking and removes the popup guard even if release fails.
 
-If exploration stops before the control is activated, the explorer skips restoration and returns `restoration.restored: true`.
+If exploration stops before touching the control, the explorer skips restoration and returns `restoration.restored: true`. Moving focus to a dialog opener counts as touching it.
 
 ## Result shape
 
@@ -204,6 +237,7 @@ type ExplorationResult<T> = {
   step: ReproductionStep | null;
   /** The return value of a completed scan, even if it finished after the deadline. */
   scan: T | null;
+  dialogFocus?: DialogFocusResult;
   /** The first stop reason, or null. An escaped popup takes precedence. */
   stopped: ExplorationStop | null;
   restoration: {
@@ -236,12 +270,15 @@ type ExplorationResult<T> = {
 type ReproductionStep = {
   /** `select` for a tab, `open` for a disclosure or dialog. */
   action: "open" | "select";
+  /** Focus the opener and press this key when present. */
+  key?: "Enter";
   kind: "disclosure" | "tab" | "dialog";
   selector: string;
   name: string;
   /**
    * `Open <name>.`, or `Open <selector>.` when the trigger has no accessible name. For a tab,
-   * `Select the <name> tab.`, or `Select <selector>.`.
+   * `Select the <name> tab.`, or `Select <selector>.`. A dialog opened by keyboard has
+   * `Focus <name> and press Enter.`.
    */
   text: string;
   /** Joins a finding to its group's coverage record. */
@@ -264,9 +301,9 @@ type ReproductionStep = {
 | --- | --- | --- |
 | `not-found` | | Nothing matches the selector |
 | `ambiguous` | `count` | More than one element matches |
-| `not-eligible` | `detail` | The trigger is `not-collapsed`, `hidden`, `disabled`, `submits-form`, a `navigating-link`, or `behind-modal`. A tab can also be `already-selected`, or `no-selected-tab` when its tablist has no one other usable selected tab to put it back with. A dialog opener can also be `already-open` |
+| `not-eligible` | `detail` | The trigger is `not-collapsed`, `hidden`, `disabled`, `submits-form`, a `navigating-link`, or `behind-modal`. A tab can also be `already-selected`, or `no-selected-tab` when its tablist has no one other usable selected tab to put it back with. A dialog opener can also be `already-open` or, for a guarded Enter, `unsafe-keyboard-activation` |
 | `requests-unblockable` | | The adaptor has no `blockRequests`, or declined to block |
-| `did-not-open` | | The trigger and panel, or the dialog, did not reach the open state within one second, or closed by the next paint or while settling. Check `blocked` for a request the panel needs. A dialog's trigger left with `aria-expanded="true"` is still clicked again |
+| `did-not-open` | | The trigger and panel, or the dialog, did not reach the open state within one second, or closed by the next paint or while settling. Check `blocked` for a request the panel needs. In keyboard mode this can also mean the explorer could not safely press Enter on the opener |
 | `popup-escaped` | | Puppeteer detected a popup whose first request may have reached the server. The explorer stops scanning and attempts restoration |
 | `time-limit` | | The limit was spent before the control was activated or before the scan, or the scan finished past it |
 | `scan-failed` | `message` | The scan threw |
@@ -501,7 +538,7 @@ If the grouping rule or the hash ever changes, the prefix changes too. Every gro
 
 ### Many controls
 
-`exploreControls(adaptor, { controls, scan, timeLimit })` explores a list of controls in the order given. `scan` is passed what is open each time, as for `exploreControl`. Each control is a `selector` and, optionally, a `kind` and `expect`: the signature and name that selection saw. `controlFromCandidate` builds one from a candidate, kind included.
+`exploreControls(adaptor, { controls, scan, timeLimit, dialogFocus })` explores a list of controls in the order given. `scan` is passed what is open each time, as for `exploreControl`. Each control is a `selector` and, optionally, a `kind` and `expect`. The latter holds the signature and name that selection saw. `controlFromCandidate` builds one from a candidate, kind included.
 
 Before activating a control, the explorer checks that the element at the selector still has the expected signature and name. The signature is computed for the kind the control is explored as. If either differs, it leaves the element alone and stops that control with `target-changed`. This catches a selector that now finds another element, for example because an earlier panel added content. A control without `expect` is never `target-changed`.
 
@@ -557,7 +594,7 @@ Each finding from an open state carries a `step`. To see it yourself, or to let 
 1. Load the URL with the same viewport, browser profile (user agent, locale, colour scheme, reduced motion) and setup script the scan used. These are not in the step. They are in the run's own settings.
 2. Find the element at `step.selector`. If it matches nothing, more than one element, or an element whose accessible name is not `step.name`, find the element with that accessible name and `step.role` instead. If `role` is `null`, do not guess: the step cannot be replayed.
 3. If `step.requestsBlocked.count` is above 0, block requests other than `GET`, `HEAD` and `OPTIONS` while you replay, or do not replay on a live site. Without blocking, the page would send them for real.
-4. Click it. If `step.action` is `select`, press the left mouse button down on it and release it first.
+4. If `step.key` is `Enter`, focus the opener and press Enter once. Otherwise click it. If `step.action` is `select`, press the left mouse button down on it and release it before the click.
 5. Wait until it has `aria-expanded="true"`, or `aria-selected="true"` if `step.action` is `select`. If `step.panelId` is set, also wait until the element with that id is shown. If `step.kind` is `dialog`, only wait until a dialog is shown: the element with that id if `step.panelId` is set. Then wait one paint.
 6. Wait up to 500ms more for the panel or dialog to settle, as the explorer does: until no animation or transition is running on it, on the trigger or, for a tab, on its tablist, and its opacity, counting its ancestors', has held above 0 for two frames. If `step.kind` is `tab` or `dialog`, also wait until it has content and does not have `aria-busy="true"`.
 7. Look at the finding's target.
@@ -579,7 +616,7 @@ A control the time limit reached before it was found gets `time-limit`, with cov
 - A dialog opened from inside a modal dialog that was already shown, such as a preferences dialog inside a consent dialog, is not sent Escape unless it is itself a `<dialog>` shown modally. One that only Escape closes is left open and reported as `dialog`, which stops the loop.
 - Whether a dialog marked `aria-modal="true"` blocks the page is judged from `inert`, `aria-hidden`, `pointer-events` and what is at the centre of the viewport. A modal that blocks the page in another way, such as a full-screen backdrop in a child of `body` of its own while the dialog sits elsewhere, can have the controls behind it explored. A widget marked modal by mistake that covers the centre of the page makes every control outside it `behind-modal`.
 - Modal dialogs in closed shadow roots are not seen.
-- The explorer does not explore popovers. A control explored as a dialog that opens one, such as a button with `popovertarget`, stops with `did-not-open`, and the popover is closed again with `hidePopover()`. One that will not close is reported as `dialog`.
+- A popover with a dialog role can be checked as a dialog. A plain popover opened by a selected dialog trigger stops with `did-not-open`. Cleanup closes it with `hidePopover()`. One that will not close is reported as `dialog`.
 - Only the first 3 look-alike dialog openers among the children of one parent are candidates. When each opens a dialog of its own, the dialogs of the rest are not opened.
 - A page that moves focus again after the explorer has put it back a second time, within the quiet period, is reported as `focus`. One that moves it later than that is not seen.
 - A tab that left the document is found again only by its position, so a page that renders its tabs afresh in another order can have the explorer check the wrong tab.

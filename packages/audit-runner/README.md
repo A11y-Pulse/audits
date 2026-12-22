@@ -64,13 +64,14 @@ npx @a11y-pulse/audit-runner https://who.likesdogs.nz/ --engine playwright --bro
 | `--explore-kind` | `disclosure`, `tab` or `dialog`: what to explore the `--explore` control as, whatever its markup says | from its markup |
 | `--explore-auto` | How many groups of controls to find, open and check, `1` or more. See [Exploring controls automatically](#exploring-controls-automatically) | none |
 | `--explore-kinds` | Comma-separated kinds of control for `--explore-auto` to find: `disclosure`, `tab`, `dialog` | `disclosure` |
+| `--explore-dialog-focus` | Open selected dialogs with Enter and [check keyboard focus](#checking-modal-focus) | off |
 | `--list-audits` | Print the id of every audit and exit | |
 
 `--browser` requires `--engine playwright`. Firefox and WebKit tab in their own order and apply their own `:focus-visible` heuristics, so results will not match Chromium's element for element.
 
 ### Skipping audits
 
-Every audit runs by default. `--skip` leaves out the ones you name, by the ids in the [results table](#results) (`--list-audits` prints them, and `axe-core` stands for all of axe-core's rules). A skipped audit does no work and is absent from the report. An id that is not an audit is an error, so a typo never silently runs everything.
+State exploration and modal focus checks are opt-in. The other audits run by default. `--skip` leaves out the ones you name, by the ids in the [results table](#results) (`--list-audits` prints them, and `axe-core` stands for all of axe-core's rules). A skipped audit does no work and is absent from the report. An id that is not an audit is an error, so a typo never silently runs everything.
 
 ```bash
 npx @a11y-pulse/audit-runner https://who.likesdogs.nz/ --skip moving-content,disclosure-operability
@@ -99,7 +100,7 @@ Each rule or audit lists its new findings with a `reproduce` step. When the outp
 
 The runner tells the kind of control from its markup. An element whose `role` is `tab` is a tab. A control that says it opens a dialog, such as one with `aria-haspopup="dialog"`, is a dialog opener. Anything else is a disclosure. To explore a control as another kind, such as a button that opens a dialog without saying so, pass `--explore-kind`. See [Kinds of control](../state-explorer#kinds-of-control).
 
-The runner uses scripted clicks to open and close the selected control. The control must be rendered and enabled, and must neither submit a form nor link to another page. While a modal dialog is shown, such as a cookie consent dialog opened with `showModal()` or a dialog element with `aria-modal="true"`, the control must be inside it, or it is not opened (`behind-modal`). A disclosure must have `aria-expanded="false"`. A tab must not be selected, and exactly one other tab in its tablist must be, so that the runner can select that one again afterwards. A dialog opener's dialog must not be open already. To close a dialog, the runner presses Escape. If the dialog is still shown, it tries in turn a `<dialog>` element's own `close()`, the opener if it has `aria-expanded="true"`, and a button in the dialog that dismisses it, such as one named Close. See [Restoration](../state-explorer#restoration). During exploration and restoration, the explorer blocks main-frame navigations and request methods other than `GET`, `HEAD` and `OPTIONS`. It also intercepts `window.open`. A successful block appears in the evidence and exploration continues.
+By default the runner uses a scripted click to open the selected control. The control must be rendered and enabled, and must neither submit a form nor link to another page. While a modal dialog is shown, such as a cookie consent dialog opened with `showModal()` or a dialog element with `aria-modal="true"`, the control must be inside it, or it is not opened (`behind-modal`). A disclosure must have `aria-expanded="false"`. A tab must not be selected, and exactly one other tab in its tablist must be, so that the runner can select that one again afterwards. A dialog opener's dialog must not be open already. To close a dialog, the runner presses Escape. If the dialog is still shown, it tries in turn a `<dialog>` element's own `close()`, the opener if it has `aria-expanded="true"`, and a button in the dialog that dismisses it, such as one named Close. See [Restoration](../state-explorer#restoration). During exploration and restoration, the explorer blocks main-frame navigations and request methods other than `GET`, `HEAD` and `OPTIONS`. It also intercepts `window.open`. A successful block appears in the evidence and exploration continues.
 
 The explorer starts no new work after 10 seconds per control (at most 30 seconds), or sooner if `--max-duration` expires first. Once the scan starts, the runner waits up to 30 seconds past `--max-duration` for the scan and restoration. If that wait expires, it reports exploration as unfinished and warns that the control may still be open with requests blocked.
 
@@ -125,7 +126,7 @@ label · critical
 
 **Tabs and dialogs.** These are opt-in. Pass `--explore-kinds` the kinds to find, such as `--explore-kinds disclosure,tab,dialog`. With `tab`, the runner also finds tabs that are not selected, and selects each one it picks, then the tab that was selected before. Up to 8 tabs of each tablist can be picked. With `dialog`, it also finds controls that say they open a dialog, and closes each dialog it opens as `--explore` does. Leave out `disclosure` to find only the other kinds.
 
-With `dialog`, the disclosure audit, which runs before the explorer, is kept off every control the explorer would take for a dialog opener, picked or not, and lists each one as `excluded`. So in such a run those controls are not checked for keyboard operation. The disclosure audit operates every control with `aria-expanded`, and a dialog trigger such as Radix's `DialogTrigger` has one. A modal dialog it opens and cannot close, such as one that keeps focus and ignores Escape, would leave the page changed and make exploring inconclusive. If the openers cannot be listed, `onWarning` says so and the disclosure audit operates them as it would without `dialog`.
+With `dialog`, the disclosure audit, which runs before the explorer, is kept off every control the explorer would take for a dialog opener, picked or not, and lists each one as `excluded`. To check keyboard focus in the selected dialogs, add [`--explore-dialog-focus`](#checking-modal-focus). The disclosure audit operates every control with `aria-expanded`, and a dialog trigger such as Radix's `DialogTrigger` has one. A modal dialog it opens and cannot close, such as one that keeps focus and ignores Escape, would leave the page changed and make exploring inconclusive. If the openers cannot be listed, `onWarning` says so and the disclosure audit operates them as it would without `dialog`.
 
 Where focusing a tab selects it and every tab is a tab stop, the keyboard audits that run before the explorer leave another tab selected than at page load, and a page can change the selection itself, as a carousel of tabs does. That tab's panel was not checked at load, and the explorer does not select a tab that is already selected. So whenever it explores, whether it found its controls or was given one with `--explore`, the runner warns, naming each tab selected now in place of the one selected at load. A tablist the page has rendered afresh since is compared as the tablist now in its place, when that has as many tabs. Where another audit changed the selection, running with the other audits skipped lets the explorer check that panel.
 
@@ -172,11 +173,36 @@ const results = await runAllAudits(adaptors, {
 **In the results.** The `state-explorer` entry has one node per control. Its evidence adds:
 
 - `coverage`: whether the control was `explored`, `not-opened`, `not-restored`, `popup-escaped`, `not-reached` or `target-changed`. Only `explored` means its panel or dialog was fully checked. Its `kind` is the kind the control was explored as, `disclosure`, `tab` or `dialog`, else the kind it was given. It is `null` only for a named control given no kind that was never found. See [Coverage](../state-explorer#coverage).
-- `blocked`: the requests blocked from this control's click until it was put back. Requests blocked outside every control's window belong to no control and are in `blockedOutsideControls`.
+- `blocked`: the requests blocked from this control's activation until it was put back. Requests blocked outside every control's window belong to no control and are in `blockedOutsideControls`.
 - `group`: `{ signature, size }` for a found control, `null` for a named one.
 - `discovery`: how many controls were found, how many were safe, how many groups there were, how many were picked, and how many were left alone and why, with the first 10 listed, each with its `kind`. Tabs and dialogs add reasons of their own, such as `tablist-cap` for a tab past the first 8 of its tablist and `opener-cap` for a dialog opener past the first 3 look-alikes in one container. A control of any kind is left alone as `behind-modal` while a modal dialog it is not inside is shown, such as a cookie consent dialog. See [Discovering controls](../state-explorer#discovering-controls).
 
 A clean control goes in `passes`, even when requests were blocked. Every other outcome goes in `incomplete`, saying why. If two controls reveal the same element, its finding is reported once, with the step of the control explored first. No controls to explore gives an `inapplicable` entry.
+
+### Checking modal focus
+
+Use `--explore-dialog-focus` only on pages you have permission to interact with. Name an opener with `--explore` and `--explore-kind dialog`, or include `dialog` in `--explore-kinds` with `--explore-auto`. The flag leaves the selection unchanged.
+
+```bash
+npx @a11y-pulse/audit-runner https://shop.example/help --explore '#help-opener' --explore-kind dialog --explore-dialog-focus
+```
+
+```js
+const results = await runAllAudits(adaptors, {
+	stateExplorer: {
+		allow: { selector: "#help-opener", kind: "dialog" },
+		dialogFocus: true,
+	},
+});
+```
+
+The explorer focuses each eligible opener and presses Enter under the usual request and popup guards. The open dialog gets one scan. The explorer checks where focus lands, including the next Tab if necessary, then tries Tab and Shift+Tab inside a confirmed modal. It tries Escape and, if needed, a safe dismissal control reached by keyboard. It records where the site returns focus before restoring the page. See [the keyboard checks and their limits](../state-explorer#checking-modal-focus).
+
+The `dialog-focus-management` result targets the opener. A modal that misses focus both on opening and on the next Tab, or loses focus to the document on dismissal while the opener remains, fails WCAG 2.4.3. A time or step limit leaves unfinished checks for review and preserves any confirmed failure. A different destination, focus leaking to the background, cancelled Escape with a working close button, unclear modality or an unverified exit also needs review. It cannot establish a keyboard trap under WCAG 2.1.2. Non-modal and unopened dialogs receive no focus verdict. The separate `state-explorer` result describes coverage and restoration.
+
+The node's `reproduce` step describes the opening action. Its `requestsBlocked.first` can include the first blocked request's method, URL and navigation flag. The focus evidence records the keys and targets plus blocked request and popup counts. Check blocked requests before replaying a step without guards.
+
+Skipping `dialog-focus-management` leaves the selected controls on the usual click path. Skipping `state-explorer` in the API also disables the focus check. The CLI rejects exploration with `--skip state-explorer`.
 
 ### Pages that do not load cleanly
 
@@ -267,6 +293,7 @@ const results = await runAllAudits(adaptors, {
 | `tabSession.maxTabPresses` | Tab presses the shared tab pass may make. | `4096` |
 | `stateExplorer` | Pass `{ allow, timeLimit? }` to explore the control matching the `allow` selector. `allow` is a selector, or `{ selector, kind }` to explore it as a `"disclosure"`, `"tab"` or `"dialog"`, as `--explore-kind` does. An unknown `kind` throws a `RangeError` before any audit runs. Set `timeLimit` in milliseconds. The runner uses the smaller of this limit and the time left under `maxDuration`. It allows up to 30 extra seconds for an active scan and restoration. See [Exploring a control](#exploring-a-control) for exclusions and page-load requirements. | none |
 | `stateExplorer.discover` | Find and explore controls automatically, as `--explore-auto` does. Takes `max`, `skip`, `keep`, `previousRepresentatives`, `riskyNamePattern`, `kinds` and `maxTabsPerTablist`. With `discover`, `allow` is optional. See [Exploring controls automatically](#exploring-controls-automatically). | none |
+| `stateExplorer.dialogFocus` | Use the keyboard for selected dialogs and [check modal focus](#checking-modal-focus). | `false` |
 | `onWarning` | Called with a message when something qualifies the results without stopping the run, such as the page navigating away mid-run. | none |
 
 ## Results
@@ -295,6 +322,7 @@ The return value is in the shape of [axe-core's results object](https://github.c
 | Paste blocked on sign-in fields (WCAG 3.3.8) | `accessible-authentication` |
 | Disclosure operability (WCAG 2.1.1 and 4.1.2) | `disclosure-operability` |
 | Content a control reveals, only with `stateExplorer`, `--explore` or `--explore-auto` | `state-explorer` |
+| Modal focus management (WCAG 2.4.3), only with `stateExplorer.dialogFocus` or `--explore-dialog-focus` | `dialog-focus-management` |
 
 ### Converting results yourself
 
@@ -308,6 +336,8 @@ const { help, description, helpUrl } = AUDIT_METADATA["focus-appearance"];
 ```
 
 `AUDIT_METADATA` holds each audit's name (`help`), description and help page, keyed by the IDs above, for showing an audit without converting a result.
+
+Pass the individual exploration results to `dialogFocusManagementToAxe(explored.controls.map(({ result }) => result))` to convert the keyboard observations from `exploreControls`.
 
 axe-core is injected into the page and every same-origin iframe inside it, so its rules cover framed content. A cross-origin iframe cannot be reached and is reported by axe-core's own `frame-tested` rule as needing review. The A11y Pulse audits examine the top document only.
 
@@ -323,7 +353,7 @@ The audits run one after another on the one page, in an order chosen so that non
 6. **Text spacing, resize text, reflow.** Each changes the page's styles or viewport and puts them back before the next starts. Resize text is not run from a viewport narrower than 640 CSS px, where it is reported as `inapplicable`: it halves the viewport, and half of a phone-sized one is narrower than any zoom level produces.
 7. **Keyboard trap exits.** When the tab pass found a focus cycle, the standard exit keys are tried. They can dismiss an overlay, which is why everything that measures the page as loaded has already run.
 8. **Disclosure operability**, because it operates the page's own controls.
-9. **State explorer** runs last when requested. If restoration fails, later audits cannot pick up findings from what it left open.
+9. **State explorer** runs last when requested. It checks modal focus during the same opening when enabled. If restoration fails, later audits cannot pick up findings from what it left open.
 
 Before each step from 5 onwards the runner checks that the page is still the document it started on, and reloads it if not.
 
@@ -375,7 +405,7 @@ So when the page-load scans finish, the runner keeps in the page a reference to 
 
 Only a `target` that is one selector in the main document is looked up. A node in a frame or a shadow root, or one whose element the page cannot find, is compared by `target` instead, including frames and shadow roots, and is not left out for being outside a dialog: it is added only if no node of that rule or audit had that target at load or for a control explored earlier.
 
-Each new node has a `reproduce` array. Its structured steps can drive a browser, and `text` gives the instruction to display.
+Each new node has a `reproduce` array. Its structured steps can drive a browser, and `text` gives the instruction to display. When a step includes `"key": "Enter"`, focus the opener and press Enter once. This applies to both the focus check and any content revealed by that opening. Steps without a key still use a click.
 
 The runner adds nodes to the matching entry or creates one. It combines the tags, uses the higher impact and increases `nodeCount` by the number of added nodes. An audit's `reportLimit` limits which nodes the runner can compare and count. The runner omits open-state `passes` and `inapplicable` entries.
 
@@ -433,6 +463,7 @@ Each audit documents the cases where it reports a problem that is not one, and w
 - [Moving content](../moving-content-audit#known-false-positives)
 - [Paste blocking](../paste-blocking-audit#known-false-positives)
 - [Disclosure operability](../disclosure-operability-audit#known-false-positives)
+- [Modal focus management](../state-explorer#checking-modal-focus)
 
 ## JSON output
 
@@ -503,6 +534,7 @@ Fields an audit did not record are left out. Three names mean the same thing whe
 | `paste-blocking-evidence` | `kind`, `signals`, `blocked`, `detectedBy`, `autocomplete`, `boxes`, `partialProbe`, `suppressed` |
 | `disclosure-operability-evidence` | `signals`, `expanded`, `controls`, `keysTried`, `attempts` (what each key press changed, and whether it had a request stopped), `pointer`, `openedOnFocus`, `restored`, `leftCollapsed` (other controls operating it collapsed that could not be expanded again, only when there are any), `blockedRequest` |
 | `state-explorer-evidence` | `step` (the step that opens or selects the control, with its `kind`), `stopped` (why exploring stopped short, or `null`), `restoration` (`restored` and the `mismatches`), `blocked` (the `requests` stopped, up to 20, their `requestCount`, and the `popups` the page tried to open), `failedAudits` (the ids of the audits that only read the page and failed while it was open, present only when any did), `coverage` (the control's outcome and the `kind` it was explored as), `group` (`{ signature, size }` for a discovered control, else `null`), `blockedOutsideControls` (requests blocked outside every control's window), `discovery` (counts and skips, only with `--explore-auto` or `stateExplorer.discover`) |
+| `dialog-focus-management-evidence` | `modality`, `initial`, `afterTab`, `entry`, `forward`, `backward`, `dismissedBy`, `returnedTo`, `triggerPresent`, `keys`, `interrupted` and `blocked` (request and popup counts) |
 
 ## Releasing
 

@@ -381,12 +381,53 @@ describe("parseArgs", () => {
 		).toEqual({ kind: "error", message: "Only one --explore-kinds may be given." });
 	});
 
+	it.each([
+		[],
+		["--explore", "#one"],
+		["--explore", "#one", "--explore-kind", "tab"],
+		["--explore-auto", "2"],
+		["--explore-auto", "2", "--explore-kinds", "tab,disclosure"],
+	])("requires an explicit dialog selection for the focus check (%s)", (...args) => {
+		expect(parseArgs(["https://example.com", "--explore-dialog-focus", ...args])).toEqual({
+			kind: "error",
+			message: "--explore-dialog-focus requires dialog in --explore-kind or --explore-kinds.",
+		});
+	});
+
+	it("refuses a value on --explore-dialog-focus", () => {
+		expect(parseArgs(["https://example.com", "--explore-dialog-focus=false"])).toEqual({
+			kind: "error",
+			message: "--explore-dialog-focus does not take a value.",
+		});
+	});
+
 	it("reports --list-audits without needing a url", () => {
 		expect(parseArgs(["--list-audits"])).toEqual({ kind: "list-audits" });
 	});
 });
 
 describe("stateExplorerOptions", () => {
+	it.each([
+		[
+			["--explore", "#help", "--explore-kind", "dialog"],
+			{ allow: { selector: "#help", kind: "dialog" } },
+		],
+		[
+			["--explore-auto", "3", "--explore-kinds", "tab,dialog"],
+			{ discover: { max: 3, kinds: ["tab", "dialog"] } },
+		],
+	] as const)(
+		"preserves the selected controls for --explore-dialog-focus (%j)",
+		(args, expected) => {
+			const parsed = parseArgs(["https://example.com", ...args, "--explore-dialog-focus"]);
+
+			expect(parsed.kind === "run" && stateExplorerOptions(parsed)).toStrictEqual({
+				...expected,
+				dialogFocus: true,
+			});
+		},
+	);
+
 	it("asks for nothing without --explore or --explore-auto", () => {
 		expect(stateExplorerOptions({})).toBeUndefined();
 	});

@@ -14,6 +14,7 @@ import {
 import type { SuspiciousNameResult } from "@a11y-pulse/suspicious-accessible-name-audit";
 import type { AxeResults, NodeResult, Result } from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EXPLORER_AND_DIALOG_FOCUS, EXPLORER_ONLY } from "../tests/helpers/skip.js";
 import { AUDIT_FAILED_TAG, AXE_CORE_AUDIT_ID, BrowserClosedError } from "./audit-failure.js";
 import {
 	AUDIT_IDS,
@@ -22,6 +23,7 @@ import {
 	runAllAudits,
 } from "./run-audits.js";
 import { AUDIT_INCONCLUSIVE_TAG } from "./to-axe/audit-output.js";
+import { DIALOG_FOCUS_MANAGEMENT_AUDIT_ID } from "./to-axe/dialog-focus-management.js";
 import { DISCLOSURE_OPERABILITY_AUDIT_ID } from "./to-axe/disclosure-operability.js";
 import { FILENAME_ALT_TEXT_AUDIT_ID } from "./to-axe/filename-alt-text.js";
 import { ORPHANED_TAB_ROLES_AUDIT_ID } from "./to-axe/orphaned-tab-roles.js";
@@ -91,9 +93,6 @@ const SELECTOR = "#ship-toggle";
 const RUN_BUDGET_MS = 1_000;
 const PAST_THE_BUDGET_MS = 5_000;
 const LONGER_THAN_ANY_GRACE_MS = 600_000;
-const EXPLORER_ONLY = AUDIT_IDS.filter(
-	(id) => id !== AXE_CORE_AUDIT_ID && id !== STATE_EXPLORER_AUDIT_ID,
-);
 const READING_AUDIT_IDS = [
 	FILENAME_ALT_TEXT_AUDIT_ID,
 	ORPHANED_TAB_ROLES_AUDIT_ID,
@@ -1053,6 +1052,36 @@ describe("runAllAudits telling what a control revealed from what was there at lo
 		expect(explore).not.toHaveBeenCalled();
 		expect(scriptsRun(adaptors)).toContain("releaseLoadStateScript");
 	});
+
+	it.each([
+		["axe-core did not complete", [...EXPLORER_AND_DIALOG_FOCUS, AXE_CORE_AUDIT_ID]],
+		[
+			"the page was left changed",
+			EXPLORER_AND_DIALOG_FOCUS.filter((id) => id !== DISCLOSURE_OPERABILITY_AUDIT_ID),
+		],
+	] as const)(
+		"marks both exploration and modal focus inconclusive when %s",
+		async (reason, skip) => {
+			disclosureOperability.mockResolvedValue({
+				...NOTHING_OPERATED,
+				passed: [{ selector: "#gift-toggle", restored: false }],
+			});
+			const result = await runAllAudits(fakeAdaptors(), {
+				skip,
+				stateExplorer: { allow: { selector: SELECTOR, kind: "dialog" }, dialogFocus: true },
+			});
+
+			expect(explore).not.toHaveBeenCalled();
+
+			for (const id of [STATE_EXPLORER_AUDIT_ID, DIALOG_FOCUS_MANAGEMENT_AUDIT_ID]) {
+				expect(result.incomplete.find((entry) => entry.id === id)).toMatchObject({
+					tags: expect.arrayContaining([AUDIT_INCONCLUSIVE_TAG]),
+					description: expect.stringContaining(reason),
+					nodes: [],
+				});
+			}
+		},
+	);
 
 	it("names the control left collapsed when the disclosure audit put back the one it operated", async () => {
 		disclosureOperability.mockResolvedValue({

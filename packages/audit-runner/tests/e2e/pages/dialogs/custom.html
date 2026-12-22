@@ -119,7 +119,7 @@ Stove	1</textarea>
 			return;
 		}
 
-		if (event.key === "Tab" && modal.hasAttribute("data-contain")) {
+		if (event.key === "Tab" && modal.hasAttribute("data-contain") && modal.contains(document.activeElement)) {
 			const items = focusables(modal);
 			const index = items.indexOf(document.activeElement);
 			const next = event.shiftKey ? index - 1 : index + 1;

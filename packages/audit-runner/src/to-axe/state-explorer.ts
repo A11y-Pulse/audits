@@ -158,6 +158,8 @@ const INELIGIBLE: Record<IneligibleReason, string> = {
 		'This control has aria-expanded="true" or its dialog is already shown, so it was not opened.',
 	"behind-modal":
 		"A modal dialog is shown and this control is not inside it, so it was not opened.",
+	"unsafe-keyboard-activation":
+		"The explorer could not safely activate this dialog opener with Enter.",
 };
 
 /** Why a control already marked expanded was not opened. Its content was on show at load. */
@@ -175,7 +177,7 @@ const DID_NOT_OPEN: Record<ControlKind, string> = {
 		"The control did not open or stay open after the click. Check aria-expanded and the visibility of the panel named by aria-controls.",
 	tab: "The tab did not become selected, or did not stay selected, after it was clicked. Check aria-selected and the visibility of its tab panel.",
 	dialog:
-		"No dialog was shown after the click, or it did not stay shown. Check that the control shows a <dialog>, or an element whose role is dialog or alertdialog.",
+		"The dialog did not open or stay open. Check that the control shows a <dialog>, or an element whose role is dialog or alertdialog.",
 };
 
 const MISMATCHES: Record<RestoreMismatch, string> = {

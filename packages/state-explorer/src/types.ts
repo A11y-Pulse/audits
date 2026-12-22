@@ -18,6 +18,7 @@ export type IneligibleReason =
 	| "no-selected-tab"
 	/** A dialog opener with `aria-expanded="true"`, or whose dialog is shown already. */
 	| "already-open"
+	| "unsafe-keyboard-activation"
 	/** A modal dialog is shown and the control is not inside it. */
 	| "behind-modal";
 
@@ -33,6 +34,8 @@ export type TriggerInfo = {
 export type ReproductionStep = {
 	/** `select` for a tab, `open` for the other kinds. */
 	action: "open" | "select";
+	/** When present, focus the trigger and press this key instead of clicking. */
+	key?: "Enter";
 	kind: ControlKind;
 	selector: string;
 	name: string;
@@ -160,11 +163,46 @@ export type OpenControl = {
 	surfaceSelector: string | null;
 };
 
+export type DialogFocusTarget = {
+	kind: "inside" | "trigger" | "background" | "document" | "browser";
+	selector: string | null;
+};
+
+export type DialogFocusTraversal = "cycle" | "outside" | "incomplete";
+
+export type DialogFocusResult = {
+	modality: "native" | "aria" | "non-modal" | "ambiguous";
+	initial: DialogFocusTarget;
+	/** The first Tab destination when focus started outside the dialog. */
+	afterTab: DialogFocusTarget | null;
+	entry: "immediate" | "next-tab" | "missed" | "incomplete";
+	forward: DialogFocusTraversal;
+	backward: DialogFocusTraversal;
+	/** Only dismissals by keyboard, before the explorer restores the page. */
+	dismissedBy: "escape" | "control" | null;
+	returnedTo: DialogFocusTarget | null;
+	/** Whether the original opener was still present when focus returned. */
+	triggerPresent: boolean | null;
+	/** Each attempted key and its intended target. */
+	keys: { key: "Enter" | "Tab" | "Shift+Tab" | "Escape"; target: DialogFocusTarget }[];
+	interrupted:
+		| "time-limit"
+		| "step-limit"
+		| "dialog-changed"
+		| "focus-changed"
+		| "navigation"
+		| "popup-escaped"
+		| "error"
+		| null;
+};
+
 export type ExploreDisclosureOptions<T> = {
 	selector: string;
 	/** Explore it as this kind, whatever its markup says. */
 	kind?: ControlKind;
 	scan: (open: OpenControl) => Promise<T>;
+	/** Activate dialog openers by keyboard and observe focus before restoration. */
+	dialogFocus?: boolean;
 	/** Deadline in milliseconds for starting work. An active scan can finish after the deadline. */
 	timeLimit?: number;
 };
@@ -201,6 +239,8 @@ export type ExploreDisclosuresOptions<T> = {
 	controls: readonly ExploreControl[];
 	/** Runs once for each control while it is open. */
 	scan: (open: OpenControl) => Promise<T>;
+	/** Activate dialog openers by keyboard and observe focus before restoration. */
+	dialogFocus?: boolean;
 	/** Milliseconds for the whole loop before no new work starts. A scan already running is let finish. */
 	timeLimit?: number;
 };
@@ -228,6 +268,8 @@ export type ExplorationResult<T> = {
 	step: ReproductionStep | null;
 	/** The return value of a completed scan, even if it finished after the deadline. */
 	scan: T | null;
+	/** Observations from a dialog opened with the keyboard when requested. */
+	dialogFocus?: DialogFocusResult;
 	/** The first stop reason, or null. An escaped popup takes precedence. */
 	stopped: ExplorationStop | null;
 	restoration: { restored: boolean; mismatches: RestoreMismatch[] };

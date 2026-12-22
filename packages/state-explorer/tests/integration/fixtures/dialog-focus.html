@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Modal focus</title><script src="dialogs.js"></script></head><body>
+<input id="before" aria-label="Search">
+<button id="opener" type="button" aria-haspopup="dialog" aria-controls="modal">Preferences</button>
+<div id="modal" role="dialog" aria-modal="true" aria-label="Preferences" hidden>
+	<label>Name<input id="first" value="Private value"></label>
+	<button id="save" type="button">Save</button>
+	<form id="form" method="post" action="/never-submit"><button id="send">Close</button></form>
+	<button id="cancel" type="button">Cancel</button>
+</div>
+<button id="after" type="button">Other</button>
+<script>
+	const mode = new URLSearchParams(location.search).get("case");
+	let trigger = document.getElementById("opener");
+	const modal = document.getElementById("modal");
+	const first = document.getElementById("first");
+	const cancel = document.getElementById("cancel");
+	const save = document.getElementById("save");
+	const send = document.getElementById("send");
+	const after = document.getElementById("after");
+	const delayMs = 150;
+	const originalUrl = location.href;
+
+	if (mode === "portal") {
+		document.body.append(modal);
+	}
+
+	if (mode === "tooltip") {
+		const tip = document.createElement("div");
+		tip.popover = "manual";
+		tip.setAttribute("role", "tooltip");
+		tip.textContent = "First and last name";
+		modal.append(tip);
+		first.onfocus = () => tip.showPopover();
+		first.onblur = () => tip.hidePopover();
+	}
+
+	if (mode === "custom-opener") {
+		const control = document.createElement("div");
+		control.id = trigger.id;
+		control.setAttribute("role", "button");
+		control.tabIndex = 0;
+		control.setAttribute("aria-haspopup", "dialog");
+		control.textContent = trigger.textContent;
+		trigger.replaceWith(control);
+		trigger = control;
+		trigger.onkeydown = (event) => {
+			if (event.key === "Enter") {
+				modal.hidden = false;
+				save.focus();
+			}
+		};
+	}
+
+	if (mode === "focus-class") {
+		trigger.onfocus = () => trigger.classList.add("focus-visible");
+	}
+
+	if (mode === "container") {
+		modal.tabIndex = -1;
+	}
+
+	if (mode === "popover") {
+		modal.popover = "manual";
+	}
+
+	if (mode === "close-icon") {
+		cancel.setAttribute("aria-label", "Close");
+		cancel.textContent = "X";
+	}
+
+	if (mode === "scoped-escape") {
+		cancel.textContent = "Got it";
+		modal.onkeydown = (event) => {
+			if (event.key === "Escape") {
+				dismiss();
+			}
+		};
+	}
+
+	if (mode === "non-modal") {
+		modal.setAttribute("aria-modal", "false");
+	}
+
+	if (mode === "ambiguous") {
+		modal.removeAttribute("aria-modal");
+		modal.style.cssText = "position: fixed; inset: 0; background: white";
+	}
+
+	if (mode === "no-exit") {
+		cancel.remove();
+	}
+
+	if (mode === "masked-dismissal") {
+		cancel.setAttribute("aria-label", "Cancel");
+		cancel.textContent = "Delete account";
+	}
+
+	if (mode === "risky") {
+		trigger.textContent = "Save";
+	}
+
+	if (mode === "masked-action") {
+		trigger.setAttribute("aria-label", "Preferences");
+		trigger.textContent = "Delete account";
+	}
+
+	if (mode === "redirect") {
+		trigger.onfocus = () => after.focus();
+	}
+
+	if (mode === "changed-opener") {
+		trigger.onfocus = () => {
+			trigger.textContent = "Delete";
+			trigger.setAttribute("aria-expanded", "true");
+			trigger.setAttribute("form", "form");
+			trigger.type = "submit";
+		};
+	}
+
+	if (mode === "in-link") {
+		const link = document.createElement("a");
+		link.href = "/never-open";
+		trigger.replaceWith(link);
+		link.append(trigger);
+	}
+
+	if (mode === "submit") {
+		trigger.setAttribute("form", "form");
+		trigger.type = "submit";
+	}
+
+	if (mode === "inert") {
+		trigger.inert = true;
+	}
+
+	if (mode === "disabled") {
+		trigger.disabled = true;
+	}
+
+	if (mode === "changed-dismissal" || mode === "changed-modality") {
+		window.addEventListener("keydown", (event) => {
+			if (event.key === "Enter" && event.target === cancel) {
+				if (mode === "changed-dismissal") {
+					cancel.textContent = "Delete";
+				} else {
+					modal.setAttribute("aria-modal", "false");
+				}
+			}
+		}, true);
+	}
+
+	trigger.addEventListener("click", () => {
+		modal.hidden = false;
+
+		if (mode === "popover") {
+			modal.showPopover();
+		}
+
+		if (mode === "history" || mode === "history-cancel") {
+			history.pushState({}, "", "?modal=prefs");
+		}
+
+		if (mode === "fragment") {
+			location.hash = "preferences";
+		}
+
+		if (mode === "delegated-click") {
+			save.click();
+		}
+
+		if (mode === "container") {
+			modal.focus();
+		} else if (mode === "late") {
+			setTimeout(() => first.focus(), delayMs);
+		} else if (!["next", "missed", "delayed-entry"].includes(mode)) {
+			first.focus();
+		}
+
+		if (mode === "blocked") {
+			fetch("/never-submit", { method: "POST" }).catch(() => {});
+			window.open("/never-open");
+		}
+	});
+
+	function dismiss() {
+		if (mode === "popover") {
+			modal.hidePopover();
+		}
+
+		if (mode === "history" || mode === "history-cancel") {
+			history.replaceState({}, "", originalUrl);
+		}
+
+		if (mode === "fragment") {
+			location.hash = "";
+		}
+
+		modal.hidden = true;
+
+		if (mode === "removed") {
+			trigger.remove();
+			after.focus();
+		} else if (mode === "late-return") {
+			setTimeout(() => trigger.focus(), delayMs);
+		} else if (mode !== "lost") {
+			trigger.focus();
+		}
+	}
+
+	cancel.addEventListener("click", dismiss);
+	document.addEventListener("keydown", (event) => {
+		if (modal.hidden) {
+			return;
+		}
+
+		if (event.key === "Escape") {
+			if (mode === "closing") {
+				modal.setAttribute("aria-modal", "false");
+				setTimeout(dismiss, delayMs);
+			} else if (!["cancel", "reverse-cancel", "no-exit", "changed-dismissal", "changed-modality", "masked-dismissal", "close-icon", "history-cancel", "scoped-escape"].includes(mode)) {
+				dismiss();
+			}
+
+			return;
+		}
+
+		if (event.key !== "Tab" || mode === "portal") {
+			return;
+		}
+
+		event.preventDefault();
+
+		if (mode === "nested") {
+			mountDialog("second", "<button>Close</button>");
+
+			return;
+		}
+
+		if (mode === "replaced") {
+			modal.replaceWith(modal.cloneNode(true));
+
+			return;
+		}
+
+		if ((mode === "delayed-entry" && event.target === trigger) || (mode === "delayed-wrap" && event.target === cancel && !event.shiftKey)) {
+			after.focus();
+			setTimeout(() => first.focus(), delayMs);
+
+			return;
+		}
+
+		if (mode === "missed" || (["forward", "scoped-escape"].includes(mode) && !event.shiftKey) || (mode === "backward" && event.shiftKey)) {
+			after.focus();
+
+			return;
+		}
+
+		const stops = [first, save, send];
+
+		if (cancel.isConnected && (mode !== "reverse-cancel" || event.shiftKey)) {
+			stops.push(cancel);
+		}
+
+		const index = stops.indexOf(document.activeElement);
+		const next = index + (event.shiftKey ? -1 : 1);
+		stops[(next + stops.length) % stops.length].focus();
+	});
+</script>
+</body></html>

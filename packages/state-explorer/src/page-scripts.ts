@@ -2,11 +2,14 @@ import * as dom from "@a11y-pulse/browser-adaptor/dom";
 import type {
 	ActivationTarget,
 	ControlKind,
+	DialogFocusResult,
+	DialogFocusTarget,
 	DiscoveredPage,
 	DiscoverySkipReason,
 	DismissStep,
 	IneligibleReason,
 	Located,
+	LocatedTrigger,
 	PageSnapshot,
 	PageState,
 	Place,
@@ -102,6 +105,14 @@ type ExplorerStash = {
 	dialogSeen: boolean;
 	/** For a dialog, whether its opener sat in a modal dialog at the snapshot, which Escape could close. */
 	modalShown: boolean;
+	dialogFocus?: {
+		surface: Element;
+		modality: DialogFocusResult["modality"];
+		originalUrl: string;
+		openedUrl: string;
+		stops: Element[];
+	};
+	finishEnter?: () => boolean;
 	/**
 	 * The main document's elements other than the trigger that had `aria-expanded="true"` and were
 	 * rendered at the snapshot. Opening the control can collapse one, as a one-open accordion does.
@@ -751,6 +762,7 @@ export const locateScript = withHelpers(
 		stash.dialogRoot = null;
 		stash.dialogSeen = false;
 		stash.modalShown = false;
+		stash.dialogFocus = undefined;
 		stash.others = [];
 		stash.reopened = [];
 
@@ -837,6 +849,8 @@ function unguard(stashKey: string): void {
 	const stash = explorerStash(stashKey);
 
 	try {
+		stash.finishEnter?.();
+
 		for (const undo of (stash.unguard ?? []).reverse()) {
 			undo();
 		}
@@ -1086,9 +1100,14 @@ export const stateScript = withHelpers(
  * modal dialog the opener sits in, such as the consent dialog around a preferences button.
  */
 export const escapeSafeScript = withHelpers(
-	SURFACE_HELPERS,
-	function escapeSafeScript(stashKey: string): boolean {
+	[...SURFACE_HELPERS, openPopovers, renderedInside, dialogModality, dialogStatus],
+	function escapeSafeScript(stashKey: string, keyboardDialog = false): boolean {
 		const stash = explorerStash(stashKey);
+
+		if (keyboardDialog) {
+			return dialogStatus(stash) === "open";
+		}
+
 		const surface = surfaceOf(stashedElement(stash, "trigger"), stash.kind, stash.shownDialogs);
 
 		if (!stash.modalShown) {
@@ -1152,6 +1171,360 @@ export const surfaceSelectorScript = withHelpers(
 		const surface = surfaceOf(stashedElement(stash, "trigger"), stash.kind, stash.shownDialogs);
 
 		return surface ? uniqueSelector(surface) : null;
+	},
+);
+
+export type DialogPosition = {
+	status: "open" | "closed" | "dialog-changed" | "navigation" | "focus-changed";
+	modality: DialogFocusResult["modality"];
+	target: DialogFocusTarget;
+	token: number;
+	dismiss: boolean;
+	triggerPresent: boolean;
+};
+
+function dialogModality(surface: Element): DialogFocusResult["modality"] {
+	if (!isDialogElement(surface)) {
+		return "ambiguous";
+	}
+
+	try {
+		if (surface.matches(":modal")) {
+			return "native";
+		}
+	} catch {}
+
+	const modal = surface.getAttribute("aria-modal")?.toLowerCase();
+
+	if (modal === "true") {
+		return "aria";
+	}
+
+	return modal === "false" || surface.localName === "dialog" ? "non-modal" : "ambiguous";
+}
+
+function submitsOutsideDialog(element: Element): boolean {
+	if (!submitsForm(element)) {
+		return false;
+	}
+
+	const { form, type } = element as HTMLButtonElement | HTMLInputElement;
+	const method = element.getAttribute("formmethod") ?? form?.getAttribute("method") ?? "";
+
+	// Whitespace around the method makes the browser fall back to GET.
+	return type === "reset" || method.toLowerCase() !== "dialog";
+}
+
+function keyboardSafe(element: Element, dismiss = false): boolean {
+	const link = element.closest("a[href], area[href]");
+
+	return (
+		element instanceof HTMLElement &&
+		element.isConnected &&
+		isShown(element) &&
+		!isDisabledControl(element) &&
+		!dataDisabled(element) &&
+		!isCheckableControl(element) &&
+		!isTextEntryControl(element) &&
+		!(dismiss ? submitsOutsideDialog(element) : submitsForm(element)) &&
+		(link === null || (link === element && link.getAttribute("href")?.startsWith("#") === true)) &&
+		!element.matches("select, iframe, object, embed") &&
+		!element.closest("[aria-disabled='true']") &&
+		!element.parentElement?.closest("button, select, textarea")
+	);
+}
+
+function dialogStatus(stash: ExplorerStash): DialogPosition["status"] {
+	const { trigger, shownDialogs, dialogFocus } = stash;
+
+	if (
+		!dialogFocus ||
+		!stash.unguard ||
+		(location.href !== dialogFocus.originalUrl &&
+			location.href !== dialogFocus.openedUrl &&
+			!(location.hash === "" && location.href === `${dialogFocus.originalUrl}#`))
+	) {
+		return "navigation";
+	}
+
+	const { surface, modality } = dialogFocus;
+
+	if (
+		stash.modalShown ||
+		shownDialogs.includes(surface) ||
+		dialogElements().some(
+			(other) => other !== surface && !shownDialogs.includes(other) && dialogShown(other),
+		) ||
+		openPopovers().some(
+			(other) =>
+				!stash.popovers.includes(other) &&
+				!renderedInside(surface, other) &&
+				!renderedInside(other, surface),
+		)
+	) {
+		return "dialog-changed";
+	}
+
+	if (!surface.isConnected || !dialogShown(surface)) {
+		return "closed";
+	}
+
+	if (
+		surfaceOf(trigger, "dialog", shownDialogs) !== surface ||
+		dialogModality(surface) !== modality
+	) {
+		return "dialog-changed";
+	}
+
+	const focused = document.activeElement;
+
+	if (focused?.matches("iframe, object, embed") || focused?.shadowRoot?.activeElement) {
+		return "focus-changed";
+	}
+
+	return "open";
+}
+
+function actionText(element: Element): string {
+	const text = element instanceof HTMLInputElement ? element.value : element.textContent;
+
+	return (text ?? "").replace(/\s+/g, " ").trim();
+}
+
+function dismissesByKey(element: Element, pattern: string): boolean {
+	if (
+		(!element.matches("button, input[type=button]") && ariaRole(element) !== "button") ||
+		element.closest("a[href], area[href]") ||
+		!keyboardSafe(element, true)
+	) {
+		return false;
+	}
+
+	const dismiss = new RegExp(pattern, "i");
+	const label = actionText(element);
+
+	// An accessible name can mask a different visible action.
+	return (
+		dismiss.test(triggerName(element)) && (!label || /^x$/i.test(label) || dismiss.test(label))
+	);
+}
+
+const KEYBOARD_HELPERS = [
+	...SURFACE_HELPERS,
+	dataDisabled,
+	isDisabledControl,
+	isCheckableControl,
+	isTextEntryControl,
+	submitsForm,
+	navigatesAway,
+	triggerName,
+	submitsOutsideDialog,
+	keyboardSafe,
+	actionText,
+	dismissesByKey,
+	dialogModality,
+	dialogStatus,
+	openPopovers,
+];
+
+export const dialogPositionScript = withHelpers(
+	[...KEYBOARD_HELPERS, getSelector, renderedInside],
+	function dialogPositionScript(
+		stashKey: string,
+		url: string,
+		dismissPattern: string,
+		pin: boolean,
+	): DialogPosition {
+		const stash = explorerStash(stashKey);
+		const { trigger, shownDialogs } = stash;
+
+		if (pin) {
+			const surface = surfaceOf(trigger, "dialog", shownDialogs);
+
+			if (surface && !stash.dialogFocus) {
+				stash.dialogFocus = {
+					surface,
+					modality: dialogModality(surface),
+					originalUrl: url,
+					openedUrl: location.href,
+					stops: [],
+				};
+			}
+		}
+
+		const observation = stash.dialogFocus;
+		const surface = observation?.surface;
+		const focused = document.activeElement ?? document.body;
+		const kind = (): DialogFocusTarget["kind"] => {
+			if (!document.hasFocus()) {
+				return "browser";
+			}
+
+			if (focused === document.body || focused === document.documentElement) {
+				return "document";
+			}
+
+			if (focused === trigger) {
+				return "trigger";
+			}
+
+			return surface && renderedInside(surface, focused) ? "inside" : "background";
+		};
+		const target: DialogFocusTarget = {
+			kind: kind(),
+			selector: document.hasFocus() ? getSelector(focused) : null,
+		};
+		// A selector can resolve to a different control after the page re-renders.
+		const stops = observation?.stops ?? [];
+
+		if (!stops.includes(focused)) {
+			stops.push(focused);
+		}
+
+		return {
+			status: dialogStatus(stash),
+			modality: observation?.modality ?? "ambiguous",
+			target,
+			token: stops.indexOf(focused),
+			dismiss: target.kind === "inside" && dismissesByKey(focused, dismissPattern),
+			triggerPresent: trigger?.isConnected === true,
+		};
+	},
+);
+
+type DialogActivation =
+	{ opener: LocatedTrigger; riskyNamePattern: string } | { token: number; dismissPattern: string };
+
+export const guardDialogEnterScript = withHelpers(
+	[
+		...KEYBOARD_HELPERS,
+		dialogOpenAlready,
+		everyElement,
+		shownModals,
+		renderedInside,
+		topLevelOf,
+		blocksPage,
+		behindModal,
+		keyTokens,
+		keyClasses,
+		groupKey,
+		dialogGroupKey,
+		nextPaintScript,
+	],
+	async function guardDialogEnterScript(
+		stashKey: string,
+		url: string,
+		action: DialogActivation,
+	): Promise<boolean> {
+		const stash = explorerStash(stashKey);
+		const element = "opener" in action ? stash.trigger : stash.dialogFocus?.stops[action.token];
+
+		if (!(element instanceof HTMLElement)) {
+			return false;
+		}
+
+		const attributes = [
+			"role",
+			"aria-haspopup",
+			"aria-controls",
+			"command",
+			"commandfor",
+			"href",
+			"type",
+			"popovertarget",
+		];
+		const original = attributes.map((name) => element.getAttribute(name));
+		const safe = (): boolean => {
+			if (!stash.unguard || !document.hasFocus() || behindModal(element)) {
+				return false;
+			}
+
+			if ("opener" in action) {
+				const { opener, riskyNamePattern } = action;
+				const matches = document.querySelectorAll(opener.selector);
+				const risky = new RegExp(riskyNamePattern, "i");
+
+				return (
+					location.href === url &&
+					matches.length === 1 &&
+					matches[0] === element &&
+					!stash.modalShown &&
+					keyboardSafe(element) &&
+					attributes.every((name, index) => element.getAttribute(name) === original[index]) &&
+					triggerName(element) === opener.name &&
+					!risky.test(opener.name) &&
+					!risky.test(actionText(element)) &&
+					!dialogOpenAlready(element)
+				);
+			}
+
+			const surface = stash.dialogFocus?.surface;
+
+			return (
+				surface?.isConnected === true &&
+				dialogStatus(stash) === "open" &&
+				renderedInside(surface, element) &&
+				dismissesByKey(element, action.dismissPattern)
+			);
+		};
+
+		if ("opener" in action) {
+			// Focus styles can change the classes used for grouping.
+			if (dialogGroupKey(element) !== action.opener.groupKey || !safe()) {
+				return false;
+			}
+
+			element.focus({ preventScroll: true });
+			await nextPaintScript();
+		}
+
+		if (document.activeElement !== element || !safe()) {
+			return false;
+		}
+
+		// A keydown handler can move focus before the browser dispatches keypress and click.
+		let accepted = false;
+		const events = ["keydown", "keypress", "keyup", "click"];
+		const guard = (event: Event): void => {
+			if (event instanceof KeyboardEvent && event.key !== "Enter") {
+				return;
+			}
+
+			const allowed =
+				event.composedPath()[0] === element && document.activeElement === element && safe();
+
+			if (event.type === "keydown") {
+				accepted = allowed;
+			}
+
+			if (!accepted || !allowed) {
+				event.preventDefault();
+				event.stopImmediatePropagation();
+			}
+		};
+
+		for (const type of events) {
+			window.addEventListener(type, guard, true);
+		}
+
+		stash.finishEnter = () => {
+			for (const type of events) {
+				window.removeEventListener(type, guard, true);
+			}
+
+			stash.finishEnter = undefined;
+
+			return accepted;
+		};
+
+		return true;
+	},
+);
+
+export const finishDialogEnterScript = withHelpers(
+	[explorerStash],
+	function finishDialogEnterScript(stashKey: string): boolean {
+		return explorerStash(stashKey).finishEnter?.() ?? false;
 	},
 );
 
@@ -1417,14 +1790,32 @@ export const settleReopenedScript = withHelpers(
  * A hook with any other name, such as Delete, is left alone.
  */
 export const dismissScript = withHelpers(
-	[...SURFACE_HELPERS, navigatesAway, submitsForm, triggerName, isDisabledControl, openPopovers],
-	function dismissScript(stashKey: string, step: DismissStep, dismissNamePattern: string): boolean {
+	[...KEYBOARD_HELPERS, renderedInside],
+	function dismissScript(
+		stashKey: string,
+		step: DismissStep,
+		dismissNamePattern: string,
+		keyboardDialog = false,
+	): boolean {
 		const DISMISS_HOOKS =
 			'[data-bs-dismiss="modal"], [data-dismiss="modal"], [data-a11y-dialog-hide], [data-micromodal-close]';
 		const CLOSE_COMMANDS = ["close", "request-close"];
-		const { trigger, kind, shownDialogs, dialogSeen, popovers } = explorerStash(stashKey);
+		const stash = explorerStash(stashKey);
+		const { trigger, kind, shownDialogs, dialogSeen, popovers } = stash;
 		const surface = surfaceOf(trigger, kind, shownDialogs);
 		const shown = surface !== null && dialogShown(surface);
+
+		if (keyboardDialog) {
+			const status = dialogStatus(stash);
+			const popoverOnly = step === "native-close" && stash.unguard && !shown && !stash.dialogFocus;
+
+			if (
+				step === "expanded-trigger" ||
+				(!popoverOnly && status !== "open" && status !== "focus-changed")
+			) {
+				return false;
+			}
+		}
 
 		if (step === "expanded-trigger") {
 			if (
@@ -1482,29 +1873,14 @@ export const dismissScript = withHelpers(
 			ariaRole(element) === "button" ||
 			(element instanceof HTMLInputElement && element.type === "button");
 
-		/** Whether clicking it stays on the page: no link away, and no submission but to a dialog. */
-		const safe = (element: Element): boolean => {
-			if (navigatesAway(element)) {
-				return false;
-			}
-
-			if (!submitsForm(element)) {
-				return true;
-			}
-
-			const { form, type } = element as HTMLButtonElement | HTMLInputElement;
-			const method = element.getAttribute("formmethod") ?? form?.getAttribute("method") ?? "";
-
-			// Not trimmed, as the browser would not: " dialog" is a GET.
-			return type !== "reset" && method.toLowerCase() === "dialog";
-		};
-
 		const inside = Array.from(surface.querySelectorAll("*"));
 		const clickable = (element: Element): element is HTMLElement =>
 			element instanceof HTMLElement &&
 			isRendered(element) &&
 			!isDisabledControl(element) &&
-			safe(element);
+			(!keyboardDialog || dismissesByKey(element, dismissNamePattern)) &&
+			!navigatesAway(element) &&
+			!submitsOutsideDialog(element);
 		const named = inside.find(
 			(element): element is HTMLElement =>
 				clickable(element) &&

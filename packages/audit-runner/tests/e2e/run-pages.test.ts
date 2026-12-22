@@ -8,6 +8,9 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AuditAdaptors, type AuditRunnerResult, runAllAudits } from "../../src/run-audits";
 import { toJson } from "../../src/serialise";
+import { DIALOG_FOCUS_MANAGEMENT_AUDIT_ID } from "../../src/to-axe/dialog-focus-management";
+import { STATE_EXPLORER_AUDIT_ID } from "../../src/to-axe/state-explorer";
+import { EXPLORER_AND_DIALOG_FOCUS } from "../helpers/skip";
 import { adaptors } from "../integration/helpers/adaptors";
 import {
 	AXE_RULE_IDS,
@@ -197,8 +200,43 @@ describeEachEngine<AuditAdaptors>(
 							continue;
 						}
 
-						it(testName(expectation), () => {
-							assertExpectation(result, expectation);
+						it(testName(expectation), async () => {
+							if (expectation.audit !== DIALOG_FOCUS_MANAGEMENT_AUDIT_ID) {
+								assertExpectation(result, expectation);
+
+								return;
+							}
+
+							expect(bucketsFor(result, expectation.audit)).toEqual([]);
+							const selector = expectation.target;
+
+							if (typeof selector !== "string") {
+								throw new Error("A dialog focus expectation needs an opener selector.");
+							}
+
+							// Each opener needs a fresh page because a dialog can have no safe way out.
+							const page = await engine.newPage();
+
+							try {
+								await page.goto(`${server.url}/${pagePath}`);
+								const observed = await runAllAudits(page.adaptor, {
+									skip: EXPLORER_AND_DIALOG_FOCUS,
+									stateExplorer: { allow: { selector, kind: "dialog" }, dialogFocus: true },
+								});
+
+								expect(bucketsFor(observed, STATE_EXPLORER_AUDIT_ID, selector)).toHaveLength(1);
+
+								if (expectation.outcome === "clean") {
+									expect(bucketsFor(observed, STATE_EXPLORER_AUDIT_ID, selector)).toEqual([
+										"passes",
+									]);
+									expect(bucketsFor(observed, expectation.audit)).toEqual(["inapplicable"]);
+								}
+
+								assertExpectation(observed, expectation);
+							} finally {
+								await page.close();
+							}
 						});
 					}
 				});
