@@ -1,5 +1,6 @@
+import { nextPaintScript } from "@a11y-pulse/browser-adaptor/dom";
 import { asEvaluate } from "@a11y-pulse/integration-harness/fake-evaluate";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ReflowAuditAdaptor } from "./adaptor.js";
 import { DEFAULT_SCREENSHOT_LIMIT, runReflowAudit } from "./audit.js";
 import {
@@ -38,6 +39,7 @@ function createFake(opts: {
 	fingerprints?: LayoutFingerprint[];
 	measure?: ReflowMeasure | (() => ReflowMeasure);
 	throwOnMeasure?: Error;
+	onPaint?: (width: number) => void;
 	screenshotClipScale?: number;
 	pageDimensions?: { width: number; height: number };
 	/** Make a capture whose clip starts left of the document origin throw. */
@@ -73,6 +75,10 @@ function createFake(opts: {
 			viewport = { ...v };
 		},
 		evaluate: asEvaluate(async (fn, ...args) => {
+			if (fn === nextPaintScript) {
+				return opts.onPaint?.(viewport.width);
+			}
+
 			if ((fn as unknown) === scrollWindowToScript) {
 				const previous = scroll;
 				scroll = { x: args[0] as number, y: (args[1] as number | null) ?? previous.y };
@@ -157,6 +163,20 @@ describe("runReflowAudit viewport restore", () => {
 
 		expect(fake.setCalls.at(-1)).toEqual(WIDE);
 		expect(fake.current()).toEqual(WIDE);
+	});
+
+	it("keeps the measurement or its error if the page navigates during the final paint", async () => {
+		const onPaint = () => {
+			throw new Error("execution context destroyed");
+		};
+		const measured = createFake({ onPaint });
+		const failed = createFake({ onPaint, throwOnMeasure: new Error("measure failed") });
+
+		await expect(runReflowAudit(measured.adaptor, OPTIONS)).resolves.toMatchObject({
+			bucket: "pass",
+			restored: true,
+		});
+		await expect(runReflowAudit(failed.adaptor, OPTIONS)).rejects.toThrow("measure failed");
 	});
 
 	it("keeps a taller incoming height when narrowing", async () => {
@@ -404,23 +424,26 @@ describe("runReflowAudit settling", () => {
 		expect(result.unsettled).toBe(false);
 	});
 
-	it("does not wait for the layout again after restoring the viewport", async () => {
-		const fake = createFake({ viewport: WIDE });
+	it("waits for a paint at the original width without measuring layout again", async () => {
+		const onPaint = vi.fn();
+		const fake = createFake({ viewport: WIDE, onPaint });
 
 		await runReflowAudit(fake.adaptor, OPTIONS);
 
-		// Two equal readings before measuring and none after the restore.
+		expect(onPaint).toHaveBeenCalledExactlyOnceWith(WIDE.width);
 		expect(fake.fingerprintReads()).toBe(2);
 	});
 });
 
 describe("runReflowAudit already-narrow viewport", () => {
 	it("measures in place without resizing when already 320px or narrower", async () => {
-		const fake = createFake({ viewport: NARROW });
+		const onPaint = vi.fn();
+		const fake = createFake({ viewport: NARROW, onPaint });
 
 		const result = await runReflowAudit(fake.adaptor, OPTIONS);
 
 		expect(fake.setCalls).toEqual([]);
+		expect(onPaint).not.toHaveBeenCalled();
 		expect(result.alreadyNarrow).toBe(true);
 		expect(result.restored).toBe(true);
 		expect(result.viewport).toEqual(NARROW);

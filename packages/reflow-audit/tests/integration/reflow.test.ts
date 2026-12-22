@@ -95,11 +95,15 @@ describeEachEngine<ReflowAuditAdaptor>(
 				await page.adaptor.setViewport({ width: 1024, height: 768 });
 				const result = await runOnPage(page, "responsive.html");
 				const viewport = page.viewportSize();
+				const renderedWidth = await page.adaptor.evaluate(
+					() => document.body.dataset.renderedWidth,
+				);
 
 				expect(result.bucket).toBe("pass");
 				expect(result.restored).toBe(true);
 				expect(viewport?.width).toBe(1024);
 				expect(viewport?.height).toBe(768);
+				expect(renderedWidth).toBe("1024");
 			} finally {
 				await page.close();
 			}

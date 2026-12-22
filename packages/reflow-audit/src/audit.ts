@@ -1,4 +1,4 @@
-import { truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
+import { nextPaintScript, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
 import type { ReflowAuditAdaptor } from "./adaptor.js";
 import {
 	type LayoutFingerprint,
@@ -292,6 +292,12 @@ export async function runReflowAudit(
 		if (!alreadyNarrow) {
 			await adaptor.setViewport(original);
 			restored = true;
+
+			// Resize handlers can replace controls after the viewport size has changed.
+			// Navigation during the paint must not discard the measurement or its error.
+			try {
+				await adaptor.evaluate(nextPaintScript);
+			} catch {}
 		}
 	}
 

@@ -14,5 +14,16 @@
 		<h1>Fluid layout</h1>
 		<p>This page reflows at 320 CSS pixels without horizontal scrolling.</p>
 	</main>
+	<script>
+		window.addEventListener("resize", () => {
+			const width = window.innerWidth;
+
+			requestAnimationFrame(() => {
+				requestAnimationFrame(() => {
+					document.body.dataset.renderedWidth = String(width);
+				});
+			});
+		});
+	</script>
 </body>
 </html>
