@@ -1,5 +1,16 @@
 # @a11y-pulse/state-explorer
 
+## 0.15.0
+
+### Minor Changes
+
+- [#152](https://github.com/A11y-Pulse/audits/pull/152) [`dfd02c8`](https://github.com/A11y-Pulse/audits/commit/dfd02c8b5bf09cd94f24f782b4d038adf0e79ca4) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - Pass `dialogFocus: true` to observe keyboard entry, Tab movement, dismissal and focus return when the state explorer opens a dialog. The explorer records the site's focus behaviour before restoring the page.
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @a11y-pulse/browser-adaptor@0.15.0
+
 ## 0.14.0
 
 ### Minor Changes

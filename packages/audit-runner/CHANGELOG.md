@@ -1,5 +1,34 @@
 # @a11y-pulse/audit-runner
 
+## 0.15.0
+
+### Minor Changes
+
+- [#152](https://github.com/A11y-Pulse/audits/pull/152) [`dfd02c8`](https://github.com/A11y-Pulse/audits/commit/dfd02c8b5bf09cd94f24f782b4d038adf0e79ca4) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - Check keyboard focus in selected dialogs with `stateExplorer.dialogFocus: true` or `--explore-dialog-focus`. The new `dialog-focus-management` audit reports missed entry and lost focus on dismissal, and flags uncertain keyboard exits for review. It shares the state explorer's opening and scan.
+
+### Patch Changes
+
+- Updated dependencies [[`dfd02c8`](https://github.com/A11y-Pulse/audits/commit/dfd02c8b5bf09cd94f24f782b4d038adf0e79ca4)]:
+  - @a11y-pulse/state-explorer@0.15.0
+  - @a11y-pulse/browser-adaptor@0.15.0
+  - @a11y-pulse/context-change-on-focus-audit@0.15.0
+  - @a11y-pulse/disclosure-operability-audit@0.15.0
+  - @a11y-pulse/filename-alt-text-audit@0.15.0
+  - @a11y-pulse/focus-appearance-audit@0.15.0
+  - @a11y-pulse/focus-not-obscured-audit@0.15.0
+  - @a11y-pulse/focus-order-audit@0.15.0
+  - @a11y-pulse/keyboard-trap-audit@0.15.0
+  - @a11y-pulse/moving-content-audit@0.15.0
+  - @a11y-pulse/orphaned-tab-roles-audit@0.15.0
+  - @a11y-pulse/paste-blocking-audit@0.15.0
+  - @a11y-pulse/reflow-audit@0.15.0
+  - @a11y-pulse/resize-text-audit@0.15.0
+  - @a11y-pulse/skip-link-audit@0.15.0
+  - @a11y-pulse/suspicious-accessible-name-audit@0.15.0
+  - @a11y-pulse/tab-orchestrator@0.15.0
+  - @a11y-pulse/text-spacing-audit@0.15.0
+  - @a11y-pulse/unreachable-controls-audit@0.15.0
+
 ## 0.14.0
 
 ### Minor Changes

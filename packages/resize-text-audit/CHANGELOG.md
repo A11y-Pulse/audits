@@ -1,5 +1,13 @@
 # @a11y-pulse/resize-text-audit
 
+## 0.15.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @a11y-pulse/browser-adaptor@0.15.0
+  - @a11y-pulse/text-spacing-audit@0.15.0
+
 ## 0.14.0
 
 ### Patch Changes
