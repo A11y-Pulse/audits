@@ -81,7 +81,7 @@
 	},
 	"devDependencies": {
 		"happy-dom": "^21.0.4",
-		"playwright-core": "^1.66.0",
+		"playwright-core": "^1.66.1",
 		"puppeteer": "^26.0.0"
 	}
 }
