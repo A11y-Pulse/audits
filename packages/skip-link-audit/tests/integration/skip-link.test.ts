@@ -1,3 +1,4 @@
+import { PageUnresponsiveError } from "@a11y-pulse/browser-adaptor";
 import { PlaywrightAdaptor } from "@a11y-pulse/browser-adaptor/playwright";
 import { PuppeteerAdaptor } from "@a11y-pulse/browser-adaptor/puppeteer";
 import {
@@ -397,6 +398,45 @@ describeEachEngine<SkipLinkAuditAdaptor>(
 
 			expect(result.summary).toEqual({ found: 1, passed: 1, failed: 0, unreachable: 0 });
 			expect(result.skipLinks[0]?.passed).toBe(true);
+		});
+	},
+);
+
+describeEachEngine<SkipLinkAuditAdaptor>(
+	"skip link audit on a page that freezes (integration)",
+	{
+		adaptor: {
+			puppeteer: (page) => new PuppeteerAdaptor(page, { callTimeout: 1_000 }),
+			playwright: (page) => new PlaywrightAdaptor(page, { callTimeout: 1_000 }),
+		},
+		unsupported: {
+			"playwright-webkit": WEBKIT_NO_LINK_FOCUS,
+		},
+	},
+	(engine) => {
+		// The fixture's skip link keeps the page's thread busy for this long once activated.
+		const FROZEN_MS = 5_000;
+
+		it("rejects while the page is frozen and accepts calls again once it recovers", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await page.goto(`${server.url}/freeze-on-activation.html?ms=${FROZEN_MS}`);
+
+				const startedAt = performance.now();
+
+				await expect(runSkipLinkAudit(page.adaptor)).rejects.toThrow(PageUnresponsiveError);
+				expect(performance.now() - startedAt).toBeLessThan(FROZEN_MS);
+
+				// The page is usable again as soon as it thaws.
+				await expect
+					.poll(() => page.adaptor.evaluate(() => document.title).catch(() => null), {
+						timeout: 2 * FROZEN_MS,
+					})
+					.toBe("freezes when its skip link is activated");
+			} finally {
+				await page.close();
+			}
 		});
 	},
 );

@@ -32,6 +32,7 @@ export class PuppeteerAdaptor implements ReflowAuditAdaptor {
 			screenshotClipScale: options.screenshotClipScale ?? 1,
 			optimizeForSpeed: options.optimizeForSpeed ?? false,
 			captureBeyondViewport: options.captureBeyondViewport ?? true,
+			callTimeout: options.callTimeout,
 		});
 		this.screenshotClipScale = this.browser.screenshotClipScale;
 	}
@@ -65,7 +66,7 @@ export class PuppeteerAdaptor implements ReflowAuditAdaptor {
 			v.width === this.unemulated.width &&
 			v.height === this.unemulated.height
 		) {
-			await this.page.setViewport(null);
+			await this.browser.limitCall(() => this.page.setViewport(null));
 			this.unemulated = null;
 			// Dropping the emulation resizes the page a moment later, not before this returns.
 			await this.page
@@ -86,7 +87,7 @@ export class PuppeteerAdaptor implements ReflowAuditAdaptor {
 			? { ...current, width: v.width, height: v.height }
 			: { width: v.width, height: v.height };
 
-		await this.page.setViewport(next);
+		await this.browser.limitCall(() => this.page.setViewport(next));
 	}
 
 	screenshotClip(clip: Rect, scale = 1): Promise<Uint8Array> {

@@ -13,6 +13,11 @@
 			"types": "./src/index.ts",
 			"import": "./src/index.ts"
 		},
+		"./call-timeout": {
+			"source": "./src/call-timeout.ts",
+			"types": "./src/call-timeout.ts",
+			"import": "./src/call-timeout.ts"
+		},
 		"./fake-stash-adaptor": {
 			"source": "./src/fake-stash-adaptor.ts",
 			"types": "./src/fake-stash-adaptor.ts",

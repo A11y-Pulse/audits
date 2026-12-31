@@ -1,3 +1,9 @@
+import {
+	expectCallTimeout,
+	SHORT_TIMEOUT_MS,
+	unanswered,
+	useCallTimers,
+} from "@a11y-pulse/integration-harness/call-timeout";
 import { DEFAULT_INTERCEPT_RESOLUTION_PRIORITY, type Page } from "puppeteer";
 import { describe, expect, it, vi } from "vitest";
 import { RequestBlockingUnavailableError } from "../adaptor.js";
@@ -54,6 +60,25 @@ describe("PuppeteerAdaptor.ensureFocusReporting", () => {
 });
 
 describe("PuppeteerAdaptor.pressKey", () => {
+	it("releases Shift when the page stops responding on keydown", async () => {
+		useCallTimers();
+
+		const held = new Set<string>();
+		const keyboard = {
+			down: (key: string) => {
+				held.add(key);
+
+				return unanswered();
+			},
+			up: async (key: string) => held.delete(key),
+		};
+		const page = { keyboard } as unknown as Page;
+		const adaptor = new PuppeteerAdaptor(page, { callTimeout: SHORT_TIMEOUT_MS });
+
+		await expectCallTimeout(adaptor.pressKey("Shift+Tab"), SHORT_TIMEOUT_MS);
+		expect(held.has("Shift")).toBe(false);
+	});
+
 	it("releases a held modifier even when the key press fails", async () => {
 		const calls: string[] = [];
 		const keyboard = {

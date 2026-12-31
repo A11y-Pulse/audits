@@ -22,6 +22,7 @@ export class PuppeteerAdaptor implements TextSpacingAuditAdaptor {
 			screenshotClipScale: options.screenshotClipScale ?? 1,
 			optimizeForSpeed: options.optimizeForSpeed ?? false,
 			captureBeyondViewport: options.captureBeyondViewport ?? true,
+			callTimeout: options.callTimeout,
 		});
 		this.screenshotClipScale = this.browser.screenshotClipScale;
 	}

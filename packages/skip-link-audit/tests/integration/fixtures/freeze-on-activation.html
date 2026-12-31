@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>freezes when its skip link is activated</title></head>
+<body>
+	<a href="#main" class="skip-link">Skip to content</a>
+	<nav>
+		<a href="/about">About</a>
+	</nav>
+	<main id="main" tabindex="-1">
+		<h1>Main content</h1>
+	</main>
+	<script>
+		const frozenMs = Number(new URLSearchParams(location.search).get("ms"));
+
+		document.querySelector(".skip-link").addEventListener("click", () => {
+			const until = performance.now() + frozenMs;
+
+			while (performance.now() < until) {}
+		});
+	</script>
+</body>
+</html>

@@ -20,7 +20,9 @@ import {
 	RequestBlockingUnavailableError,
 	type RequestFilter,
 } from "../adaptor.js";
+import { type CallLimitOptions, DEFAULT_CALL_TIMEOUT_MS, limitCall } from "../call-limit.js";
 import { nextPaintScript } from "../paint.js";
+import { ensureFocusReporting, evaluateHandle } from "./page-calls.js";
 import {
 	abortBlocked,
 	alreadyHandled,
@@ -34,9 +36,6 @@ export { type RequestHandler, RequestInterception } from "./puppeteer-intercepti
 // attached for the page's lifetime: Chrome clears focus emulation when the CDP client disconnects.
 // Resolves to null when a session cannot be opened, so the failure is not retried on every call.
 const cdpSessions = new WeakMap<Page, Promise<CDPSession | null>>();
-
-// Pages that have had focus emulation enabled at least once.
-const focusEmulatedPages = new WeakSet<Page>();
 
 // Dialog dismissal per page, shared by every adaptor wrapping that page: how many dialogs were
 // dismissed and not yet reported, how many callers currently want dialogs dismissed, the listener
@@ -143,6 +142,12 @@ export type PuppeteerAdaptorOptions = {
 	 * alongside its handler.
 	 */
 	interception?: RequestInterception;
+
+	/**
+	 * How long (ms) the page may take to answer one call before it is rejected with a
+	 * `PageUnresponsiveError`. Set to `0` for no limit.
+	 */
+	callTimeout?: number;
 };
 
 /**
@@ -213,6 +218,8 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 
 	private readonly interception: RequestInterception | null;
 
+	private readonly callTimeout: number;
+
 	constructor(
 		private readonly page: Page,
 		options: PuppeteerAdaptorOptions = {},
@@ -226,6 +233,7 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 		this.optimizeForSpeed = options.optimizeForSpeed ?? true;
 		this.captureBeyondViewport = options.captureBeyondViewport ?? false;
 		this.dismissDialogs = options.dismissDialogs ?? true;
+		this.callTimeout = options.callTimeout ?? DEFAULT_CALL_TIMEOUT_MS;
 
 		if (this.dismissDialogs === "always") {
 			dismissDialogsOn(page);
@@ -346,28 +354,39 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 		return () => context.off("targetcreated", onTarget);
 	}
 
+	/**
+	 * Run a call of your own to this adaptor's page under its `callTimeout`.
+	 */
+	limitCall<T>(call: () => Promise<T>, options?: CallLimitOptions): Promise<T> {
+		return limitCall(this.page, this.callTimeout, call, options);
+	}
+
 	evaluate<F extends PageFunction>(
 		fn: F,
 		...args: EvaluateArgs<Parameters<F>>
 	): Promise<Awaited<ReturnType<F>>> {
 		// Puppeteer resolves any JSHandle passed as an arg to the live element.
-		return this.page.evaluate(fn as never, ...(args as never[])) as Promise<Awaited<ReturnType<F>>>;
+		return this.limitCall(
+			() =>
+				this.page.evaluate(fn as never, ...(args as never[])) as Promise<Awaited<ReturnType<F>>>,
+		);
 	}
 
 	evaluateHandle(fn: () => Element | null): Promise<ElementRef> {
-		return this.page.evaluateHandle(fn);
+		return evaluateHandle(this.page, this.callTimeout, fn);
 	}
 
 	async disposeRef(ref: ElementRef): Promise<void> {
-		await (ref as JSHandle).dispose();
+		// Disposing of a handle to a primitive never reaches the page.
+		await this.limitCall(() => (ref as JSHandle).dispose(), { provesResponsive: false });
 	}
 
 	async pressTab(): Promise<void> {
-		await this.page.keyboard.press("Tab");
+		await this.limitCall(() => this.page.keyboard.press("Tab"));
 	}
 
 	async pressEnter(): Promise<void> {
-		await this.page.keyboard.press("Enter");
+		await this.limitCall(() => this.page.keyboard.press("Enter"));
 	}
 
 	async pressKey(key: KeyName): Promise<void> {
@@ -376,20 +395,24 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 		const modifiers = key.split("+") as KeyInput[];
 		const name = modifiers.pop()!;
 
-		for (const modifier of modifiers) {
-			await keyboard.down(modifier);
-		}
-
 		try {
-			await keyboard.press(name);
+			for (const modifier of modifiers) {
+				await this.limitCall(() => keyboard.down(modifier));
+			}
+
+			await this.limitCall(() => keyboard.press(name));
 		} finally {
 			for (const modifier of modifiers) {
-				await keyboard.up(modifier);
+				await this.limitCall(() => keyboard.up(modifier));
 			}
 		}
 	}
 
-	async screenshotClip(clip: Rect, scale = 1): Promise<Uint8Array> {
+	screenshotClip(clip: Rect, scale = 1): Promise<Uint8Array> {
+		return this.limitCall(() => this.captureClip(clip, scale));
+	}
+
+	private async captureClip(clip: Rect, scale: number): Promise<Uint8Array> {
 		const session = await cdpSession(this.page);
 
 		if (!session) {
@@ -424,33 +447,7 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 		return Buffer.from(data, "base64");
 	}
 
-	async ensureFocusReporting(): Promise<void> {
-		// Pages only report focus while they are the foreground tab. Since this browser instance is
-		// likely running in the background, we need to enable focus emulation to get accurate results.
-		//
-		// Note this function does not throw if enabling emulation fails; it is a best-effort.
-		try {
-			const session = await cdpSession(this.page);
-
-			if (!session) {
-				throw new Error("Could not open a CDP session");
-			}
-
-			if (focusEmulatedPages.has(this.page)) {
-				// Chromium ignores a redundant enable, so re-asserting has to toggle.
-				await session.send("Emulation.setFocusEmulationEnabled", {
-					enabled: false,
-				});
-			}
-
-			await session.send("Emulation.setFocusEmulationEnabled", {
-				enabled: true,
-			});
-			focusEmulatedPages.add(this.page);
-		} catch (error) {
-			console.warn("Could not enable focus emulation for the browser adaptor", {
-				error,
-			});
-		}
+	ensureFocusReporting(): Promise<void> {
+		return ensureFocusReporting(this.page, this.callTimeout, cdpSession);
 	}
 }

@@ -1,7 +1,44 @@
-import { describe, expect, it } from "vitest";
-import { responseProblem } from "./browsers.js";
+import {
+	CLEAN_UP_MS,
+	expectCallTimeout,
+	expectEvaluationTimeout,
+	LATE_CALL_MS,
+	unresponsivePage,
+	useCallTimers,
+} from "@a11y-pulse/integration-harness/call-timeout";
+import { beforeEach, describe, expect, it } from "vitest";
+import { playwrightAdaptors, puppeteerAdaptors, responseProblem } from "./browsers.js";
 
 const URL = "https://shop.test/orders";
+const EXPECTED_CALL_TIMEOUT_MS = 50_000;
+
+for (const adaptors of [puppeteerAdaptors, playwrightAdaptors]) {
+	describe(adaptors.name, () => {
+		beforeEach(useCallTimers);
+
+		it("limits a stalled inspection and shares the clean-up time with other audits", async () => {
+			const { unreachableControls, reflow, textSpacing } = adaptors(unresponsivePage());
+
+			await expectCallTimeout(
+				unreachableControls!.inspectElements!("controls", 1, []),
+				EXPECTED_CALL_TIMEOUT_MS,
+			);
+			await expectEvaluationTimeout(reflow, CLEAN_UP_MS);
+			await expectEvaluationTimeout(textSpacing, LATE_CALL_MS);
+		});
+
+		it("does not count an unavailable inspection as a response from the page", async () => {
+			const page = unresponsivePage(async () => {
+				throw new Error("DevTools unavailable");
+			});
+			const { browser, unreachableControls } = adaptors(page);
+
+			await expectEvaluationTimeout(browser, EXPECTED_CALL_TIMEOUT_MS);
+			await expect(unreachableControls!.inspectElements!("controls", 1, [])).resolves.toBeNull();
+			await expectEvaluationTimeout(browser, CLEAN_UP_MS);
+		});
+	});
+}
 
 describe("responseProblem", () => {
 	it("accepts a successful HTML or XHTML response, whatever its charset", () => {

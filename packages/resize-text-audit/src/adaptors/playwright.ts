@@ -28,6 +28,7 @@ export class PlaywrightAdaptor implements ResizeTextAuditAdaptor {
 		this.browser = new BrowserPlaywrightAdaptor(page, {
 			screenshotClipScale: options.screenshotClipScale ?? 1,
 			captureBeyondViewport: options.captureBeyondViewport ?? true,
+			callTimeout: options.callTimeout,
 		});
 		this.screenshotClipScale = this.browser.screenshotClipScale;
 	}
@@ -42,7 +43,7 @@ export class PlaywrightAdaptor implements ResizeTextAuditAdaptor {
 	async getViewport(): Promise<{ width: number; height: number }> {
 		// Null when the context was created with `viewport: null`. The page then fills its window,
 		// and the window says how big it is.
-		return this.page.viewportSize() ?? (await this.page.evaluate(windowSizeScript));
+		return this.page.viewportSize() ?? (await this.browser.evaluate(windowSizeScript));
 	}
 
 	async setViewport(viewport: { width: number; height: number }): Promise<void> {
@@ -50,7 +51,7 @@ export class PlaywrightAdaptor implements ResizeTextAuditAdaptor {
 		// viewport, so the window size does not matter. Playwright has no way to stop emulating a
 		// viewport, so a page created with `viewport: null` is put back to the size it had, but stays
 		// at that size if its window is resized later.
-		await this.page.setViewportSize(viewport);
+		await this.browser.limitCall(() => this.page.setViewportSize(viewport));
 	}
 
 	screenshotClip(clip: Rect, scale = 1): Promise<Uint8Array> {

@@ -24,6 +24,7 @@ export class PlaywrightAdaptor implements ReflowAuditAdaptor {
 		this.browser = new BrowserPlaywrightAdaptor(page, {
 			screenshotClipScale: options.screenshotClipScale ?? 1,
 			captureBeyondViewport: options.captureBeyondViewport ?? true,
+			callTimeout: options.callTimeout,
 		});
 		this.screenshotClipScale = this.browser.screenshotClipScale;
 	}
@@ -51,7 +52,7 @@ export class PlaywrightAdaptor implements ReflowAuditAdaptor {
 	async setViewport(viewport: { width: number; height: number }): Promise<void> {
 		// Resizes the CSS viewport only, not the window. The audit measures reflow against the CSS
 		// viewport, so the window size does not matter.
-		await this.page.setViewportSize(viewport);
+		await this.browser.limitCall(() => this.page.setViewportSize(viewport));
 	}
 
 	screenshotClip(clip: Rect, scale = 1): Promise<Uint8Array> {

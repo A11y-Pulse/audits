@@ -53,6 +53,9 @@ export class PlaywrightAdaptor
 		count: number,
 		roles: readonly number[],
 	): Promise<ElementInspection[] | null> {
-		return inspectElements(this.inspectedPage, stashKey, count, roles);
+		// Resolves to null when the page cannot be inspected, so an answer proves nothing.
+		return this.limitCall(() => inspectElements(this.inspectedPage, stashKey, count, roles), {
+			provesResponsive: false,
+		});
 	}
 }

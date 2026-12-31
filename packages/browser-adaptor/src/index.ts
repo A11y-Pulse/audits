@@ -14,6 +14,11 @@ export {
 	popupEscaped,
 	RequestBlockingUnavailableError,
 } from "./adaptor.js";
+export {
+	type CallLimitOptions,
+	DEFAULT_CALL_TIMEOUT_MS,
+	PageUnresponsiveError,
+} from "./call-limit.js";
 export { bufferedClip } from "./clip.js";
 export type { Rgb } from "./contrast.js";
 export { contrastRatio, parseOpaqueRgb, relativeLuminance } from "./contrast.js";

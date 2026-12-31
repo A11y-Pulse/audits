@@ -11,7 +11,9 @@ import {
 	type Rect,
 	type RequestFilter,
 } from "../adaptor.js";
+import { type CallLimitOptions, DEFAULT_CALL_TIMEOUT_MS, limitCall } from "../call-limit.js";
 import { nextPaintScript } from "../paint.js";
+import { ensureFocusReporting, evaluateHandle } from "./page-calls.js";
 
 // The CDP session for each page, shared by focus emulation and clipped screenshots. A fresh adaptor
 // is created per audit run, but a page often outlives one run, so without this each run would open
@@ -19,9 +21,6 @@ import { nextPaintScript } from "../paint.js";
 // Chrome clears focus emulation when the CDP client disconnects. Resolves to null on Firefox and
 // WebKit, where Playwright offers no CDP.
 const cdpSessions = new WeakMap<Page, Promise<CDPSession | null>>();
-
-// Pages that have had focus emulation enabled at least once.
-const focusEmulatedPages = new WeakSet<Page>();
 
 // Dialog dismissal per page, shared by every adaptor wrapping that page: how many dialogs were
 // dismissed and not yet reported, how many callers currently want dialogs dismissed, and the
@@ -124,6 +123,12 @@ export type PlaywrightAdaptorOptions = {
 	 * - `false`: never. The caller handles `dialog` events itself.
 	 */
 	dismissDialogs?: boolean | "always";
+
+	/**
+	 * How long (ms) the page may take to answer one call before it is rejected with a
+	 * `PageUnresponsiveError`. Set to `0` for no limit.
+	 */
+	callTimeout?: number;
 };
 
 /**
@@ -185,6 +190,8 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 
 	private readonly dismissDialogs: boolean | "always";
 
+	private readonly callTimeout: number;
+
 	constructor(
 		private readonly page: Page,
 		options: PlaywrightAdaptorOptions = {},
@@ -192,6 +199,7 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 		this.screenshotClipScale = options.screenshotClipScale ?? DEFAULT_SCREENSHOT_CLIP_SCALE;
 		this.captureBeyondViewport = options.captureBeyondViewport ?? false;
 		this.dismissDialogs = options.dismissDialogs ?? true;
+		this.callTimeout = options.callTimeout ?? DEFAULT_CALL_TIMEOUT_MS;
 
 		if (this.dismissDialogs === "always") {
 			dismissDialogsOn(page);
@@ -376,9 +384,23 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 		return release;
 	}
 
-	async evaluate<F extends PageFunction>(
+	/**
+	 * Run a call of your own to this adaptor's page under its `callTimeout`.
+	 */
+	limitCall<T>(call: () => Promise<T>, options?: CallLimitOptions): Promise<T> {
+		return limitCall(this.page, this.callTimeout, call, options);
+	}
+
+	evaluate<F extends PageFunction>(
 		fn: F,
 		...args: EvaluateArgs<Parameters<F>>
+	): Promise<Awaited<ReturnType<F>>> {
+		return this.limitCall(() => this.evaluatePacked(fn, args));
+	}
+
+	private async evaluatePacked<F extends PageFunction>(
+		fn: F,
+		args: EvaluateArgs<Parameters<F>>,
 	): Promise<Awaited<ReturnType<F>>> {
 		try {
 			// Playwright takes a single argument, so the function source and its args travel packed
@@ -432,26 +454,31 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 	}
 
 	evaluateHandle(fn: () => Element | null): Promise<ElementRef> {
-		return this.page.evaluateHandle(fn);
+		return evaluateHandle(this.page, this.callTimeout, fn);
 	}
 
 	async disposeRef(ref: ElementRef): Promise<void> {
-		await (ref as JSHandle).dispose();
+		// Disposing of a handle to a primitive never reaches the page.
+		await this.limitCall(() => (ref as JSHandle).dispose(), { provesResponsive: false });
 	}
 
 	async pressTab(): Promise<void> {
-		await this.page.keyboard.press("Tab");
+		await this.limitCall(() => this.page.keyboard.press("Tab"));
 	}
 
 	async pressEnter(): Promise<void> {
-		await this.page.keyboard.press("Enter");
+		await this.limitCall(() => this.page.keyboard.press("Enter"));
 	}
 
 	async pressKey(key: KeyName): Promise<void> {
-		await this.page.keyboard.press(key);
+		await this.limitCall(() => this.page.keyboard.press(key));
 	}
 
-	async screenshotClip(clip: Rect, scale = 1): Promise<Uint8Array> {
+	screenshotClip(clip: Rect, scale = 1): Promise<Uint8Array> {
+		return this.limitCall(() => this.captureClip(clip, scale));
+	}
+
+	private async captureClip(clip: Rect, scale: number): Promise<Uint8Array> {
 		const session = await cdpSession(this.page);
 
 		if (session) {
@@ -486,39 +513,7 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 		})) as Uint8Array;
 	}
 
-	async ensureFocusReporting(): Promise<void> {
-		// Pages only report focus while they are the foreground tab. Since this browser instance is
-		// likely running in the background, we need to enable focus emulation to get accurate results.
-		//
-		// Note this function does not throw if enabling emulation fails; it is a best-effort.
-		const session = await cdpSession(this.page);
-
-		if (!session) {
-			// Playwright emulates focus on Firefox and WebKit itself, so there is nothing to assert
-			// and nothing worth warning about.
-			if (isChromium(this.page)) {
-				console.warn("Could not open a CDP session for the browser adaptor");
-			}
-
-			return;
-		}
-
-		try {
-			if (focusEmulatedPages.has(this.page)) {
-				// Chromium ignores a redundant enable, so re-asserting has to toggle.
-				await session.send("Emulation.setFocusEmulationEnabled", {
-					enabled: false,
-				});
-			}
-
-			await session.send("Emulation.setFocusEmulationEnabled", {
-				enabled: true,
-			});
-			focusEmulatedPages.add(this.page);
-		} catch (error) {
-			console.warn("Could not enable focus emulation for the browser adaptor", {
-				error,
-			});
-		}
+	ensureFocusReporting(): Promise<void> {
+		return ensureFocusReporting(this.page, this.callTimeout, cdpSession, isChromium(this.page));
 	}
 }
