@@ -1,5 +1,5 @@
 import { readdirSync } from "node:fs";
-import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
+import { type BrowserAdaptor, PageUnresponsiveError } from "@a11y-pulse/browser-adaptor";
 import { PlaywrightAdaptor } from "@a11y-pulse/browser-adaptor/playwright";
 import { PuppeteerAdaptor } from "@a11y-pulse/browser-adaptor/puppeteer";
 import {
@@ -1130,6 +1130,37 @@ describeEachEngine<BrowserAdaptor>(
 					null,
 				]);
 				expect(posts("/track")).toBeGreaterThanOrEqual(3);
+			} finally {
+				await page.close();
+			}
+		});
+	},
+);
+
+describeEachEngine<BrowserAdaptor>(
+	"disclosure operability audit on a page that freezes (integration)",
+	{
+		adaptor: {
+			puppeteer: (page) => new PuppeteerAdaptor(page, { callTimeout: 1_000 }),
+			playwright: (page) => new PlaywrightAdaptor(page, { callTimeout: 1_000 }),
+		},
+	},
+	(engine) => {
+		// How long the fixture keeps the page's thread busy just after its button is activated.
+		const FROZEN_MS = 8_000;
+
+		it("rejects while the page is still frozen, rather than calling it a navigation", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await page.goto(`${server.url}/freeze-after-activation.html?ms=${FROZEN_MS}`);
+
+				const startedAt = performance.now();
+
+				await expect(runDisclosureOperabilityAudit(page.adaptor)).rejects.toThrow(
+					PageUnresponsiveError,
+				);
+				expect(performance.now() - startedAt).toBeLessThan(FROZEN_MS);
 			} finally {
 				await page.close();
 			}

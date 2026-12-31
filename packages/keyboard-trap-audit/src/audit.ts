@@ -1,4 +1,4 @@
-import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
+import { type BrowserAdaptor, PageUnresponsiveError } from "@a11y-pulse/browser-adaptor";
 import { getSelector, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
 import {
 	type BaseAuditOptions,
@@ -178,7 +178,11 @@ async function attemptEscape(context: EscapeContext): Promise<AttemptOutcome> {
 
 		try {
 			state = await adaptor.evaluate(probeFocusScript, selectors, CONTAINER_ATTR);
-		} catch {
+		} catch (error) {
+			if (error instanceof PageUnresponsiveError) {
+				throw error;
+			}
+
 			// The document this script ran in has gone.
 			throw new Navigated();
 		}

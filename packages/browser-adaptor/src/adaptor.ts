@@ -88,6 +88,17 @@ export interface BrowserAdaptor {
 	): Promise<Awaited<ReturnType<F>>>;
 
 	/**
+	 * Run `fn` as `evaluate` does, giving the page at least `timeoutMs` to answer. For a script that
+	 * can keep a large page busy for longer than a call is usually allowed. Optional: an adaptor
+	 * without it is taken not to limit its calls.
+	 */
+	evaluateWithin?<F extends PageFunction>(
+		timeoutMs: number,
+		fn: F,
+		...args: EvaluateArgs<Parameters<F>>
+	): Promise<Awaited<ReturnType<F>>>;
+
+	/**
 	 * Return an opaque handle to an element in the page
 	 */
 	evaluateHandle(fn: () => Element | null): Promise<ElementRef>;

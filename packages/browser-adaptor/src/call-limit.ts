@@ -1,5 +1,5 @@
 /** How long a page may take to answer one call when the caller names no limit. */
-export const DEFAULT_CALL_TIMEOUT_MS = 50_000;
+export const DEFAULT_CALL_TIMEOUT_MS = 60_000;
 
 // What the calls made after an overdue one share between them, so an audit's clean-up can still
 // reach a page that was only slow.
@@ -17,7 +17,11 @@ export class PageUnresponsiveError extends Error {
 	}
 }
 
-type PendingCall = { startedAt: number };
+type PendingCall = {
+	startedAt: number;
+	/** When it runs out of the time it was given, whether or not the library gives up on it sooner. */
+	overdueAt: number;
+};
 
 // Calls each page has not answered yet, oldest first, shared by every adaptor wrapping that page.
 const pendingCalls = new WeakMap<object, Set<PendingCall>>();
@@ -39,9 +43,23 @@ function timeAllowed(oldest: PendingCall | undefined, now: number, timeoutMs: nu
 	}
 
 	const cleanUpMs = Math.min(CLEAN_UP_MS, timeoutMs);
-	const left = oldest.startedAt + timeoutMs + cleanUpMs - now;
+	const left = oldest.overdueAt + cleanUpMs - now;
 
-	return Math.max(left, Math.min(LATE_CALL_MS, timeoutMs));
+	return Math.min(timeoutMs, Math.max(left, LATE_CALL_MS));
+}
+
+/** Whether the automation library stopped waiting for an answer, under a time limit of its own. */
+function isLibraryTimeout(error: unknown): boolean {
+	// Puppeteer reports its `protocolTimeout` as a plain `ProtocolError`.
+	return (
+		error instanceof Error &&
+		(error.name === "TimeoutError" || error.message.includes("protocolTimeout"))
+	);
+}
+
+/** `callTimeout` raised to `timeoutMs`, unless it is 0 and calls have no limit to raise. */
+export function atLeast(callTimeout: number, timeoutMs: number): number {
+	return callTimeout > 0 ? Math.max(callTimeout, timeoutMs) : callTimeout;
 }
 
 export type CallLimitOptions = {
@@ -65,10 +83,11 @@ export async function limitCall<T>(
 	}
 
 	const pending = pendingCallsOf(page);
-	const entry: PendingCall = { startedAt: performance.now() };
+	const startedAt = performance.now();
+	const entry: PendingCall = { startedAt, overdueAt: startedAt + timeoutMs };
 	const [oldest] = pending;
 	const silentSince = (oldest ?? entry).startedAt;
-	const allowedMs = timeAllowed(oldest, entry.startedAt, timeoutMs);
+	const allowedMs = timeAllowed(oldest, startedAt, timeoutMs);
 
 	pending.add(entry);
 
@@ -91,7 +110,12 @@ export async function limitCall<T>(
 
 			pending.delete(entry);
 		},
-		() => pending.delete(entry),
+		(error) => {
+			// The page still owes an answer to a call that only the library has given up on.
+			if (!isLibraryTimeout(error)) {
+				pending.delete(entry);
+			}
+		},
 	);
 
 	let timer: ReturnType<typeof setTimeout> | undefined;

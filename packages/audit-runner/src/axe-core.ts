@@ -1,6 +1,10 @@
 import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
 import axe, { type AxeResults, type RunOptions } from "axe-core";
 
+// axe-core runs as one script, which can keep a very large page busy for minutes. This is as long as
+// Puppeteer waits for any call by default.
+const AXE_TIMEOUT_MS = 180_000;
+
 type AxeWindow = Window & { axe?: typeof axe; Function: FunctionConstructor };
 
 /**
@@ -44,5 +48,7 @@ export async function runAxeCore(
 ): Promise<AxeResults> {
 	await browser.evaluate(injectAxeScript, axe.source);
 
-	return browser.evaluate(runAxeScript, options);
+	return browser.evaluateWithin
+		? browser.evaluateWithin(AXE_TIMEOUT_MS, runAxeScript, options)
+		: browser.evaluate(runAxeScript, options);
 }

@@ -1,12 +1,17 @@
 import {
+	answerAfter,
+	CLEAN_UP_MS,
 	expectCallTimeout,
+	expectEvaluationTimeout,
 	SHORT_TIMEOUT_MS,
+	TIMEOUT_MS,
 	unanswered,
 	useCallTimers,
 } from "@a11y-pulse/integration-harness/call-timeout";
 import { DEFAULT_INTERCEPT_RESOLUTION_PRIORITY, type Page } from "puppeteer";
 import { describe, expect, it, vi } from "vitest";
 import { RequestBlockingUnavailableError } from "../adaptor.js";
+import { PageUnresponsiveError } from "../call-limit.js";
 import { PuppeteerAdaptor, RequestInterception } from "./puppeteer.js";
 
 // What the adaptor does to a real page (key presses, clipped captures, focus emulation, evaluating
@@ -441,6 +446,63 @@ describe("PuppeteerAdaptor.blockRequests", () => {
 
 		expect(listeners).toHaveLength(1);
 		expect(setRequestInterception.mock.calls).toEqual([[true], [false]]);
+	});
+
+	describe("on a page that stops responding", () => {
+		it("does not take a block being granted as an answer from the page", async () => {
+			useCallTimers();
+
+			const page = Object.assign(interceptingPage().page, { evaluate: unanswered });
+			const adaptor = new PuppeteerAdaptor(page, { callTimeout: TIMEOUT_MS });
+
+			await expectEvaluationTimeout(adaptor, TIMEOUT_MS);
+			await adaptor.blockRequests(blockPosts, () => {});
+			await expectEvaluationTimeout(adaptor, CLEAN_UP_MS);
+		});
+
+		const wraps = {
+			"without a coordinator": (page: Page) =>
+				new PuppeteerAdaptor(page, { callTimeout: SHORT_TIMEOUT_MS }),
+			"with a coordinator": (page: Page) =>
+				new PuppeteerAdaptor(page, {
+					callTimeout: SHORT_TIMEOUT_MS,
+					interception: RequestInterception.for(page),
+				}),
+		};
+
+		for (const [name, wrap] of Object.entries(wraps)) {
+			it(`gives up on releasing the block at the call timeout, ${name}`, async () => {
+				useCallTimers();
+
+				const { page, setRequestInterception } = interceptingPage();
+				const release = await wrap(page).blockRequests(blockPosts, () => {});
+
+				setRequestInterception.mockImplementation(unanswered);
+
+				await expectCallTimeout(release(), SHORT_TIMEOUT_MS);
+				expect(setRequestInterception).toHaveBeenLastCalledWith(false);
+			});
+
+			it(`lifts a block granted only after the caller gave up, ${name}`, async () => {
+				useCallTimers();
+
+				const { page, setRequestInterception, listeners } = interceptingPage();
+
+				setRequestInterception.mockImplementationOnce(answerAfter(3 * SHORT_TIMEOUT_MS, undefined));
+
+				await expect(async () => {
+					const blocking = wrap(page).blockRequests(blockPosts, () => {});
+
+					blocking.catch(() => {});
+					await vi.advanceTimersByTimeAsync(2 * SHORT_TIMEOUT_MS);
+					await blocking;
+				}).rejects.toBeInstanceOf(PageUnresponsiveError);
+				await vi.advanceTimersByTimeAsync(2 * SHORT_TIMEOUT_MS);
+
+				expect(setRequestInterception).toHaveBeenLastCalledWith(false);
+				expect(listeners).toHaveLength(1);
+			});
+		}
 	});
 
 	it("declines without touching interception when the caller listens for requests", async () => {

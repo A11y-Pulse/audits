@@ -1,4 +1,4 @@
-import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
+import { type BrowserAdaptor, PageUnresponsiveError } from "@a11y-pulse/browser-adaptor";
 import {
 	type ContextChangeOnFocusOptions,
 	createContextChangeOnFocusAudit,
@@ -718,7 +718,11 @@ function delay(milliseconds: number): Promise<void> {
 async function readPageState(browser: BrowserAdaptor): Promise<PageState | undefined> {
 	try {
 		return await browser.evaluate(pageStateScript, DOCUMENT_TOKEN);
-	} catch {
+	} catch (error) {
+		if (error instanceof PageUnresponsiveError) {
+			throw error;
+		}
+
 		// The execution context is gone while a navigation is under way.
 		return undefined;
 	}
@@ -794,6 +798,8 @@ async function restoreOriginalPage(
 }
 
 const NO_OUTPUT: AuditOutput[] = [];
+
+const PAGE_UNRESPONSIVE = "skipped because the page stopped responding";
 
 /**
  * An audit that only reads the page, so it can run again while the explored control is open.
@@ -1035,9 +1041,13 @@ function createStepRunner(
 
 				if (error instanceof StepTimeoutError) {
 					// Whatever the page is busy with, it is still busy: nothing more can be asked of it.
-					skipReason = capped
-						? `skipped because the page stopped responding (no answer within ${limit}ms)`
-						: outOfTime;
+					skipReason = capped ? `${PAGE_UNRESPONSIVE} (no answer within ${limit}ms)` : outOfTime;
+
+					return fallback;
+				}
+
+				if (error instanceof PageUnresponsiveError) {
+					skipReason = PAGE_UNRESPONSIVE;
 
 					return fallback;
 				}

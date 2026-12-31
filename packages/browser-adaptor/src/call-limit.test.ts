@@ -92,6 +92,48 @@ describe("limitCall", () => {
 		await expectUnanswered(page, CLEAN_UP_MS);
 	});
 
+	it.each([
+		{
+			library: "Puppeteer",
+			error: new Error(
+				"Runtime.callFunctionOn timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed.",
+			),
+		},
+		{
+			library: "Playwright",
+			error: Object.assign(new Error("Timeout 4000ms exceeded."), { name: "TimeoutError" }),
+		},
+	])("does not take a call $library gave up on as an answer", async ({ error }) => {
+		const LIBRARY_TIMEOUT_MS = 4_000;
+		const page = {};
+		const givenUp = limitCall(page, TIMEOUT_MS, async () => {
+			await answerAfter(LIBRARY_TIMEOUT_MS, null)();
+			throw error;
+		});
+
+		await expectSettlementAt(givenUp, LIBRARY_TIMEOUT_MS);
+		await expect(givenUp).rejects.toBe(error);
+
+		// What is left of the first call's own time and the clean-up time after it, 11 seconds, is more
+		// than any one call is given.
+		await expectUnanswered(page, TIMEOUT_MS);
+		await expectUnanswered(page, 1_000);
+		await expectUnanswered(page, LATE_CALL_MS);
+	});
+
+	it("keeps the clean-up limit when the library gives up on a call already overdue", async () => {
+		const page = {};
+		const overdue = limitCall(page, TIMEOUT_MS, async () => {
+			await answerAfter(TIMEOUT_MS + 1, null)();
+			throw new Error("Runtime.evaluate timed out. Increase the 'protocolTimeout' setting");
+		});
+
+		await expectCallTimeout(overdue, TIMEOUT_MS);
+		await vi.advanceTimersByTimeAsync(1);
+
+		await expectUnanswered(page, CLEAN_UP_MS - 1);
+	});
+
 	it("does not hold one page's overdue call against another", async () => {
 		const firstPage = {};
 		const secondPage = {};

@@ -20,7 +20,12 @@ import {
 	RequestBlockingUnavailableError,
 	type RequestFilter,
 } from "../adaptor.js";
-import { type CallLimitOptions, DEFAULT_CALL_TIMEOUT_MS, limitCall } from "../call-limit.js";
+import {
+	atLeast,
+	type CallLimitOptions,
+	DEFAULT_CALL_TIMEOUT_MS,
+	limitCall,
+} from "../call-limit.js";
 import { nextPaintScript } from "../paint.js";
 import { ensureFocusReporting, evaluateHandle } from "./page-calls.js";
 import {
@@ -270,14 +275,14 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 		}
 
 		if (interception !== null) {
-			const unblock = await interception.holdBlock(shouldBlock, onBlocked);
+			const unblock = await this.holdBlock(interception, shouldBlock, onBlocked);
 			const unwatch = this.watchPopups(onBlocked);
 			let released: Promise<void> | null = null;
 
 			return () => {
 				released ??= (async () => {
 					unwatch();
-					await unblock();
+					await this.limitInterception(unblock);
 				})();
 
 				return released;
@@ -313,7 +318,7 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 				unwatch();
 
 				try {
-					await page.setRequestInterception(false);
+					await this.limitInterception(() => page.setRequestInterception(false));
 				} finally {
 					page.off("request", listener);
 				}
@@ -325,13 +330,35 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 		page.on("request", listener);
 
 		try {
-			await page.setRequestInterception(true);
+			await this.limitInterception(() => page.setRequestInterception(true));
 		} catch (error) {
 			await release().catch(() => {});
 			throw error;
 		}
 
 		return release;
+	}
+
+	/** Hold `interception`'s block, or lift it again if it is only granted after the call limit. */
+	private async holdBlock(
+		interception: RequestInterception,
+		shouldBlock: RequestFilter,
+		onBlocked: (request: InterceptedRequest) => void,
+	): Promise<() => Promise<void>> {
+		const holding = interception.holdBlock(shouldBlock, onBlocked);
+
+		try {
+			return await this.limitInterception(() => holding);
+		} catch (error) {
+			void holding.then((unblock) => unblock()).catch(() => {});
+
+			throw error;
+		}
+	}
+
+	private limitInterception<T>(call: () => Promise<T>): Promise<T> {
+		// Puppeteer asks nothing of the page when interception is already as wanted.
+		return this.limitCall(call, { provesResponsive: false });
 	}
 
 	/** Report each window the page's context opens as detected, until the returned function is called. */
@@ -365,8 +392,18 @@ export class PuppeteerAdaptor implements BrowserAdaptor {
 		fn: F,
 		...args: EvaluateArgs<Parameters<F>>
 	): Promise<Awaited<ReturnType<F>>> {
-		// Puppeteer resolves any JSHandle passed as an arg to the live element.
-		return this.limitCall(
+		return this.evaluateWithin(this.callTimeout, fn, ...args);
+	}
+
+	evaluateWithin<F extends PageFunction>(
+		timeoutMs: number,
+		fn: F,
+		...args: EvaluateArgs<Parameters<F>>
+	): Promise<Awaited<ReturnType<F>>> {
+		return limitCall(
+			this.page,
+			atLeast(this.callTimeout, timeoutMs),
+			// Puppeteer resolves any JSHandle passed as an arg to the live element.
 			() =>
 				this.page.evaluate(fn as never, ...(args as never[])) as Promise<Awaited<ReturnType<F>>>,
 		);

@@ -1,4 +1,4 @@
-import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
+import { type BrowserAdaptor, PageUnresponsiveError } from "@a11y-pulse/browser-adaptor";
 import { getSelector } from "@a11y-pulse/browser-adaptor/dom";
 import {
 	type ActiveElementInfo,
@@ -219,10 +219,9 @@ async function verify(audit: ReturnType<typeof createKeyboardTrapAudit>, adaptor
 	vi.useFakeTimers();
 
 	try {
-		const result = audit.verify(adaptor);
-		await vi.runAllTimersAsync();
+		const [result] = await Promise.all([audit.verify(adaptor), vi.runAllTimersAsync()]);
 
-		return await result;
+		return result;
 	} finally {
 		vi.useRealTimers();
 	}
@@ -470,6 +469,22 @@ describe("createKeyboardTrapAudit", () => {
 		expect(result.outcome).toBe("inconclusive");
 		expect(result.inconclusiveReason).toBe("navigated");
 		expect(adaptor.cleared).toBe(true);
+	});
+
+	it("rejects when a key press freezes the page, rather than calling it a navigation", async () => {
+		const adaptor = fakeAdaptor({
+			afterKey: () => {
+				adaptor.evaluate = async () => {
+					throw new PageUnresponsiveError(60_000);
+				};
+
+				return undefined;
+			},
+		});
+
+		await expect(verify(runSession([0, 1], { revisitedIndex: 0 }), adaptor)).rejects.toBeInstanceOf(
+			PageUnresponsiveError,
+		);
 	});
 
 	it("treats a ring that stops holding focus as inconclusive", async () => {

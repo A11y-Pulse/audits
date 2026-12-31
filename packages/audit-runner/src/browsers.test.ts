@@ -1,16 +1,20 @@
 import {
+	answerAfter,
 	CLEAN_UP_MS,
 	expectCallTimeout,
 	expectEvaluationTimeout,
+	expectSettlementAt,
 	LATE_CALL_MS,
+	unanswered,
 	unresponsivePage,
 	useCallTimers,
 } from "@a11y-pulse/integration-harness/call-timeout";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { runAxeCore } from "./axe-core.js";
 import { playwrightAdaptors, puppeteerAdaptors, responseProblem } from "./browsers.js";
 
 const URL = "https://shop.test/orders";
-const EXPECTED_CALL_TIMEOUT_MS = 50_000;
+const EXPECTED_CALL_TIMEOUT_MS = 60_000;
 
 for (const adaptors of [puppeteerAdaptors, playwrightAdaptors]) {
 	describe(adaptors.name, () => {
@@ -36,6 +40,31 @@ for (const adaptors of [puppeteerAdaptors, playwrightAdaptors]) {
 			await expectEvaluationTimeout(browser, EXPECTED_CALL_TIMEOUT_MS);
 			await expect(unreachableControls!.inspectElements!("controls", 1, [])).resolves.toBeNull();
 			await expectEvaluationTimeout(browser, CLEAN_UP_MS);
+		});
+	});
+}
+
+for (const adaptors of [puppeteerAdaptors, playwrightAdaptors]) {
+	describe(`runAxeCore with ${adaptors.name}`, () => {
+		beforeEach(useCallTimers);
+
+		function axePage(scan: () => Promise<unknown>) {
+			const evaluate = vi.fn(scan).mockResolvedValueOnce(undefined);
+
+			return Object.assign(unresponsivePage(), { evaluate });
+		}
+
+		it("waits for a scan that keeps a large page busy for two minutes", async () => {
+			const SCAN_MS = 120_000;
+			const results = { violations: [] };
+			const scan = runAxeCore(adaptors(axePage(answerAfter(SCAN_MS, results))).browser);
+
+			await expectSettlementAt(scan, SCAN_MS);
+			await expect(scan).resolves.toEqual(results);
+		});
+
+		it("gives up on a scan that has not ended after three minutes", async () => {
+			await expectCallTimeout(runAxeCore(adaptors(axePage(unanswered)).browser), 180_000);
 		});
 	});
 }

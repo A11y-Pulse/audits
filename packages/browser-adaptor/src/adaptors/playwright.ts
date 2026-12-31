@@ -11,7 +11,12 @@ import {
 	type Rect,
 	type RequestFilter,
 } from "../adaptor.js";
-import { type CallLimitOptions, DEFAULT_CALL_TIMEOUT_MS, limitCall } from "../call-limit.js";
+import {
+	atLeast,
+	type CallLimitOptions,
+	DEFAULT_CALL_TIMEOUT_MS,
+	limitCall,
+} from "../call-limit.js";
 import { nextPaintScript } from "../paint.js";
 import { ensureFocusReporting, evaluateHandle } from "./page-calls.js";
 
@@ -395,7 +400,17 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 		fn: F,
 		...args: EvaluateArgs<Parameters<F>>
 	): Promise<Awaited<ReturnType<F>>> {
-		return this.limitCall(() => this.evaluatePacked(fn, args));
+		return this.evaluateWithin(this.callTimeout, fn, ...args);
+	}
+
+	evaluateWithin<F extends PageFunction>(
+		timeoutMs: number,
+		fn: F,
+		...args: EvaluateArgs<Parameters<F>>
+	): Promise<Awaited<ReturnType<F>>> {
+		return limitCall(this.page, atLeast(this.callTimeout, timeoutMs), () =>
+			this.evaluatePacked(fn, args),
+		);
 	}
 
 	private async evaluatePacked<F extends PageFunction>(
