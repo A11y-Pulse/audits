@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.0
+
+### Minor Changes
+
+- [#159](https://github.com/A11y-Pulse/audits/pull/159) [`8e046ac`](https://github.com/A11y-Pulse/audits/commit/8e046ac083736070d39658920cf0175e5dbae901) Thanks [@wildlyinaccurate](https://github.com/wildlyinaccurate)! - Stop waiting for a page that has frozen. The bundled Puppeteer and Playwright adaptors reject a call with a `PageUnresponsiveError` once the page has not answered it for 60 seconds, and the calls that follow share a short allowance instead of each waiting for the automation library's own timeout. Set the new `callTimeout` option to change the limit, or to `0` to remove it. axe-core gets three minutes, since it can keep a very large page busy for longer than one call is allowed.
+
+### Patch Changes
+
+- Updated dependencies [[`8e046ac`](https://github.com/A11y-Pulse/audits/commit/8e046ac083736070d39658920cf0175e5dbae901)]:
+  - @a11y-pulse/browser-adaptor@0.16.0
+
 ## 0.15.0
 
 ### Patch Changes

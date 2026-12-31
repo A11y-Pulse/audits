@@ -1,5 +1,12 @@
 # @a11y-pulse/suspicious-accessible-name-audit
 
+## 0.16.0
+
+### Patch Changes
+
+- Updated dependencies [[`8e046ac`](https://github.com/A11y-Pulse/audits/commit/8e046ac083736070d39658920cf0175e5dbae901)]:
+  - @a11y-pulse/browser-adaptor@0.16.0
+
 ## 0.15.0
 
 ### Patch Changes
