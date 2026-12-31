@@ -355,7 +355,7 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 			context.off("page", onPage);
 
 			try {
-				await context.unroute(EVERY_URL, contextHandler);
+				await this.limitRouting(() => context.unroute(EVERY_URL, contextHandler));
 			} catch {}
 		};
 
@@ -365,11 +365,15 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 			released ??= (async () => {
 				lifted = true;
 				await Promise.all(Array.from(appeared, closeIfOpenedByPage));
-				await page.unroute(EVERY_URL, handler);
-				// Playwright reports a window only once it is ready. One the page was opening is
-				// reported after this, so its requests are still aborted and it is closed for a while.
-				const timer = setTimeout(() => void stopWatching(), POPUP_GRACE_MS);
-				timer.unref?.();
+
+				try {
+					await this.limitRouting(() => page.unroute(EVERY_URL, handler));
+				} finally {
+					// Playwright reports a window only once it is ready. One the page was opening is
+					// reported after this, so its requests are still aborted and it is closed for a while.
+					const timer = setTimeout(() => void stopWatching(), POPUP_GRACE_MS);
+					timer.unref?.();
+				}
 			})();
 
 			return released;
@@ -378,15 +382,20 @@ export class PlaywrightAdaptor implements BrowserAdaptor {
 		context.on("page", onPage);
 
 		try {
-			await context.route(EVERY_URL, contextHandler);
-			await page.route(EVERY_URL, handler);
+			await this.limitRouting(() => context.route(EVERY_URL, contextHandler));
+			await this.limitRouting(() => page.route(EVERY_URL, handler));
 		} catch (error) {
-			await page.unroute(EVERY_URL, handler).catch(() => {});
+			await this.limitRouting(() => page.unroute(EVERY_URL, handler)).catch(() => {});
 			await stopWatching();
 			throw error;
 		}
 
 		return release;
+	}
+
+	private limitRouting<T>(call: () => Promise<T>): Promise<T> {
+		// Some engines change their routes without asking the page.
+		return this.limitCall(call, { provesResponsive: false });
 	}
 
 	/**
