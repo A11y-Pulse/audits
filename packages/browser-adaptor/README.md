@@ -20,7 +20,7 @@ npm install @a11y-pulse/browser-adaptor
 
 | Entry | Contents |
 | --- | --- |
-| `@a11y-pulse/browser-adaptor` | `BrowserAdaptor`, `ElementRef`, `Rect`, `bufferedClip`, `captureElementScreenshot`, `contrastRatio`, `parseOpaqueRgb`, `relativeLuminance`, `stashedElementHandle`, `stashedElementSelectors`, `releaseStashedElements`, and the page scripts `captureElementScreenshot` is built on |
+| `@a11y-pulse/browser-adaptor` | `BrowserAdaptor`, `ElementRef`, `Rect`, `PageUnresponsiveError`, `DEFAULT_CALL_TIMEOUT_MS`, `bufferedClip`, `captureElementScreenshot`, `contrastRatio`, `parseOpaqueRgb`, `relativeLuminance`, `stashedElementHandle`, `stashedElementSelectors`, `releaseStashedElements`, and the page scripts `captureElementScreenshot` is built on |
 | `@a11y-pulse/browser-adaptor/puppeteer` | `PuppeteerAdaptor` |
 | `@a11y-pulse/browser-adaptor/playwright` | `PlaywrightAdaptor` |
 | `@a11y-pulse/browser-adaptor/dom` | `getSelector`, `resolveSelector`, `truncateHtml`, `withHelpers`, `nextPaintScript`, the trigger checks `navigatesAway`, `submitsForm`, `triggerName` and `triggerRole`, and the disclosure trigger helpers `findDisclosureTriggers`, `everyElement`, `isShown`, `ariaRole`, `controlledElements`, `isDisabledControl`, `isCheckableControl`, `isTextEntryControl`, `isStateOnContainer`, `excludedElements`, `DISCLOSURE_TRIGGER_HELPERS` and `DEFAULT_RISKY_NAME_PATTERN` |
@@ -49,6 +49,7 @@ Implement this interface against your automation library's page or session objec
 ```ts
 interface BrowserAdaptor {
   evaluate<T>(fn: (...args: any[]) => T | Promise<T>, ...args: unknown[]): Promise<T>;
+  evaluateWithin?<T>(timeoutMs: number, fn: (...args: any[]) => T | Promise<T>, ...args: unknown[]): Promise<T>; // optional
   evaluateHandle(fn: () => Element | null): Promise<ElementRef>;
   disposeRef(ref: ElementRef): Promise<void>;
   pressTab(): Promise<void>;
@@ -79,6 +80,8 @@ Both bundled adaptors take a `dismissDialogs` option:
 | `false` | Never. You handle `dialog` events yourself. |
 
 While it is dismissing, the adaptor answers a dialog only after every other `dialog` listener has been called, so a listener of yours that accepts or dismisses the dialog as it is raised still gets to. One that answers later, after an `await`, will find the dialog already dismissed.
+
+**Pages that stop responding.** A page whose script is stuck in a loop never answers a call. Both bundled adaptors reject a call with a `PageUnresponsiveError` once the page has not answered it for `callTimeout` milliseconds. The calls made after that, such as an audit's clean-up, share up to five more seconds and then get half a second each, so a stuck page does not cost the full limit once per call. They get their full time again as soon as the page answers. The limit is shared by every adaptor that wraps the same page. Use the adaptor's `limitCall` to run a call of your own to the page under it, and `evaluateWithin` for a script that can keep a large page busy for longer.
 
 ## Puppeteer adaptor
 

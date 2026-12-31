@@ -1,4 +1,4 @@
-import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
+import { type BrowserAdaptor, PageUnresponsiveError } from "@a11y-pulse/browser-adaptor";
 import type { DisclosureOperabilityResult } from "@a11y-pulse/disclosure-operability-audit";
 import type { FilenameAltTextResult } from "@a11y-pulse/filename-alt-text-audit";
 import type { OrphanedTabRolesResult } from "@a11y-pulse/orphaned-tab-roles-audit";
@@ -29,6 +29,7 @@ import { FILENAME_ALT_TEXT_AUDIT_ID } from "./to-axe/filename-alt-text.js";
 import { ORPHANED_TAB_ROLES_AUDIT_ID } from "./to-axe/orphaned-tab-roles.js";
 import { STATE_EXPLORER_AUDIT_ID } from "./to-axe/state-explorer.js";
 import { SUSPICIOUS_ACCESSIBLE_NAME_AUDIT_ID } from "./to-axe/suspicious-accessible-name.js";
+import { TEXT_SPACING_AUDIT_ID } from "./to-axe/text-spacing.js";
 
 const explore = vi.hoisted(() => vi.fn());
 const discover = vi.hoisted(() => vi.fn());
@@ -183,6 +184,48 @@ function fakeAdaptors(
 function explorerEntry(result: AuditRunnerResult) {
 	return [...result.passes, ...result.incomplete].find(({ id }) => id === STATE_EXPLORER_AUDIT_ID);
 }
+
+describe("runAllAudits on a page that stops responding", () => {
+	const frozen = async () => {
+		throw new PageUnresponsiveError(60_000);
+	};
+
+	function notCompleted(result: AuditRunnerResult) {
+		return result.incomplete.filter(({ tags }) => tags.includes(AUDIT_FAILED_TAG));
+	}
+
+	it("still reports every audit when the page freezes before the first one", async () => {
+		const ONLY_WHEN_EXPLORING = [STATE_EXPLORER_AUDIT_ID, DIALOG_FOCUS_MANAGEMENT_AUDIT_ID];
+		// The runner reads the page's address with an unnamed script.
+		const result = await runAllAudits(fakeAdaptors([AXE_RESULTS], { "": frozen }), { url: URL });
+		const reported = notCompleted(result);
+
+		expect(result.url).toBe(URL);
+		expect(reported.map(({ id }) => id).sort()).toEqual(
+			AUDIT_IDS.filter((id) => !ONLY_WHEN_EXPLORING.includes(id)).sort(),
+		);
+
+		for (const { description } of reported) {
+			expect(description).toContain("skipped because the page stopped responding");
+		}
+	});
+
+	it("does not mistake a page that froze mid-run for one that navigated", async () => {
+		const navigate = vi.fn(async () => {});
+		const adaptors = { ...fakeAdaptors([AXE_RESULTS], { pageStateScript: frozen }), navigate };
+		const result = await runAllAudits(adaptors, {
+			skip: AUDIT_IDS.filter((id) => id !== TEXT_SPACING_AUDIT_ID),
+		});
+
+		expect(notCompleted(result)).toEqual([
+			expect.objectContaining({
+				id: TEXT_SPACING_AUDIT_ID,
+				description: expect.stringContaining("skipped because the page stopped responding"),
+			}),
+		]);
+		expect(navigate).not.toHaveBeenCalled();
+	});
+});
 
 describe("runAllAudits with a time limit and the state explorer", () => {
 	beforeEach(() => {

@@ -1,5 +1,15 @@
+import {
+	CLEAN_UP_MS,
+	expectCallTimeout,
+	expectEvaluationTimeout,
+	SHORT_TIMEOUT_MS,
+	TIMEOUT_MS,
+	unanswered,
+	useCallTimers,
+} from "@a11y-pulse/integration-harness/call-timeout";
 import type { Page } from "playwright-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PageUnresponsiveError } from "../call-limit.js";
 import { PlaywrightAdaptor, POPUP_GRACE_MS } from "./playwright.js";
 
 type EvaluateMock = ReturnType<typeof vi.fn>;
@@ -675,6 +685,60 @@ describe("PlaywrightAdaptor.blockRequests", () => {
 		await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
 		expect(stranger).not.toHaveBeenCalled();
 		expect(onBlocked).not.toHaveBeenCalled();
+	});
+
+	// WebKit turns interception on and off in the page's own process, which a frozen page holds up.
+	describe("on a page that stops responding", () => {
+		it("gives up on releasing the block at the call timeout, and still stops watching", async () => {
+			useCallTimers();
+
+			const { page, unroute, contextHandlers, pageListeners } = routingPage();
+			const adaptor = new PlaywrightAdaptor(page, { callTimeout: SHORT_TIMEOUT_MS });
+			const release = await adaptor.blockRequests(blockPosts, () => {});
+
+			unroute.mockImplementation(unanswered);
+
+			await expectCallTimeout(release(), SHORT_TIMEOUT_MS);
+			await vi.advanceTimersByTimeAsync(POPUP_GRACE_MS);
+
+			expect(contextHandlers).toHaveLength(0);
+			expect(pageListeners).toHaveLength(0);
+		});
+
+		it("gives up on blocking at the call timeout, and takes its routes back off", async () => {
+			useCallTimers();
+
+			const { page, unroute, contextUnroute, pageListeners } = routingPage();
+
+			page.route = vi.fn(unanswered);
+			unroute.mockImplementation(unanswered);
+			contextUnroute.mockImplementation(unanswered);
+
+			const blocking = new PlaywrightAdaptor(page, {
+				callTimeout: SHORT_TIMEOUT_MS,
+			}).blockRequests(blockPosts, () => {});
+			const settled = vi.fn();
+
+			void blocking.catch(settled);
+			// The route, then taking each of the two back off.
+			await vi.advanceTimersByTimeAsync(3 * SHORT_TIMEOUT_MS);
+
+			expect(settled).toHaveBeenCalledExactlyOnceWith(expect.any(PageUnresponsiveError));
+			expect(unroute).toHaveBeenCalledTimes(1);
+			expect(contextUnroute).toHaveBeenCalledTimes(1);
+			expect(pageListeners).toHaveLength(0);
+		});
+
+		it("does not take a block being granted as an answer from the page", async () => {
+			useCallTimers();
+
+			const page = Object.assign(routingPage().page, { evaluate: unanswered });
+			const adaptor = new PlaywrightAdaptor(page, { callTimeout: TIMEOUT_MS });
+
+			await expectEvaluationTimeout(adaptor, TIMEOUT_MS);
+			await adaptor.blockRequests(blockPosts, () => {});
+			await expectEvaluationTimeout(adaptor, CLEAN_UP_MS);
+		});
 	});
 
 	it("takes its routes back off when routing fails", async () => {

@@ -1,14 +1,11 @@
-import { PlaywrightAdaptor } from "@a11y-pulse/browser-adaptor/playwright";
-import { PuppeteerAdaptor } from "@a11y-pulse/browser-adaptor/puppeteer";
 import { PlaywrightAdaptor as ReflowPlaywrightAdaptor } from "@a11y-pulse/reflow-audit/playwright";
 import { PuppeteerAdaptor as ReflowPuppeteerAdaptor } from "@a11y-pulse/reflow-audit/puppeteer";
 import { PlaywrightAdaptor as ResizeTextPlaywrightAdaptor } from "@a11y-pulse/resize-text-audit/playwright";
 import { PuppeteerAdaptor as ResizeTextPuppeteerAdaptor } from "@a11y-pulse/resize-text-audit/puppeteer";
 import { PlaywrightAdaptor as TextSpacingPlaywrightAdaptor } from "@a11y-pulse/text-spacing-audit/playwright";
 import { PuppeteerAdaptor as TextSpacingPuppeteerAdaptor } from "@a11y-pulse/text-spacing-audit/puppeteer";
-import type { UnreachableControlsAdaptor } from "@a11y-pulse/unreachable-controls-audit";
-import { inspectElements as inspectWithPlaywright } from "@a11y-pulse/unreachable-controls-audit/playwright";
-import { inspectElements as inspectWithPuppeteer } from "@a11y-pulse/unreachable-controls-audit/puppeteer";
+import { PlaywrightAdaptor } from "@a11y-pulse/unreachable-controls-audit/playwright";
+import { PuppeteerAdaptor } from "@a11y-pulse/unreachable-controls-audit/puppeteer";
 import type { Page as PlaywrightPage } from "playwright-core";
 import type { Page as PuppeteerPage } from "puppeteer";
 import type { Browser, Engine } from "./cli-args.js";
@@ -66,17 +63,7 @@ export class PageLoadError extends Error {
  * Build every audit's adaptor around one Puppeteer page.
  */
 export function puppeteerAdaptors(page: PuppeteerPage): AuditAdaptors {
-	// The one adaptor that dismisses dialogs also answers the unreachable controls audit's
-	// question about listeners, which only the browser can: a second adaptor on the same page would
-	// dismiss every dialog twice. The runner owns the page, so dialogs are dismissed for the whole
-	// run, not only while a tab session is under way.
-	const browser: UnreachableControlsAdaptor = Object.assign(
-		new PuppeteerAdaptor(page, { dismissDialogs: "always" }),
-		{
-			inspectElements: (stashKey: string, count: number, roles: readonly number[]) =>
-				inspectWithPuppeteer(page, stashKey, count, roles),
-		},
-	);
+	const browser = new PuppeteerAdaptor(page, { dismissDialogs: "always" });
 
 	return {
 		browser,
@@ -98,15 +85,7 @@ export function playwrightAdaptors(
 	page: PlaywrightPage,
 	screenshotClipScale?: number,
 ): AuditAdaptors {
-	// Chromium only: Firefox and WebKit have no DevTools session, and the audit then goes by what
-	// a page script can see.
-	const browser: UnreachableControlsAdaptor = Object.assign(
-		new PlaywrightAdaptor(page, { screenshotClipScale, dismissDialogs: "always" }),
-		{
-			inspectElements: (stashKey: string, count: number, roles: readonly number[]) =>
-				inspectWithPlaywright(page, stashKey, count, roles),
-		},
-	);
+	const browser = new PlaywrightAdaptor(page, { screenshotClipScale, dismissDialogs: "always" });
 
 	return {
 		browser,

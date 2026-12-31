@@ -1,3 +1,4 @@
+import { expectResizeTimeout } from "@a11y-pulse/integration-harness/call-timeout";
 import type { Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
 import { PlaywrightAdaptor } from "./playwright.js";
@@ -92,5 +93,9 @@ describe("PlaywrightAdaptor", () => {
 		expect(new PlaywrightAdaptor(cdpPage(), { screenshotClipScale: 2 }).screenshotClipScale).toBe(
 			2,
 		);
+	});
+
+	it("gives up on a resize at the configured timeout", async () => {
+		await expectResizeTimeout(PlaywrightAdaptor);
 	});
 });

@@ -1,4 +1,4 @@
-import type { BrowserAdaptor } from "@a11y-pulse/browser-adaptor";
+import { type BrowserAdaptor, PageUnresponsiveError } from "@a11y-pulse/browser-adaptor";
 import { getSelector, resolveSelector, truncateHtml } from "@a11y-pulse/browser-adaptor/dom";
 import { PlaywrightAdaptor } from "@a11y-pulse/browser-adaptor/playwright";
 import { PuppeteerAdaptor } from "@a11y-pulse/browser-adaptor/puppeteer";
@@ -344,6 +344,48 @@ describeEachEngine<BrowserAdaptor>(
 
 				expect(selectors).toEqual(["#first", "#last"]);
 				expect(stats.endReason).toBe("completed");
+			} finally {
+				await page.close();
+			}
+		});
+	},
+);
+
+describeEachEngine<BrowserAdaptor>(
+	"a tab session on a page that freezes (integration)",
+	{
+		adaptor: {
+			puppeteer: (page) => new PuppeteerAdaptor(page, { callTimeout: 1_000 }),
+			playwright: (page) => new PlaywrightAdaptor(page, { callTimeout: 1_000 }),
+		},
+		unsupported: { "playwright-webkit": WEBKIT_NO_LINK_FOCUS },
+	},
+	(engine) => {
+		// How long the fixture keeps the page's thread busy once its second link is focused.
+		const FROZEN_MS = 8_000;
+
+		it("rejects the tab session while the page is still frozen", async () => {
+			const page = await engine.newPage();
+
+			try {
+				await page.goto(`${server.url}/freeze-after-focus.html?ms=${FROZEN_MS}`);
+
+				const orchestrator = createTabOrchestrator(page.adaptor);
+				const stops: string[] = [];
+
+				orchestrator.attach({
+					capabilities: new Set(["contextSignals"]),
+					onTabStop: (snapshot) => {
+						stops.push(snapshot.activeElement.selector);
+					},
+				});
+
+				const startedAt = performance.now();
+
+				await expect(orchestrator.run()).rejects.toThrow(PageUnresponsiveError);
+
+				expect(performance.now() - startedAt).toBeLessThan(FROZEN_MS);
+				expect(stops[0]).toBe('a[href="/one"]');
 			} finally {
 				await page.close();
 			}

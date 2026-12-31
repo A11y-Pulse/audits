@@ -32,6 +32,7 @@ export class PuppeteerAdaptor implements ResizeTextAuditAdaptor {
 			screenshotClipScale: options.screenshotClipScale ?? 1,
 			optimizeForSpeed: options.optimizeForSpeed ?? false,
 			captureBeyondViewport: options.captureBeyondViewport ?? true,
+			callTimeout: options.callTimeout,
 		});
 		this.screenshotClipScale = this.browser.screenshotClipScale;
 	}
@@ -52,7 +53,7 @@ export class PuppeteerAdaptor implements ResizeTextAuditAdaptor {
 
 		// No viewport is being emulated (`defaultViewport: null`), so the page fills its window
 		// and the window says how big it is.
-		this.windowSize = await this.page.evaluate(windowSizeScript);
+		this.windowSize = await this.browser.evaluate(windowSizeScript);
 
 		return this.windowSize;
 	}
@@ -65,7 +66,7 @@ export class PuppeteerAdaptor implements ResizeTextAuditAdaptor {
 		// page back, which is done by dropping the emulation, not by emulating that size.
 		if (unemulated && v.width === unemulated.width && v.height === unemulated.height) {
 			this.windowSize = null;
-			await this.page.setViewport(null);
+			await this.browser.limitCall(() => this.page.setViewport(null));
 			// Dropping the emulation resizes the page a moment later, not before this returns.
 			await this.page
 				.waitForFunction(
@@ -84,7 +85,7 @@ export class PuppeteerAdaptor implements ResizeTextAuditAdaptor {
 			? { ...current, width: v.width, height: v.height }
 			: { width: v.width, height: v.height };
 
-		await this.page.setViewport(next);
+		await this.browser.limitCall(() => this.page.setViewport(next));
 	}
 
 	screenshotClip(clip: Rect, scale = 1): Promise<Uint8Array> {

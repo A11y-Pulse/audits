@@ -1,3 +1,4 @@
+import { expectConfiguredScriptTimeout } from "@a11y-pulse/integration-harness/call-timeout";
 import type { Page } from "puppeteer";
 import { describe, expect, it, vi } from "vitest";
 import { PuppeteerAdaptor } from "./puppeteer.js";
@@ -69,5 +70,9 @@ describe("PuppeteerAdaptor", () => {
 			"Page.captureScreenshot",
 			expect.objectContaining({ optimizeForSpeed: false }),
 		);
+	});
+
+	it("gives up on a script at the configured timeout", async () => {
+		await expectConfiguredScriptTimeout(PuppeteerAdaptor);
 	});
 });

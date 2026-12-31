@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>freezes just after a link is focused</title></head>
+<body>
+	<a href="/one">One</a>
+	<a href="/two" id="two">Two</a>
+	<a href="/three">Three</a>
+	<script>
+		const frozenMs = Number(new URLSearchParams(location.search).get("ms"));
+
+		document.getElementById("two").addEventListener("focus", () => {
+			setTimeout(() => {
+				const until = performance.now() + frozenMs;
+
+				while (performance.now() < until) {}
+			}, 5);
+		});
+	</script>
+</body>
+</html>

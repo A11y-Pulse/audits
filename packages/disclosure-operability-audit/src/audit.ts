@@ -1,6 +1,7 @@
 import {
 	type BrowserAdaptor,
 	type InterceptedRequest,
+	PageUnresponsiveError,
 	popupEscaped,
 	RequestBlockingUnavailableError,
 	releaseStashedElements,
@@ -795,6 +796,10 @@ function createAdaptorProbe(adaptor: BrowserAdaptor, network: NetworkBlocks): Di
 		try {
 			answer = await adaptor.evaluate(callDisclosureScript, STASH_KEY, method, ...args);
 		} catch (error) {
+			if (error instanceof PageUnresponsiveError) {
+				throw error;
+			}
+
 			// A navigation in flight fails the call outright. Tell that apart from a real error by
 			// asking the page, once it has settled, whether the audit's functions survived.
 			await new Promise((resolve) => setTimeout(resolve, 100));

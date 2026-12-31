@@ -21,6 +21,7 @@ export class PlaywrightAdaptor implements TextSpacingAuditAdaptor {
 		this.browser = new BrowserPlaywrightAdaptor(page, {
 			screenshotClipScale: options.screenshotClipScale ?? 1,
 			captureBeyondViewport: options.captureBeyondViewport ?? true,
+			callTimeout: options.callTimeout,
 		});
 		this.screenshotClipScale = this.browser.screenshotClipScale;
 	}

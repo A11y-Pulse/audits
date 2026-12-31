@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>freezes just after its button is activated</title></head>
+<body>
+	<button type="button" aria-expanded="false" aria-controls="panel" id="toggle">Details</button>
+	<div id="panel" hidden>Panel</div>
+	<script>
+		const frozenMs = Number(new URLSearchParams(location.search).get("ms"));
+
+		document.getElementById("toggle").addEventListener("click", () => {
+			setTimeout(() => {
+				const until = performance.now() + frozenMs;
+
+				while (performance.now() < until) {}
+			}, 5);
+		});
+	</script>
+</body>
+</html>
